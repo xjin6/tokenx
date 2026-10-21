@@ -1,0 +1,70 @@
+
+/* Review-only additions. Production assets are deliberately unchanged. */
+header,main{max-width:1280px}
+main{padding-top:8px}
+.sources-section{padding:20px!important}
+.source-tools{display:flex;align-items:center;gap:14px}
+.demo-label{font-size:10px;text-transform:uppercase;letter-spacing:.09em;color:#aaa0bc;border:1px dashed #494054;border-radius:5px;padding:3px 7px}
+.source-intro{font-size:12px;margin:0 0 18px}
+.source-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.source-card{padding:17px 18px;border:1px solid #343044;background:linear-gradient(140deg,#1d1b2b,#131720);border-radius:12px;min-width:0}
+.source-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.source-card h3{font-size:14px;font-weight:550;display:flex;align-items:center;gap:8px}
+.source-card h3{min-width:0;gap:6px}
+.source-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.source-status{flex:none}
+.source-token{display:flex;align-items:center;gap:5px;padding:7px 8px;margin-top:13px;border:1px solid #343044;border-radius:7px;background:#10121c;min-height:34px}
+.source-token code{font:10px/1.6 "SFMono-Regular",Consolas,monospace;color:#bcb1d0;flex:1;min-width:0;overflow-wrap:anywhere;user-select:all}
+.source-token button{display:grid;place-items:center;width:22px;height:23px;padding:0;border:0;background:transparent;color:#9688b1;flex:none}
+.source-token button:hover{background:#a371f720;color:#d4bcff}
+.source-token svg{width:14px;height:14px}
+.source-key{display:inline-grid;place-items:center;width:23px;height:23px;border-radius:6px;background:#2d2541;color:#c5b1f6;font-size:10px;flex:none}
+.source-status{font-size:10px;color:#b7a2df;display:flex;align-items:center;gap:5px}
+.source-status::before{content:'';width:5px;height:5px;background:currentColor;border-radius:50%}
+.source-status.unavailable{color:#c5ab83}
+.credit-values{display:flex;align-items:baseline;gap:5px;margin-top:16px;min-height:36px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.credit-used{font-size:22px;font-weight:550;letter-spacing:-.6px;color:#e9e0fa}
+.credit-limit{font-size:12px;color:#9d97b0}
+.credit-percent{margin-left:auto;font-size:12px;color:#c4afea}
+.credit-track{height:5px;background:#302b3d;border-radius:10px;overflow:hidden;margin:12px 0}
+.credit-fill{height:100%;border-radius:10px;background:linear-gradient(90deg,#8e67df,#c0a0ff);min-width:2px}
+.credit-track.unknown{background:repeating-linear-gradient(135deg,#302b3d,#302b3d 5px,#242330 5px,#242330 10px)}
+.credit-meta{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:#9691a7}
+.source-card-footer{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #302d3e;padding-top:12px;margin-top:16px;font-size:11px;color:#a9a3b8;gap:8px}
+.source-card-footer button{font-size:10px;padding:4px 8px;background:transparent}
+.source-check{font-size:10px;line-height:1.6;color:#a79bbd;margin-top:10px;min-height:16px}
+.credit-values.unavailable .credit-used{font-size:19px;letter-spacing:-.3px}
+.issue{grid-template-columns:minmax(150px,1fr) 165px 72px minmax(250px,1.4fr) auto;gap:16px;margin-top:8px}
+.source-field{min-width:0}.source-picker{position:relative;margin:7px 0 10px}
+#source-trigger{height:42px;display:flex;align-items:center;justify-content:space-between;width:100%;background:var(--input);color:var(--fg);font-size:12px}
+#source-value{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.source-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:60;min-width:100%;padding:5px;border:1px solid #3b3b51;border-radius:10px;background:#171922;box-shadow:0 12px 36px #0008}
+.source-menu button{width:100%;text-align:left;border:0;background:transparent;padding:9px;font-size:12px}
+.source-menu button:hover,.source-menu button[aria-selected="true"]{background:#a371f724}
+.source-menu small{display:block;font-size:10px}
+.expiry-inline{display:grid;grid-template-columns:112px max-content;justify-content:start;gap:9px}
+.expiry-cell .renew-button{margin:0;padding:3px 7px}
+table col:nth-child(1){width:12%}table col:nth-child(2){width:28%}table col:nth-child(3){width:7%}table col:nth-child(4){width:10%}table col:nth-child(5){width:18%}table col:nth-child(6){width:10%}table col:nth-child(7){width:15%}
+table{min-width:1175px}
+th,td{padding-left:6px;padding-right:6px}
+th:nth-child(6),td:nth-child(6){padding-left:14px}
+.user-inline{display:flex;align-items:center;gap:5px;min-width:0}
+.user-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;font-size:11px}
+.user-inline .source-key{width:18px;height:20px;font-size:9px;border-radius:4px}
+.edit-user{padding:0!important;width:22px;height:26px;border:0;background:transparent;color:#9586b1;flex:none;display:grid;place-items:center}
+.edit-user svg{width:13px;height:13px}.edit-user:hover{color:#d4bcff;background:#a371f718}
+.actions-cell button.toggle-action{width:54px;padding:5px 6px}
+.actions-cell button.replace-action{width:57px;padding:5px 6px}
+.actions-cell button+button{margin-left:7px}
+.actions-cell button.delete-action{width:22px}
+.code-inline{gap:5px;padding-right:5px;width:max-content;max-width:100%}
+.activation-code{flex:none;font-size:10px;letter-spacing:-.3px}
+.outline{background:transparent;border-color:#654b92;color:#c8b4fb}
+#edit-user-dialog input,#edit-source-dialog input{margin-top:8px}
+#issued{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:6px;padding-top:12px;border-top:1px solid var(--line)}
+#issued-summary{margin:0;font-size:12px;color:#c1b6d6}
+.issued-actions{display:flex;align-items:center;gap:8px}
+.issued-actions button{padding:5px 9px;font-size:11px;background:transparent}
+@media(max-width:1100px){.source-cards{gap:10px}.source-card{padding:14px}.credit-used{font-size:20px}.issue{grid-template-columns:minmax(130px,1fr) 145px 65px minmax(235px,1.4fr) auto;gap:10px}table{min-width:1175px}}
+@media(max-width:900px){.source-cards{grid-template-columns:1fr}}
+@media(max-width:760px){.source-cards{grid-template-columns:1fr}.issue{grid-template-columns:1fr 1fr}.issue>.primary{align-self:end;margin-top:0;margin-bottom:10px}.source-tools{gap:8px}.source-intro{margin-top:5px}}

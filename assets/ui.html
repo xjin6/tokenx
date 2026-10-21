@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<link rel="icon" type="image/svg+xml" href="/tokenx.svg?v=1"/>
+<link rel="manifest" href="/manifest.json"/>
+<title>TokenX</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  :root{color-scheme:dark;--bg:#0a0c10;--fg:#e6edf3;--muted:#8b949e;--card-bg:rgba(22,27,34,.85);--card-border:rgba(48,54,61,.6);--card-shadow:0 24px 48px rgba(0,0,0,.4),0 0 0 1px rgba(48,54,61,.3);--bg-glow:radial-gradient(ellipse at 20% 50%,rgba(88,166,255,.15),transparent 60%),radial-gradient(ellipse at 80% 20%,rgba(63,185,80,.12),transparent 50%),radial-gradient(ellipse at 50% 80%,rgba(136,103,255,.12),transparent 50%);--accent1:#58a6ff;--accent2:#a371f7;--btn-bg:rgba(33,38,45,.8);--btn-border:rgba(48,54,61,.8);--btn-hover-bg:rgba(48,54,61,.8);--btn-hover-border:rgba(88,166,255,.3);--btn-hover-glow:0 0 20px rgba(88,166,255,.1);--code-bg:rgba(13,17,23,.8);--code-border:rgba(48,54,61,.6);--panel-bg:rgba(33,38,45,.85);--panel-border:rgba(48,54,61,.5);--toggle-bg:#21262d;--toggle-border:#30363d;--badge-bg:rgba(88,166,255,.1);--badge-border:rgba(88,166,255,.2);--badge-color:#58a6ff;--disconnect-color:#f85149;--disconnect-border:rgba(248,81,73,.3);--env-bg:rgba(33,38,45,.85);--env-border:rgba(48,54,61,.5);--env-key:#ff7b72;--env-val:#a5d6ff;--dot-gray:#484f58;--spinner-bg:rgba(48,54,61,.8);--logo-color:#58a6ff;--toggle-on-bg:#1f6feb;--toggle-on-border:#1f6feb;--toggle-on-shadow:rgba(31,111,235,.25);--dot-active:#58a6ff;--dot-active-glow:rgba(88,166,255,.35);--copied-color:#58a6ff;--tile-bg:rgba(60,66,74,.55);--tile-border:rgba(82,88,96,.5)}
+  html,body{height:100%}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;background:var(--bg);color:var(--fg);height:100vh;display:flex;flex-direction:column;overflow:hidden;transition:background .3s,color .3s}
+  .bg{position:fixed;inset:0;z-index:0;background:var(--bg-glow)}
+  .card{position:relative;z-index:1;background:var(--card-bg);backdrop-filter:blur(20px);border:none;border-radius:0;padding:24px 32px 16px;width:100%;flex:1;display:flex;flex-direction:column;overflow-y:auto;scrollbar-gutter:stable;transition:background .3s,color .3s}
+  .logo{position:relative;flex-shrink:0;width:148px;height:44px;margin-bottom:8px}
+  .logo svg{display:block;width:100%;height:100%}
+  .sub{color:var(--muted);font-size:14px;line-height:1.5;margin-bottom:12px}
+  .btn{display:inline-flex;align-items:center;gap:8px;padding:11px 22px;border-radius:10px;border:1px solid var(--btn-border);background:var(--btn-bg);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer;transition:all .2s;backdrop-filter:blur(4px)}
+  .btn:hover{background:var(--btn-hover-bg);border-color:var(--btn-hover-border);box-shadow:var(--btn-hover-glow)}
+  .btn:active{transform:scale(.97)}
+  .spinner{width:14px;height:14px;border:2px solid var(--spinner-bg);border-top-color:var(--accent1);border-radius:50%;display:inline-block;animation:spin .7s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
+  .panel{background:var(--panel-bg);border:1px solid var(--panel-border);border-radius:12px;padding:18px;margin-top:16px;transition:all .3s}
+  .panel-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .panel-row:last-child{margin-bottom:0}
+  .panel-label{font-size:12px;color:var(--muted)}
+  .panel-value{font-size:13px;color:var(--fg);font-weight:500}
+  .dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:4px}
+  .dot-green{background:var(--dot-active);box-shadow:0 0 8px var(--dot-active-glow)}
+  .dot-gray{background:var(--dot-gray)}
+  .dot-pulse{animation:pulse 2s ease-in-out infinite}
+  .toggle{position:relative;width:44px;height:24px;border-radius:12px;background:var(--toggle-bg);border:1px solid var(--toggle-border);cursor:pointer;transition:all .3s}
+  .toggle.on{background:var(--toggle-on-bg);border-color:var(--toggle-on-border);box-shadow:0 0 12px var(--toggle-on-shadow)}
+  .toggle .knob{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:all .3s;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+  .toggle.on .knob{left:22px}
+  .section-title{font-size:11px;color:var(--muted);margin-top:20px;margin-bottom:8px}
+  .fade-in{animation:fadeIn .4s ease}
+  @keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+  .linkbtn{color:var(--accent1);text-decoration:none;font-size:12px;background:none;border:none;padding:0;cursor:pointer;font-family:inherit;transition:color .2s}
+  .linkbtn:hover{color:var(--accent2);text-decoration:underline}
+  .input{width:100%;padding:11px 13px;border-radius:10px;border:1px solid var(--code-border);background:var(--code-bg);color:var(--fg);font-size:13px;font-family:"SF Mono",Consolas,monospace;transition:all .2s;outline:none}
+  .input::placeholder{color:var(--muted);opacity:.6}
+  .input:focus{border-color:var(--btn-hover-border);box-shadow:var(--btn-hover-glow)}
+  .input.bad{border-color:var(--disconnect-border)}
+  .btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
+  .btn:disabled:hover{background:var(--btn-bg);border-color:var(--btn-border);box-shadow:none}
+  .err{display:none;gap:7px;align-items:flex-start;font-size:12px;color:var(--disconnect-color);background:rgba(248,81,73,.08);border:1px solid var(--disconnect-border);border-radius:9px;padding:9px 11px;margin-top:10px;line-height:1.5;text-align:left}
+  .err.show{display:flex}
+  .err svg{flex-shrink:0;margin-top:1px}
+  .state-stage{position:relative;z-index:1;display:flex;flex:1;min-height:min-content;flex-direction:column;justify-content:center;gap:20px;padding:16px 0}
+  #view-idle,#view-connected{display:none;flex:0 0 auto;min-height:76px}
+  #view-idle{flex-direction:column;justify-content:center;align-items:center}
+  #token-area{display:flex;width:100%;max-width:280px;flex-direction:column}
+  .token-label{font-size:13px;font-weight:600;color:var(--fg);margin-bottom:10px;text-align:center}
+  #view-connected{flex-direction:column;justify-content:center;align-items:center}
+  #view-connected .panel{width:100%;max-width:320px;height:250px;margin-top:0;display:grid;grid-template-rows:38px minmax(0,1fr) 32px}
+  .connection-actions{display:flex;justify-content:center;width:100%;max-width:280px;margin:0 auto;flex-shrink:0}
+  .connection-actions .btn{width:100%;min-height:44px;justify-content:center}
+  .logo,.sub{position:relative;z-index:2}
+  .bridge-logo{width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:var(--tile-bg);border:1px solid var(--tile-border);overflow:hidden}
+  .bridge-logo svg{width:20px;height:20px}
+  .bridge-logo img{width:24px;height:24px;object-fit:contain}
+  .panel-row-left{display:flex;align-items:center;gap:12px}
+  /* ── Ambient footer animation ("Dither Crossing") ────────────────────────
+     A Bayer ordered-dither field whose dissolve edge sweeps left→right: sparse
+     muted grain on the local-client side resolving into dense accent pixels on
+     the Copilot side. margin-top:auto pushes it to the bottom of the card, and
+     the top padding is the breathing room between it and the Codex panel. */
+  .dx{position:relative;width:100%;height:82px;margin-top:auto;padding-top:18px;overflow:hidden;pointer-events:none;flex-shrink:0}
+  .dx canvas{display:block;width:100%;height:100%;opacity:.9;transition:opacity .6s ease}
+  /* Pausing Codex dims and freezes the field. */
+  .dx[data-state="paused"] canvas{opacity:.32}
+  /* Feather every edge into the card so the block never reads as a panel. */
+  .dx::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(to bottom,var(--card-bg) 0%,transparent 26%,transparent 74%,var(--card-bg) 100%),linear-gradient(to right,var(--card-bg) 0%,transparent 10%,transparent 94%,var(--card-bg) 100%)}
+.state-stage{gap:20px;padding:16px 0;justify-content:center}
+#view-connected .panel-row{margin-bottom:0;gap:12px;min-width:0}
+#view-connected .panel-row-left,#view-connected .panel-row-left>div:last-child{min-width:0}
+#view-connected .panel-value{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#view-connected .toggle,#view-connected .dot{flex-shrink:0}
+/* Keep the usage card in TokenX's existing dark palette. */
+.today-card{width:100%;margin:17px 0 0;padding:17px 0 0;background:transparent;border:0;border-top:1px solid var(--panel-border);border-radius:0}
+.today-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.today-head>span:last-child{font-size:9px;white-space:nowrap}
+.today-numbers{display:flex;align-items:baseline;flex-wrap:nowrap;gap:6px;height:27px;margin:12px 0;font-variant-numeric:tabular-nums;white-space:nowrap}
+.today-numbers strong{font-size:21px;letter-spacing:-.45px;font-weight:550;color:var(--fg)}
+.today-numbers>span{font-size:12px;color:var(--muted)}
+.today-track{height:5px;background:var(--toggle-bg);border-radius:3px;overflow:hidden}
+.today-track>div{height:100%;background:linear-gradient(90deg,var(--accent1),var(--accent2));border-radius:3px;width:0%}
+.today-meta{display:flex;justify-content:space-between;flex-wrap:nowrap;gap:8px;min-height:15px;font-size:10px;line-height:1.5;margin-top:11px;color:var(--accent1)}
+.today-meta>span:last-child{color:var(--muted)}
+#today-reset{white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums}
+.today-numbers strong,.today-meta{transition:color .2s ease}
+/* Keep text readable; dim the statistics rather than the whole panel/controls. */
+.today-card.inactive .today-numbers strong,.today-card.inactive .today-meta{color:var(--muted)}
+.today-card.inactive .today-track>div{background:linear-gradient(90deg,#6e7681,var(--muted))}
+.today-card.unlimited .today-track{visibility:hidden}
+.plan-expiry{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-top:0;padding-top:12px;border-top:1px solid var(--panel-border);font-size:10px;line-height:1.6;color:var(--muted)}
+.plan-expiry time{color:var(--fg);font-weight:450;font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.plan-expiry .expiry-zone{font-size:9px;color:var(--muted);margin-left:5px;font-weight:400}
+.today-card.inactive~.plan-expiry time{color:var(--muted)}
+
+.toggle[aria-disabled=true]{opacity:.4;cursor:not-allowed}.toggle:focus-visible{outline:2px solid var(--accent1);outline-offset:3px}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){.today-numbers strong,.today-meta{transition:none}}
+/* Independent controls preserve the connected card's dimensions. */
+.client-tools{position:absolute;z-index:3;top:29px;right:28px;display:flex;gap:5px}
+.client-tool{position:relative;display:grid;place-items:center;width:29px;height:29px;border:1px solid transparent;border-radius:8px;color:var(--muted);background:transparent;cursor:pointer}
+.client-tool:hover,.client-tool[aria-expanded=true]{color:var(--fg);border-color:var(--panel-border);background:var(--btn-bg)}
+.client-tool:focus-visible{outline:2px solid var(--accent1);outline-offset:2px}.client-tool svg{width:17px;height:17px}
+.tool-count{position:absolute;right:-2px;top:-3px;min-width:14px;height:14px;padding:0 3px;border-radius:9px;background:#8678ed;color:#fff;font-size:9px;line-height:14px;font-weight:600}
+.tool-dot{position:absolute;right:2px;top:2px;width:5px;height:5px;border-radius:50%;background:#8a85ff}
+.client-dialog{margin:auto;color:var(--fg);background:#171c23;border:1px solid #353d49;border-radius:14px;padding:0;width:calc(100% - 32px);max-width:370px;max-height:calc(100dvh - 32px);box-shadow:0 20px 70px #0008;overflow:hidden}
+.client-dialog{overscroll-behavior:none}body:has(.client-dialog[open]) .card{overflow-y:hidden}
+.client-dialog::backdrop{background:#05070bb8;backdrop-filter:blur(4px)}
+.client-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 18px 14px;border-bottom:1px solid var(--panel-border)}
+.client-dialog h2{font-size:15px;font-weight:600;margin:0}.client-dialog h3{font-size:14px;line-height:1.5;margin:0;color:var(--fg)}
+.client-dialog .close-dialog{border:0;background:transparent;color:var(--muted);font-size:21px;line-height:1;cursor:pointer;padding:3px 5px;border-radius:5px}
+.client-dialog-body{padding:16px 18px;max-height:calc(100dvh - 112px);overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.client-dialog p{font-size:12px;line-height:1.65;margin:0;color:var(--muted)}
+.client-dialog button,.client-dialog a{font-family:inherit}.dialog-button{border:1px solid var(--btn-border);background:transparent;color:var(--fg);padding:8px 12px;border-radius:8px;font-size:12px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
+.dialog-button:hover{border-color:#6978b8;background:#6688ff08}.dialog-button.primary{border-color:#6576ae;color:#bacbff}.dialog-button:disabled{opacity:.45;cursor:default}.dialog-button:focus-visible{outline:2px solid var(--accent1);outline-offset:2px}
+.client-dialog-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:18px}.client-dialog .dialog-error{color:#e89899;margin-top:12px}.message-list{display:grid;gap:8px;margin:12px 0}
+.message-item{width:100%;text-align:left;padding:11px 12px;border:1px solid var(--panel-border);border-radius:9px;background:#1c222b;cursor:pointer;color:var(--fg);display:block;position:relative}
+.message-item.unread{border-color:#61759c}.message-item strong{display:block;font-size:12px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:8px}
+.message-item.unread::after{content:'';position:absolute;top:16px;right:11px;width:5px;height:5px;border-radius:50%;background:#879bff}.message-item time{display:block;font-size:10px;color:var(--muted);margin-top:5px}
+.message-copy{font-size:12px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--fg);margin:14px 0 18px}.message-date{display:block;font-size:10px;color:var(--muted);margin:7px 0 0}.message-back{margin-bottom:13px}.inbox-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px}.client-dialog .small-button{padding:5px 9px;font-size:11px}
+.update-version{font-size:22px!important;font-weight:550;color:var(--fg)!important;letter-spacing:-.4px;margin:10px 0 8px!important}.update-notes{margin:15px 0;white-space:pre-wrap;font-size:12px;line-height:1.7;color:#bdc5cf;overflow-wrap:anywhere}.update-progress{height:5px;background:#2b323c;border-radius:5px;overflow:hidden;margin-top:16px}.update-progress>div{height:100%;background:linear-gradient(90deg,var(--accent1),var(--accent2));width:0%;transition:width .2s}
+#update-confirm{border-top:1px solid var(--panel-border);padding-top:15px;margin-top:17px}#update-confirm p{color:var(--fg)}
+@media(max-width:350px){.client-tools{right:20px;gap:1px}.client-tool{width:25px}.client-dialog-head{padding:15px}.client-dialog-body{padding:15px}}
+
+</style>
+</head>
+<body>
+<div class="bg"></div>
+<div class="card">
+  <nav class="client-tools" aria-label="Messages and updates">
+ <button id="inbox-open" class="client-tool" type="button" aria-label="Messages" title="Messages" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3 4.5h14v10H9l-4 3v-3H3z" stroke-linejoin="round"/><path d="M6 8h8M6 11h5" stroke-linecap="round"/></svg><span id="inbox-badge" class="tool-count" hidden></span></button>
+ <button id="update-open" class="client-tool" type="button" aria-label="App updates" title="App updates" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M10 3v9m-3-3 3 3 3-3M4 12v4h12v-4" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="update-badge" class="tool-dot" hidden></span></button>
+</nav>
+
+  <h1 class="logo">
+    <svg viewBox="0 0 188 56" role="img" aria-label="TokenX">
+      <defs><linearGradient id="tokenxGrad" x1="0" y1="0" x2="1" y2="1">
+        <stop stop-color="var(--accent1)"/><stop offset="1" stop-color="var(--accent2)"/>
+      </linearGradient></defs>
+      <g fill="url(#tokenxGrad)"><path d="M11.35546875 42.0V18.2109375H2.859375V13.3671875H25.61328125V18.2109375H17.13671875V42.0ZM27.33515625 31.3359375Q27.33515625 28.6015625 28.6828125 26.04296875Q30.03046875 23.484375 32.501171875 22.13671875Q34.971875 20.7890625 38.01875 20.7890625Q42.72578125 20.7890625 45.73359375 23.845703125Q48.74140625 26.90234375 48.74140625 31.5703125Q48.74140625 36.27734375 45.704296875 39.373046875Q42.6671875 42.46875 38.0578125 42.46875Q35.20625 42.46875 32.618359375 41.1796875Q30.03046875 39.890625 28.6828125 37.400390625Q27.33515625 34.91015625 27.33515625 31.3359375ZM32.96015625 31.62890625Q32.96015625 34.71484375 34.425 36.35546875Q35.88984375 37.99609375 38.03828125 37.99609375Q40.18671875 37.99609375 41.641796875 36.35546875Q43.096875 34.71484375 43.096875 31.58984375Q43.096875 28.54296875 41.641796875 26.90234375Q40.18671875 25.26171875 38.03828125 25.26171875Q35.88984375 25.26171875 34.425 26.90234375Q32.96015625 28.54296875 32.96015625 31.62890625ZM52.14296875 42.0V13.3671875H57.63125V28.5625L64.05703125 21.2578125H70.81484375L63.725 28.8359375L71.32265625 42.0H65.4046875L60.18984375 32.68359375L57.63125 35.359375V42.0ZM85.89609375 35.3984375 91.36484375 36.31640625Q90.31015625 39.32421875 88.034765625 40.896484375Q85.759375 42.46875 82.34140625 42.46875Q76.93125 42.46875 74.33359375 38.93359375Q72.2828125 36.1015625 72.2828125 31.78515625Q72.2828125 26.62890625 74.978125 23.708984375Q77.6734375 20.7890625 81.79453125 20.7890625Q86.4234375 20.7890625 89.09921875 23.845703125Q91.775 26.90234375 91.6578125 33.2109375H77.9078125Q77.96640625 35.65234375 79.2359375 37.009765625Q80.50546875 38.3671875 82.4 38.3671875Q83.6890625 38.3671875 84.56796875 37.6640625Q85.446875 36.9609375 85.89609375 35.3984375ZM86.20859375 29.8515625Q86.15 27.46875 84.978125 26.228515625Q83.80625 24.98828125 82.1265625 24.98828125Q80.3296875 24.98828125 79.1578125 26.296875Q77.9859375 27.60546875 78.00546875 29.8515625ZM114.29765625 42.0H108.809375V31.4140625Q108.809375 28.0546875 108.4578125 27.068359375Q108.10625 26.08203125 107.315234375 25.53515625Q106.52421875 24.98828125 105.4109375 24.98828125Q103.98515625 24.98828125 102.85234375 25.76953125Q101.71953125 26.55078125 101.299609375 27.83984375Q100.8796875 29.12890625 100.8796875 32.60546875V42.0H95.39140625V21.2578125H100.4890625V24.3046875Q103.20390625 20.7890625 107.325 20.7890625Q109.14140625 20.7890625 110.6453125 21.443359375Q112.14921875 22.09765625 112.920703125 23.11328125Q113.6921875 24.12890625 113.994921875 25.41796875Q114.29765625 26.70703125 114.29765625 29.109375Z"/><path transform="translate(122 28) scale(.86) translate(-122 -28)" d="M125 14C140 11 141 29 151 38C161 47 175 48 183 42C175 54 158 53 147 44C137 36 136 22 125 14Z M122 52C134 36 143 26 155 16C163 9 174 5 184 4C168 15 162 22 152 33C141 45 132 50 122 52Z"/></g>
+    </svg>
+  </h1>
+  <p class="sub">Unlimited tokens. The latest OpenAI models.<br>All in Codex.</p>
+
+  <div class="state-stage">
+  <div id="view-idle">
+    <form id="token-area" onsubmit="event.preventDefault();submitToken()">
+      <label class="token-label" for="token-input">Activation code</label>
+      <input class="input" id="token-input" type="password" placeholder="Paste your TokenX code" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" oninput="onTokenType()"/>
+      <div class="err" id="token-err" role="alert">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM0 8a8 8 0 1116 0A8 8 0 010 8zm9 3a1 1 0 11-2 0 1 1 0 012 0zm-.25-6.25a.75.75 0 00-1.5 0v3.5a.75.75 0 001.5 0z"/></svg>
+        <span id="token-errmsg"></span>
+      </div>
+    </form>
+  </div>
+
+  <div id="view-connected" class="fade-in">
+    <div class="panel">
+      <div class="panel-row">
+        <div class="panel-row-left">
+          <div class="bridge-logo codex" title="OpenAI Codex">
+            <img src="/codex-logo.png" alt="Codex"/>
+          </div>
+          <div>
+            <span class="panel-label">Codex</span>
+            <div style="margin-top:4px;display:flex;align-items:center;gap:8px">
+              <span class="dot dot-pulse" id="codex-dot"></span>
+              <span class="panel-value" id="codex-text" role="status" aria-live="polite">Active</span>
+            </div>
+          </div>
+        </div>
+        <div class="toggle" id="codex-toggle" role="switch" aria-label="Enable Codex" aria-checked="false" tabindex="0" onclick="toggleCodex()" onkeydown="if(event.key===' '||event.key==='Enter'){event.preventDefault();toggleCodex()}"><div class="knob"></div></div>
+      </div>
+  <section class="today-card" id="today-card" aria-label="Today's usage">
+    <div class="today-head"><span id="today-title">Today’s usage</span><span id="today-sync" role="status" aria-live="polite">Waiting for report</span></div>
+    <div class="today-numbers"><strong id="today-used">—</strong><span id="today-limit">/ —</span></div>
+    <div class="today-track"><div id="today-fill"></div></div>
+    <div class="today-meta"><span id="today-remaining">No report yet</span><span id="today-reset" title="Resets every day at 00:00 Beijing time (UTC+8)" aria-label="Resets every day at 00:00 Beijing time, UTC plus 8">Resets 00:00 · UTC+8</span></div>
+  </section>
+      <div class="plan-expiry" id="plan-expiry"><span>Expires on</span><time id="plan-expires" aria-label="Plan expiration">—</time></div>
+    </div>
+  </div>
+  <div class="connection-actions"><button class="btn" id="token-submit" type="submit" form="token-area" disabled>Connect</button></div>
+  </div>
+  <div class="dx" id="dx" data-state="active" aria-hidden="true"><canvas id="dx-canvas"></canvas></div>
+</div>
+
+<dialog id="inbox-dialog" class="client-dialog" aria-labelledby="inbox-title"><div class="client-dialog-head"><h2 id="inbox-title">Messages</h2><button id="inbox-close" class="close-dialog" type="button" aria-label="Close messages">×</button></div><div class="client-dialog-body"><div id="inbox-overview"><div class="inbox-toolbar"><p id="inbox-summary" role="status">Messages from TokenX Support</p><button id="inbox-refresh" class="dialog-button small-button" type="button">Refresh</button></div><div id="inbox-list" class="message-list"></div><p id="inbox-empty">No messages yet.</p><button id="inbox-more" type="button" class="dialog-button small-button" hidden>Load earlier</button></div><div id="inbox-detail" hidden><button id="inbox-back" type="button" class="dialog-button small-button message-back">← All messages</button><h3 id="inbox-subject"></h3><time id="inbox-date" class="message-date"></time><div id="inbox-body" class="message-copy"></div><a class="dialog-button small-button" href="https://auth.tokenx.dns.army/support" target="_blank" rel="noopener noreferrer">Reply in Support Center ↗</a></div><p id="inbox-error" class="dialog-error" role="alert" hidden></p></div></dialog>
+<dialog id="update-dialog" class="client-dialog" aria-labelledby="update-title"><div class="client-dialog-head"><h2 id="update-title">App updates</h2><button id="update-close" type="button" class="close-dialog" aria-label="Close updates">×</button></div><div class="client-dialog-body"><p id="update-current"></p><p id="update-version" class="update-version">TokenX</p><p id="update-status" role="status">Check for a newer version.</p><div id="update-notes" class="update-notes" hidden></div><div id="update-progress" class="update-progress" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" hidden><div id="update-progress-fill"></div></div><p id="update-error" class="dialog-error" role="alert" hidden></p><div id="update-actions" class="client-dialog-actions"><button id="update-check" class="dialog-button" type="button">Check for updates</button><button id="update-download" class="dialog-button primary" type="button" hidden>Download update</button><button id="update-install" class="dialog-button primary" type="button" hidden>Restart and install</button></div><div id="update-confirm" hidden><p>TokenX will disconnect briefly and restart. Your activation and settings will be kept.</p><div class="client-dialog-actions"><button id="update-cancel-install" class="dialog-button" type="button">Not now</button><button id="update-confirm-install" class="dialog-button primary" type="button">Restart now</button></div></div></div></dialog>
+
+<script>
+let activeView=null,bridgeActionError=null;
+function show(v){
+  activeView=v;
+  ['idle','connected'].forEach(x=>document.getElementById('view-'+x).style.display='none');
+  document.getElementById('view-'+v).style.display='flex';
+  const action=document.getElementById('token-submit');
+  if(v==='connected'){
+    action.type='button';action.disabled=false;action.textContent='Disconnect';action.onclick=disconnect;
+  }else{
+    action.type='submit';action.onclick=null;action.textContent='Connect';
+    action.disabled=document.getElementById('token-input').value.trim().length===0;
+  }
+}
+function setToggle(prefix,on){
+  const t=document.getElementById(prefix+'-toggle'),d=document.getElementById(prefix+'-dot'),s=document.getElementById(prefix+'-text');
+  if(on){t.classList.add('on');d.className='dot dot-green dot-pulse';s.textContent='Active'}
+  else{t.classList.remove('on');d.className='dot dot-gray';s.textContent='Paused'}
+  t.setAttribute('aria-checked',String(on));
+  syncAnim();
+}
+// The animation follows the Codex bridge state.
+function syncAnim(){
+  if(!window.tokenxAnimState)return;
+  const on=document.getElementById('codex-toggle').classList.contains('on');
+  window.tokenxAnimState(on);
+}
+function resetTokenForm(){
+  const i=document.getElementById('token-input');
+  i.value='';i.disabled=false;i.classList.remove('bad');
+  const b=document.getElementById('token-submit');
+  b.disabled=true;b.textContent='Connect';
+  document.getElementById('token-err').classList.remove('show');
+}
+function onTokenType(){
+  const v=document.getElementById('token-input').value.trim();
+  document.getElementById('token-submit').disabled=v.length===0;
+  // Clear the previous failure as soon as the user starts fixing it, so a stale
+  // message never sits above a token they have already corrected.
+  document.getElementById('token-input').classList.remove('bad');
+  document.getElementById('token-err').classList.remove('show');
+}
+// Each failure gets its own sentence because each has a different remedy. The
+// no_copilot case in particular must not read like a bad token: the token is
+// fine, and pasting a different one cannot help.
+const TOKEN_ERRS={
+  invalid_code:"That activation code isn't valid. Check the code you received.",
+  device_mismatch:"This code is already bound to another device. Contact the administrator to change devices.",
+  license_disabled:"This code has been disabled. Contact the administrator.",
+  license_expired:"This code has expired. Contact the administrator.",
+  invalid_session:"Please enter your activation code again.",
+  authorization_changed:"Your activation has changed. Please enter your current code again.",
+  verification_unavailable:"Couldn't reach the verification service. Please try again.",
+  service_not_configured:"The verification service hasn't been configured yet.",
+  source_not_configured:"The service is awaiting setup. Please contact the administrator.",
+  source_unavailable:"The model service is temporarily unavailable. Please try again later.",
+  retry_later:"Please wait a few seconds and try again.",
+  upstream_busy:"The service is refreshing. Please try again in a moment.",
+  client_update_required:"This code requires the latest TokenX. Install the latest app and connect again.",
+  daily_limit_reached:"Today’s allowance is used up. Access resumes at your daily reset time.",
+  credit_limit_reached:"Your AI credit allowance is used up. Contact the administrator to add credits.",
+  credit_usage_unavailable:"AI usage couldn’t be verified. Please wait for synchronization or contact the administrator.",
+  credit_verification_unavailable:"Couldn’t confirm your AI credit allowance. Please try again when verification is available.",
+  model_pricing_unavailable:"This model’s credit price is unavailable. Choose another model or contact the administrator.",
+  device_helper_missing:"Device verification is not installed. Please contact the administrator.",
+  codex_environment_unavailable:"Windows couldn't configure Codex. Please try connecting again.",
+  codex_configuration_unavailable:"Couldn't configure Codex. Make sure its settings are writable, then try again.",
+  device_store_locked:"Your system's secure storage is locked or unavailable. Sign in to your system account again, then retry.",
+  device_key_missing:"This device's credentials are missing. Contact the administrator to reactivate.",
+  platform_not_supported:"Device activation requires Windows or macOS.",
+  device_store_unavailable:"Device verification is unavailable. Please contact the administrator."
+};
+function tokenFail(reason){
+  const i=document.getElementById('token-input'),b=document.getElementById('token-submit');
+  i.disabled=false;i.classList.add('bad');
+  b.disabled=false;b.textContent='Connect';
+  document.getElementById('token-errmsg').textContent=TOKEN_ERRS[reason]||TOKEN_ERRS.verification_unavailable;
+  document.getElementById('token-err').classList.add('show');
+  i.focus();i.select();
+}
+async function submitToken(){
+  const i=document.getElementById('token-input'),b=document.getElementById('token-submit');
+  const token=i.value.trim();
+  if(!token||b.disabled) return;
+  i.disabled=true;b.disabled=true;
+  b.innerHTML='<span class="spinner"></span> Verifying\u2026';
+  document.getElementById('token-err').classList.remove('show');
+  let d;
+  try{
+    const r=await fetch('/api/token-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});
+    d=await r.json();
+  }catch(_){ tokenFail('verification_unavailable'); return; }
+  if(!d||!d.ok){ tokenFail(d&&d.reason); return; }
+
+  resetTokenForm();
+  bridgeActionError=null;
+  show('connected');
+  await fetch('/api/status').then(r=>r.json()).then(applyStatus).catch(()=>{});
+}
+async function toggleCodex(){
+  if(document.getElementById('codex-toggle').getAttribute('aria-disabled')==='true')return;
+  try{
+    const r=await fetch('/api/toggle-codex',{method:'POST'}),d=await r.json();
+    bridgeActionError=r.ok?null:d.error||'codex_configuration_unavailable';
+    await fetch('/api/status').then(r=>r.json()).then(applyStatus);
+  }catch(_){
+    bridgeActionError='verification_unavailable';
+    showBridgeError(bridgeActionError);
+  }
+}
+async function disconnect(){
+  try{
+    const response=await fetch('/api/disconnect',{method:'POST'});
+    if(!response.ok) return;
+    bridgeActionError=null;
+    resetTokenForm();
+    setToggle('codex',false);
+    show('idle');
+    document.getElementById('token-input').focus();
+  }catch(_){}
+}
+// Mirrors the Codex state, including changes from another window or a restored
+// session. Only connected responses update the active bridge controls.
+function usageDuration(seconds){
+  if(!Number.isFinite(seconds))return '—';
+  const minutes=Math.floor(Math.max(0,seconds)/60),hours=Math.floor(minutes/60);
+  if(!hours)return seconds>0&&minutes===0?'< 1 min':minutes+' min';
+  return String(hours).padStart(2,'0')+' hr'+(minutes%60?' '+String(minutes%60).padStart(2,'0')+' min':'');
+}
+function creditAmount(value){
+  if(!Number.isFinite(value)||value<0)return '—';
+  if(value>0&&value<.01)return '< 0.01';
+  return value.toLocaleString('en-US',{maximumFractionDigits:2});
+}
+function showBridgeError(reason){
+  const status=document.getElementById('codex-text');
+  status.textContent=['codex_environment_unavailable','codex_configuration_unavailable'].includes(reason)?'Setup unavailable':'Connection error';
+  status.title=TOKEN_ERRS[reason]||TOKEN_ERRS.verification_unavailable;
+  status.setAttribute('aria-label',status.textContent+'. '+status.title);
+}
+function syncStatus(d){
+  const u=d.usage,q=d.quota,credit=q?.mode==='credits';
+  const limited=credit?Number.isFinite(q.creditLimit):Number.isFinite(u?.limitSeconds);
+  const exhausted=credit?(q.exhausted||q.remainingCredits===0||d.pauseReason==='credit_limit_reached'):(d.pauseReason==='daily_limit_reached'||u?.quotaExhausted);
+  const blocked=!!d.codexEnabled&&(d.verified===false||!!exhausted||credit&&q.accountingBlocked),on=!!d.codexEnabled&&!blocked;
+  if(on)bridgeActionError=null;
+  setToggle('codex',on);
+  const toggle=document.getElementById('codex-toggle');
+  toggle.setAttribute('aria-disabled',String(blocked));
+  const status=document.getElementById('codex-text');status.title='';status.removeAttribute('aria-label');
+  if(blocked)status.textContent=exhausted?(credit?'Credit limit reached':'Daily limit reached'):credit&&q.accountingBlocked?'Usage unavailable':'Verification paused';
+  if(bridgeActionError||(!d.codexEnabled&&d.authError))showBridgeError(bridgeActionError||d.authError);
+  const card=document.getElementById('today-card');
+  card.classList.toggle('inactive',!on);card.classList.toggle('unlimited',!limited);
+  card.setAttribute('aria-label',credit?'AI credit usage':"Today's usage");
+  document.getElementById('today-title').textContent=credit?'AI credits':'Today’s usage';
+  document.getElementById('today-used').textContent=credit?(Number.isFinite(q.usedCredits)?creditAmount(q.usedCredits):'—'):u?.tracked?usageDuration(u.usedSeconds):'—';
+  document.getElementById('today-limit').textContent=credit?'/ '+creditAmount(q.creditLimit)+' credits':u?.policyPending?'/ Syncing time allowance':limited?'/ '+usageDuration(u.limitSeconds):u?'/ No daily limit':'/ Usage unavailable';
+  const fraction=credit?q.usedCredits/q.creditLimit:u?.usedSeconds/u?.limitSeconds;
+  document.getElementById('today-fill').style.width=limited&&Number.isFinite(fraction)?Math.min(100,Math.max(0,fraction*100))+'%':'0%';
+  const remaining=document.getElementById('today-remaining');
+  remaining.textContent=credit?(q.accountingBlocked||q.syncError?'—':creditAmount(q.remainingCredits)+' remaining'):u?.policyPending?'Verifying time allowance':!u?.tracked?'No report yet':limited?(u.syncError&&!on?'—':usageDuration(u.remainingSeconds)+' remaining'):'No daily cap';
+  const reset=document.getElementById('today-reset');reset.hidden=credit||!limited;
+  const resetTime=u?.resetTime||'00:00';
+  reset.textContent=credit?'':'Resets '+resetTime+' · UTC+8';
+  reset.title=credit?'':'Resets every day at '+resetTime+' Beijing time (UTC+8)';
+  if(credit)reset.removeAttribute('aria-label');else reset.setAttribute('aria-label',reset.title);
+  const sync=document.getElementById('today-sync'),ago=credit?q.lastSyncedAgoSeconds:u?.lastSyncedAgoSeconds;
+  const syncError=credit?q.syncError||(!d.verified?d.aiCreditDiagnostics?.lastError:null):u?.syncError||d.usageDiagnostics?.lastError;
+  sync.textContent=!d.codexEnabled?(credit?'Paused':'Paused · not counting'):syncError?'Sync unavailable':credit&&d.aiCreditDiagnostics?.pendingRequests?'Syncing usage':!Number.isFinite(ago)?'Waiting for report':ago<60?'Synced just now':'Synced '+Math.floor(ago/60)+' min ago';
+  sync.title=syncError?'Usage report: '+syncError:credit?'Estimated from completed model requests; idle time does not consume credits.':'Counts while Codex is enabled, including idle time.';
+  const expiry=document.getElementById('plan-expires'),at=d.licenseExpiresAt;
+  if(at===null){
+    expiry.textContent='No expiration';expiry.removeAttribute('datetime');expiry.title='This plan has no expiration date.';
+  }else if(Number.isSafeInteger(at)&&at>=0&&at<=8640000000000){
+    const date=new Date(at*1000);
+    const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date);
+    const value=type=>parts.find(part=>part.type===type)?.value||'';
+    expiry.textContent=value('year')+'-'+value('month')+'-'+value('day')+' '+value('hour')+':'+value('minute')+' · UTC+8';
+    expiry.setAttribute('datetime',date.toISOString());expiry.title='Plan expiration in Beijing time (UTC+8).';
+  }else{
+    expiry.textContent='—';expiry.removeAttribute('datetime');expiry.title='Waiting for the plan expiration from the server.';
+  }
+}
+function applyStatus(d){
+  window.tokenxCommunications?.status(d);
+  if(d.connected){syncStatus(d);if(activeView!=='connected')show('connected');}
+  else if(activeView!=='idle'){
+    resetTokenForm();show('idle');
+    if(d.authError){document.getElementById('token-errmsg').textContent=TOKEN_ERRS[d.authError]||TOKEN_ERRS.verification_unavailable;document.getElementById('token-err').classList.add('show');}
+  }
+}
+fetch('/api/status').then(r=>r.json()).then(applyStatus).catch(()=>show('idle'));
+setInterval(()=>fetch('/api/status').then(r=>r.json()).then(applyStatus).catch(()=>{}),2000);
+setInterval(()=>fetch('/api/heartbeat',{method:'POST'}).catch(()=>{}),2000);
+// pagehide also fires on reload/navigation; the bridge gives a returning page
+// time to cancel this close notice. A frozen/minimized tab does not send it.
+// persisted===true means bfcache (not a real close) — skip those.
+window.addEventListener('pagehide',function(e){if(e.persisted)return;try{navigator.sendBeacon('/api/closing')}catch(_){}});
+
+// ─── Ambient footer animation: "Dither Crossing" ───────────────────────────
+// A 4px-pitch grid thresholded through an 8x8 Bayer matrix, with a travelling
+// crest so the dissolve EDGE sweeps left→right — packets leaving the local
+// client and arriving saturated on the Copilot side.
+//
+// This window can sit open for days, so idle cost is the whole design problem:
+//   • No frames are scheduled at all when the tab is hidden, Codex is
+//     paused, or prefers-reduced-motion is set — those draw ONE static frame
+//     and then cancel the rAF, rather than redrawing an identical picture 20x
+//     a second forever.
+//   • The fixed dark palette is resolved once into a cached alpha ramp, so
+//     the hot loop indexes an array instead of building rgba() strings per
+//     cell (which would be ~20k string allocations a second).
+//   • Redraw is capped at 20fps by a timestamp gate inside a single rAF loop.
+(function(){
+  var host=document.getElementById('dx');
+  if(!host||!host.querySelector) return;
+  var cv=document.getElementById('dx-canvas');
+  if(!cv||!cv.getContext) return;            // no canvas → block stays empty
+  var ctx=cv.getContext('2d');
+  var BAYER=[0,32,8,40,2,34,10,42,48,16,56,24,50,18,58,26,12,44,4,36,14,46,6,38,60,28,52,20,62,30,54,22,3,35,11,43,1,33,9,41,51,19,59,27,49,17,57,25,15,47,7,39,13,45,5,37,63,31,55,23,61,29,53,21];
+  for(var i=0;i<64;i++)BAYER[i]=(BAYER[i]+0.5)/64;
+  var P=4,D=3,W=0,H=0,t=0,raf=0,last=0,pal=null;
+  var reduceMQ=window.matchMedia?matchMedia('(prefers-reduced-motion:reduce)'):{matches:false};
+
+  function rgb(h){var m=/^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec((h||'').trim());
+    return m?[parseInt(m[1],16),parseInt(m[2],16),parseInt(m[3],16)]:[128,128,128];}
+  // Continuous muted → accent1 → accent2 ramp across the span, so the colour
+  // shifts smoothly instead of stepping between three hard bands. Built as a
+  // 2D lookup (HUES columns x 13 alpha steps) once, so the hot loop
+  // only indexes an array — no per-cell string building, no per-cell lerp.
+  var HUES=48;
+  function mix(a,b,k){return [a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k,a[2]+(b[2]-a[2])*k];}
+  function buildPalette(){
+    var cs=getComputedStyle(document.documentElement);
+    var cm=rgb(cs.getPropertyValue('--muted')||'#8b949e');
+    var c1=rgb(cs.getPropertyValue('--accent1')||'#58a6ff');
+    var c2=rgb(cs.getPropertyValue('--accent2')||'#a371f7');
+    pal=[];
+    for(var h=0;h<HUES;h++){
+      var u=h/(HUES-1);
+      // Two smoothstepped legs: muted→accent1 over the first half, then
+      // accent1→accent2. Smoothstep keeps the joint at u=0.5 from reading as a
+      // crease the way a raw linear blend does.
+      var c;
+      if(u<0.5){var k=u/0.5;c=mix(cm,c1,k*k*(3-2*k));}
+      else{var k2=(u-0.5)/0.5;c=mix(c1,c2,k2*k2*(3-2*k2));}
+      var r=Math.round(c[0]),g=Math.round(c[1]),b=Math.round(c[2]),col=[];
+      for(var i=0;i<=12;i++)col.push('rgba('+r+','+g+','+b+','+(i/12).toFixed(3)+')');
+      pal.push(col);
+    }
+  }
+  function size(){
+    var r=host.getBoundingClientRect(),dpr=Math.min(2,window.devicePixelRatio||1);
+    W=Math.max(1,Math.round(r.width));H=Math.max(1,Math.round(r.height));
+    cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+  }
+  function isPaused(){return host.getAttribute('data-state')==='paused';}
+  function paint(){
+    ctx.clearRect(0,0,W,H);
+    if(!pal)return;
+    var paused=isPaused(), head=((t*0.16)%1.9)-0.45;
+    for(var x=1;x<W;x+=P){
+      var u=x/W;
+      var col=pal[(u*(HUES-1))|0];
+      var g=paused?0:Math.exp(-Math.pow((u-head)*3.4,2))*0.55;
+      for(var y=1;y<H;y+=P){
+        var d=(0.10+u*0.80)*(0.35+0.65*(y/H))+g;
+        if(d<=0.02)continue; if(d>1)d=1;
+        if(d>BAYER[(((y/P)|0)&7)*8+(((x/P)|0)&7)]){
+          ctx.fillStyle=col[(d*12)|0];
+          ctx.fillRect(x,y,D,D);
+        }
+      }
+    }
+  }
+  function loop(ts){raf=requestAnimationFrame(loop);if(ts-last<50)return;last=ts;t+=0.05;paint();}
+  // The crux: when nothing can change, schedule nothing.
+  function sync(){
+    if(reduceMQ.matches||document.hidden||isPaused()){
+      if(raf){cancelAnimationFrame(raf);raf=0;}
+      paint(); return;
+    }
+    if(!raf){last=0;raf=requestAnimationFrame(loop);}
+  }
+  window.addEventListener('resize',function(){size();paint();},{passive:true});
+  document.addEventListener('visibilitychange',sync);
+  if(reduceMQ.addEventListener)reduceMQ.addEventListener('change',sync);
+  // Driven by setToggle(): dim and freeze when Codex is paused.
+  window.tokenxAnimState=function(active){
+    host.setAttribute('data-state',active?'active':'paused');sync();
+  };
+  buildPalette();size();sync();
+})();
+</script>
+<script id="client-communications">
+// Separate from the Codex panel: messages and updates cannot change its layout.
+(function(){
+ const $=id=>document.getElementById(id),state={connected:false,licenseId:null,inbox:[],nextBefore:null,unread:0,selected:null,generation:0,loading:false,update:{state:'idle'},updateBusy:false,confirmVersion:null};
+ const formatTime=seconds=>{if(!Number.isSafeInteger(seconds))return '';const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(seconds*1000)).map(part=>[part.type,part.value]));return parts.year+'-'+parts.month+'-'+parts.day+' '+parts.hour+':'+parts.minute+' · UTC+8';};
+ function errorText(error){return ({not_activated:'Connect with your activation code to view messages.',invalid_session:'Reconnect to refresh your message access.',authorization_changed:'Reconnect to refresh your message access.',device_mismatch:'This device no longer has message access.',retry_later:'Please wait a moment and try again.',manual_update_required:'This copy cannot update in place. Install the new version in a writable folder.',unsupported_platform:'Updates are not available for this platform yet.',invalid_signature:'The update could not be verified. Please check again later.',update_signature_invalid:'The update could not be verified. Please check again later.',update_hash_mismatch:'The download did not pass verification. Please download it again.',checksum_mismatch:'The download did not pass verification. Please download it again.',download_size_mismatch:'The download was incomplete. Please download it again.',untrusted_update:'The update signature could not be verified. Please check again later.',update_checksum_mismatch:'The download did not pass verification. Please check for updates again.',update_size_mismatch:'The download was incomplete. Please check for updates again.',update_download_failed:'The download could not finish. Please try again.',update_install_failed:'The update could not be installed. Your current version is kept.',update_network_error:'Could not reach the update service. Please try again.',update_timeout:'The update request timed out. Please try again.',update_busy:'An update operation is already in progress.',not_packaged:'This development copy cannot install an update.',no_release:'No update has been published yet.'})[error]||'Could not complete this request. Please try again.';}
+ async function api(route,body){const response=await fetch(route,{method:body===undefined?'GET':'POST',...(body===undefined?{}:{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),cache:'no-store'});const data=await response.json();if(!response.ok||data.ok===false)throw Error(data.error||'request_failed');return data;}
+ function setError(id,error){$(id).textContent=error?errorText(error):'';$(id).hidden=!error;}
+ function clearMessages(){state.generation++;state.inbox=[];state.nextBefore=null;state.selected=null;state.unread=0;state.loading=false;$('inbox-subject').textContent='';$('inbox-body').textContent='';$('inbox-date').textContent='';$('inbox-overview').hidden=false;$('inbox-detail').hidden=true;setError('inbox-error',null);renderInbox();}
+ function renderInbox(){
+  $('inbox-badge').hidden=state.unread===0;$('inbox-badge').textContent=state.unread>99?'99+':String(state.unread);$('inbox-open').setAttribute('aria-label',state.unread?`Messages, ${state.unread} unread`:'Messages');
+  $('inbox-summary').textContent=state.loading?'Refreshing…':state.unread?state.unread+' unread':'Messages from TokenX Support';$('inbox-refresh').disabled=state.loading||!state.connected;$('inbox-more').hidden=state.nextBefore===null;$('inbox-more').disabled=state.loading;
+  $('inbox-empty').hidden=state.inbox.length>0;$('inbox-empty').textContent=state.connected?'No messages yet.':'Connect to view your messages.';
+  $('inbox-list').replaceChildren();
+  for(const item of state.inbox){const button=document.createElement('button');button.type='button';button.className='message-item'+(item.readAt==null?' unread':'');button.setAttribute('aria-label',(item.readAt==null?'Unread: ':'')+item.title);const title=document.createElement('strong');title.textContent=item.title||'TokenX Support';const time=document.createElement('time');time.textContent=formatTime(item.createdAt);button.append(title,time);button.onclick=()=>void showMessage(item.id);$('inbox-list').append(button);}
+ }
+ async function loadInbox({refresh=false,more=false}={}){
+  if(!state.connected){clearMessages();return;}if(state.loading)return;
+  const generation=state.generation;state.loading=true;setError('inbox-error',null);renderInbox();
+  try{const data=await api(refresh||more?'/api/inbox/refresh':'/api/inbox',refresh||more?{...(more?{before:state.nextBefore}:{})}:undefined);if(generation!==state.generation)return;if(state.licenseId&&data.licenseId!==state.licenseId){clearMessages();state.licenseId=null;return;}
+   if(data.licenseId)state.licenseId=data.licenseId;const incoming=Array.isArray(data.messages)?data.messages:[];state.inbox=more?[...state.inbox,...incoming.filter(item=>!state.inbox.some(old=>old.id===item.id))]:incoming;state.nextBefore=Number.isSafeInteger(data.nextBefore)?data.nextBefore:null;state.unread=Math.max(0,Number(data.unreadCount)||0);if(data.error)setError('inbox-error',data.error);
+  }catch(error){if(generation===state.generation)setError('inbox-error',error.message);}finally{if(generation===state.generation){state.loading=false;renderInbox();}}
+ }
+ async function showMessage(id){
+  const item=state.inbox.find(value=>value.id===id);if(!item)return;state.selected=id;$('inbox-overview').hidden=true;$('inbox-detail').hidden=false;$('inbox-subject').textContent=item.title||'TokenX Support';$('inbox-date').textContent=formatTime(item.createdAt);$('inbox-body').textContent=item.body||'';setError('inbox-error',null);
+  if(item.readAt!=null)return;const generation=state.generation;
+  try{const data=await api('/api/inbox/read',{ids:[id]});if(generation!==state.generation||data.licenseId!==state.licenseId)return;item.readAt=data.serverTime||Math.floor(Date.now()/1000);state.unread=Math.max(0,Number(data.unreadCount)||0);renderInbox();}catch(error){if(generation===state.generation)setError('inbox-error',error.message);}
+ }
+ function openDialog(id,button){$(id).showModal();$(button).setAttribute('aria-expanded','true');}
+ function closeDialog(id,button){if(id==='update-dialog'){state.confirmVersion=null;$('update-confirm').hidden=true;$('update-actions').hidden=false;}$(id).close();$(button).setAttribute('aria-expanded','false');$(button).focus();}
+ function renderUpdate(){
+  const u=state.update||{},s=u.state||'idle',busy=state.updateBusy||['checking','downloading','installing'].includes(s);$('update-current').textContent=u.currentVersion?'Installed · '+u.currentVersion:'TokenX';$('update-version').textContent=u.version?'TokenX '+u.version:'TokenX';
+  const progress=Number.isFinite(u.progress)?Math.max(0,Math.min(100,u.progress)):0;
+  $('update-status').textContent=u.reason==='no_release'?'No update has been published yet.':({idle:'Check for a newer version.',checking:'Checking for updates…','up-to-date':'You’re up to date.',available:'A new version is available.',downloading:'Downloading · '+Math.round(progress)+'%',ready:'Ready to install.',installing:'Restarting TokenX…',error:'Update paused.'})[s]||'Check for a newer version.';
+  $('update-notes').textContent=u.notes||'';$('update-notes').hidden=!u.notes;$('update-progress').hidden=s!=='downloading';$('update-progress').setAttribute('aria-valuenow',String(Math.round(progress)));$('update-progress-fill').style.width=progress+'%';setError('update-error',u.error);
+  $('update-badge').hidden=!['available','downloading','ready'].includes(s);$('update-check').hidden=['available','downloading','ready','installing'].includes(s);$('update-check').disabled=busy;$('update-download').hidden=s!=='available';$('update-download').disabled=busy;$('update-install').hidden=s!=='ready';$('update-install').disabled=busy;$('update-confirm-install').disabled=busy;$('update-cancel-install').disabled=s==='installing';
+  if(s!=='ready'||state.confirmVersion&&state.confirmVersion!==u.version){state.confirmVersion=null;$('update-confirm').hidden=true;$('update-actions').hidden=false;}
+ }
+ async function updateAction(action){if(state.updateBusy)return;state.updateBusy=true;setError('update-error',null);renderUpdate();try{const data=await api('/api/update/'+action,action==='install'?{confirm:true,version:state.confirmVersion}:{});state.update=data.update||data;renderUpdate();}catch(error){state.update={...state.update,state:'error',error:error.message};renderUpdate();}finally{state.updateBusy=false;renderUpdate();}}
+ function status(data){
+  const wasConnected=state.connected,incomingId=data.inbox?.licenseId||null;if((!data.connected&&wasConnected)||(incomingId&&state.licenseId&&incomingId!==state.licenseId))clearMessages();state.connected=!!data.connected;if(incomingId)state.licenseId=incomingId;if(!state.connected)state.licenseId=null;
+  const previous=state.unread;if(data.inbox&&state.connected)state.unread=Math.max(0,Number(data.inbox.unreadCount)||0);if(previous!==state.unread||wasConnected!==state.connected)renderInbox();
+  if($('inbox-dialog').open&&state.connected&&previous!==state.unread&&!state.loading)void loadInbox();
+  if(data.update)state.update=data.update;else if(data.version&&!state.update.currentVersion)state.update.currentVersion=data.version;renderUpdate();
+ }
+ $('inbox-open').onclick=()=>{openDialog('inbox-dialog','inbox-open');$('inbox-overview').hidden=false;$('inbox-detail').hidden=true;void loadInbox({refresh:true});};$('inbox-close').onclick=()=>closeDialog('inbox-dialog','inbox-open');$('inbox-dialog').oncancel=()=>$('inbox-open').setAttribute('aria-expanded','false');$('inbox-refresh').onclick=()=>void loadInbox({refresh:true});$('inbox-more').onclick=()=>void loadInbox({more:true});$('inbox-back').onclick=()=>{$('inbox-overview').hidden=false;$('inbox-detail').hidden=true;setError('inbox-error',null);};
+ $('update-open').onclick=()=>{openDialog('update-dialog','update-open');renderUpdate();};$('update-close').onclick=()=>closeDialog('update-dialog','update-open');$('update-dialog').oncancel=()=>{state.confirmVersion=null;$('update-confirm').hidden=true;$('update-actions').hidden=false;$('update-open').setAttribute('aria-expanded','false');};$('update-check').onclick=()=>void updateAction('check');$('update-download').onclick=()=>void updateAction('download');$('update-install').onclick=()=>{state.confirmVersion=state.update.version;$('update-actions').hidden=true;$('update-confirm').hidden=false;$('update-confirm-install').focus();};$('update-cancel-install').onclick=()=>{state.confirmVersion=null;$('update-confirm').hidden=true;$('update-actions').hidden=false;};$('update-confirm-install').onclick=()=>{if(state.confirmVersion&&state.confirmVersion===state.update.version)void updateAction('install');};
+ window.tokenxCommunications={status};
+})();
+
+</script>
+</body>
+</html>

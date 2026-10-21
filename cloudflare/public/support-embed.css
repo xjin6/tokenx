@@ -1,0 +1,10 @@
+/* The parent owns navigation and the shared administrator session. */
+.support-embedded>footer,.support-embedded>header .brand,.support-embedded #signout{display:none!important}
+.support-embedded{display:flow-root;min-height:0;background:transparent}
+.support-embedded>header{max-width:none;padding:0 0 8px;justify-content:flex-end}
+.support-embedded>main{max-width:none;padding:0 0 12px}
+.support-embedded .page-title{margin-top:0}
+.support-embedded .admin-strip{margin-bottom:18px}
+.support-embedded #toast{padding:0 3px}
+.support-embedded dialog[open]{position:fixed;inset:auto;left:50%;top:calc(var(--host-visible-top,0px) + var(--host-visible-height,100vh)/2);margin:0;transform:translate(-50%,-50%);max-height:max(32px,calc(var(--host-visible-height,100vh) - 24px));overscroll-behavior:contain}
+@media(max-width:620px){.support-embedded>header,.support-embedded>main{padding-left:2px;padding-right:2px}.support-embedded .page-title h1{font-size:20px}}

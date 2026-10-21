@@ -1,0 +1,34 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
+const root=path.resolve(__dirname,'..'),out=path.join(root,'output/preview');
+execFileSync(process.execPath,[path.join(__dirname,'build-credit-review.js')]);
+let client=fs.readFileSync(path.join(out,'tokenx-credit-screen.html'),'utf8');
+const transport=`
+const communicationsChannel='tokenx-communications-preview',communicationsPending=new Map();let communicationsId=0;
+window.addEventListener('message',event=>{if(event.origin!==location.origin||event.source!==window.parent||event.data?.channel!==communicationsChannel||event.data.type!=='response')return;const pending=communicationsPending.get(event.data.id);if(!pending)return;communicationsPending.delete(event.data.id);clearTimeout(pending.timer);pending.resolve(event.data);});
+async function previewRequest(route,options){
+ if(window.parent===window)return {ok:false,json:async()=>({error:'preview_parent_required'})};
+ const id=++communicationsId,body=options?.body?JSON.parse(options.body):undefined;
+ const response=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>{communicationsPending.delete(id);reject(Error('preview_timeout'));},10000);communicationsPending.set(id,{resolve,reject,timer});window.parent.postMessage({channel:communicationsChannel,type:'request',id,route,body},location.origin);});
+ return {ok:response.status<400,json:async()=>route==='/api/status'?{...previewData,...response.result}:response.result};
+}
+`;
+client=client.replace(/async function previewRequest\(route\)\{[\s\S]*?\n\}/,()=>transport);
+client=client.replace('href="https://auth.tokenx.dns.army/support" target="_blank" rel="noopener noreferrer"','href="#" onclick="window.parent.postMessage({channel:\'tokenx-communications-preview\',type:\'focus-support\'},location.origin);return false"');
+if(/\bfetch\s*\(|sendBeacon|XMLHttpRequest|WebSocket|EventSource/.test(client))throw Error('Client review contains live transport');
+fs.writeFileSync(path.join(out,'tokenx-communications-screen.html'),client);
+let support=fs.readFileSync(path.join(root,'cloudflare/public/support.html'),'utf8');
+for(const name of ['support.css','support-embed.css'])support=support.replace('<link rel="stylesheet" href="/'+name+'">',()=>'<style>'+fs.readFileSync(path.join(root,'cloudflare/public',name),'utf8')+'</style>');
+support=support.replace('<script src="/support.js" defer></script>','');
+let script=fs.readFileSync(path.join(root,'cloudflare/public/support.js'),'utf8');
+// The reviewed admin frame communicates only with this in-memory parent broker.
+script=script.replace(/\bfetch\(/g,'blockedPreviewNetwork(');
+script='function blockedPreviewNetwork(){throw Error("No live service requests in this preview");}\n'+script;
+support=support.replace('</body>',()=>'<script>'+script.replace(/<\/script/gi,'<\\/script')+'</script></body>');
+for(const name of ['tokenx.svg','tokenx-wordmark.svg'])support=support.replaceAll('/'+name,'data:image/svg+xml;base64,'+fs.readFileSync(path.join(root,'assets',name)).toString('base64'));
+fs.writeFileSync(path.join(out,'support-communications-screen.html'),support);
+const host=fs.readFileSync(path.join(__dirname,'communications-preview/host.js'),'utf8');
+const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TokenX · Messages & updates review</title><style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#0a0c10;color:#e6edf3;font:14px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}header,main{max-width:1420px;margin:auto;padding:26px 24px}header{display:flex;justify-content:space-between;gap:20px;align-items:center}h1{font-size:23px;font-weight:550;margin:3px 0}p{font-size:12px;color:#959ead;margin:0}.eyebrow{font-size:10px;letter-spacing:.15em;color:#a48ef2}header a{font-size:12px;color:#b7a4ec;text-decoration:none}main{padding-top:6px;display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:25px;align-items:start}.review-admin{min-width:0;border:1px solid #303343;border-radius:14px;padding:20px;background:#12161e}.preview-label{font-size:11px;color:#a2a7b5;letter-spacing:.08em;text-transform:uppercase;margin-bottom:12px}iframe{display:block;width:100%;border:0}#support-screen{height:860px}.client-window{border:1px solid #30363d;border-radius:13px;overflow:hidden;box-shadow:0 20px 60px #0006}.window-top{height:29px;background:#21262d;color:#8b949e;text-align:center;font-size:11px;line-height:29px}#client-screen{height:540px}.client-review{position:sticky;top:24px}.customer-switch{display:flex;gap:6px;align-items:center;margin:15px 0 10px}.customer-switch span{font-size:11px;color:#8b949e;margin-right:4px}.customer-switch button{font:inherit;font-size:11px;background:transparent;border:1px solid #30363d;color:#9a9fae;padding:5px 9px;border-radius:7px;cursor:pointer}.customer-switch button[aria-pressed=true]{color:#d9ccfa;border-color:#766294;background:#a371f70c}.review-note{font-size:11px;line-height:1.8;margin-top:15px;color:#8993a3}button:focus-visible,a:focus-visible{outline:2px solid #58a6ff;outline-offset:2px}@media(max-width:1100px){main{grid-template-columns:minmax(0,1fr)}.client-review{position:static;width:400px;max-width:100%;justify-self:center}#support-screen{height:850px}}@media(max-width:600px){header,main{padding:18px 12px}.review-admin{padding:12px}h1{font-size:20px}header a{display:none}}
+</style></head><body><header><div><span class="eyebrow">TOKENX · LOCAL PREVIEW</span><h1>Messages & app updates</h1><p>Send a message from Support, then open the inbox in the client. Both views share demo data.</p></div><a href="admin-credit-preview.html">Accounts preview ↗</a></header><main><section class="review-admin"><div class="preview-label">Admin · Support Center</div><iframe id="support-screen" title="Admin Support preview"></iframe></section><aside class="client-review"><div class="preview-label">TokenX client</div><div class="client-window"><div class="window-top">TokenX</div><iframe id="client-screen" title="Client messages and updates preview"></iframe></div><div class="customer-switch"><span>Preview account</span><button data-customer="0" aria-pressed="true">Jamie Park</button><button data-customer="1" aria-pressed="false">Alex Chen</button></div><p class="review-note">Local preview only. Messages stay in page memory. Update downloads and restarting are simulated; no files are downloaded or installed.</p><p class="review-note">发送给 Jamie 的消息，只会在 Jamie 对应的客户端里显示。右上角两个图标分别是消息与版本更新。</p></aside></main><script>${host.replace(/<\/script/gi,'<\\/script')}</script></body></html>`;
+fs.writeFileSync(path.join(out,'tokenx-communications-review.html'),html);console.log(path.join(out,'tokenx-communications-review.html'));

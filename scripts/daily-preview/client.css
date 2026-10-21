@@ -1,0 +1,26 @@
+.state-stage{gap:20px;padding:16px 0;justify-content:center}
+#view-connected .panel-row{margin-bottom:0}
+/* Inherit TokenX's panel; match Kobashi dark-mode usage colors exactly. */
+.today-card{width:100%;margin:17px 0 0;padding:17px 0 0;background:transparent;border:0;border-top:1px solid var(--panel-border);border-radius:0}
+.today-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.today-head>span:last-child{font-size:9px;white-space:nowrap}
+.today-numbers{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;margin:13px 0 13px;font-variant-numeric:tabular-nums}
+.today-numbers strong{font-size:21px;letter-spacing:-.45px;font-weight:550;color:var(--fg)}
+.today-numbers>span{font-size:12px;color:var(--muted)}
+.today-track{height:5px;background:var(--toggle-bg);border-radius:3px;overflow:hidden}
+.today-track>div{height:100%;background:linear-gradient(90deg,var(--accent1),var(--accent2));border-radius:3px;width:92%}
+.today-meta{display:flex;justify-content:space-between;flex-wrap:wrap;gap:5px 8px;font-size:10px;line-height:1.5;margin-top:11px;color:var(--accent1)}
+.today-meta>span:last-child{color:var(--muted)}
+#today-reset{white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums}
+.today-notice{font-size:11px;line-height:1.6;color:var(--muted);border-top:1px solid var(--panel-border);padding-top:12px;margin-top:13px}
+.today-numbers strong,.today-meta{transition:color .2s ease}
+/* Keep text readable; dim the statistics rather than the whole panel/controls. */
+.today-card.inactive .today-numbers strong,.today-card.inactive .today-meta{color:var(--muted)}
+.today-card.inactive .today-track>div{background:linear-gradient(90deg,#6e7681,var(--muted))}
+.today-card.unlimited .today-track{display:none}.today-card.unlimited .today-meta{margin-top:0}
+#view-connected{display:flex}#view-idle{display:none}
+.dx{height:44px;opacity:.65;background:radial-gradient(circle,var(--accent1) 1px,transparent 1px);background-size:5px 5px;mask-image:linear-gradient(90deg,transparent,#000,transparent)}
+.dx canvas{display:none}.toggle[aria-disabled=true]{opacity:.4;cursor:not-allowed}.toggle:focus-visible{outline:2px solid var(--accent1);outline-offset:3px}
+.dx[data-state="paused"]{opacity:.25}
+@media(prefers-reduced-motion:reduce){.today-numbers strong,.today-meta{transition:none}}
+[hidden]{display:none!important}

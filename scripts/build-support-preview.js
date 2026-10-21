@@ -1,0 +1,10 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'..'),dir=path.join(__dirname,'support-preview');
+let html=fs.readFileSync(path.join(dir,'page.html'),'utf8');
+const css=fs.readFileSync(path.join(dir,'style.css'),'utf8'),js=fs.readFileSync(path.join(dir,'app.js'),'utf8');
+html=html.replace('<link rel="stylesheet" href="./style.css">',()=>'<style>'+css+'</style>').replace('<script src="./app.js" defer></script>','').replace('</body>',()=>'<script>'+js.replace(/<\/script/gi,'<\\/script')+'</script></body>');
+for(const name of ['tokenx-wordmark.svg','tokenx.svg'])html=html.replaceAll('../../assets/'+name,'data:image/svg+xml;base64,'+fs.readFileSync(path.join(root,'assets',name)).toString('base64'));
+html=html.replace('../../output/preview/tokenx-admin-support-preview.html','tokenx-admin-support-preview.html');
+if(/\bfetch\s*\(|sendBeacon|localStorage|sessionStorage/.test(js))throw Error('Preview must remain in memory, without service requests');
+const output=path.join(root,'output/preview/tokenx-support-preview.html');fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,html);console.log(output);

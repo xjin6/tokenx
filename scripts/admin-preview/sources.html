@@ -1,0 +1,18 @@
+
+<section class="sources-section">
+  <div class="section-heading"><div><p class="eyebrow">ACCOUNTS</p><h2>Token sources</h2></div><div class="source-tools"><span class="demo-label">Demo data</span><button id="refresh-usage">Refresh usage</button></div></div>
+  <p class="source-intro">GitHub account usage · AI credits used this billing period</p>
+  <div id="source-cards" class="source-cards"></div>
+</section>
+<dialog id="edit-user-dialog"><form id="edit-user-form">
+  <p class="eyebrow">EDIT USER</p><h2>Update user name</h2>
+  <label for="edit-user-name">User name</label><input id="edit-user-name" maxlength="180" autocomplete="off" required>
+  <p class="hint">The activation code, token source and device binding stay the same.</p>
+  <div class="dialog-actions"><button type="button" id="cancel-edit-user" class="quiet">Cancel</button><button class="outline">Save changes</button></div>
+</form></dialog>
+<dialog id="edit-source-dialog"><form id="edit-source-form">
+  <p class="eyebrow">EDIT ACCOUNT</p><h2>Update account name</h2>
+  <label for="edit-source-name">Account name</label><input id="edit-source-name" maxlength="60" autocomplete="off" required>
+  <p class="hint">This name appears on the account card and in the token source menu.</p>
+  <div class="dialog-actions"><button type="button" id="cancel-edit-source" class="quiet">Cancel</button><button class="outline">Save changes</button></div>
+</form></dialog>

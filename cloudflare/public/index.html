@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TokenX · Admin</title>
+<link rel="icon" type="image/svg+xml" href="/tokenx.svg">
+<link rel="stylesheet" href="/admin.css"><link rel="stylesheet" href="/admin-support.css"><script src="/admin.js" defer></script><script src="/admin-support.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="brand"><h1><img src="/tokenx-wordmark.svg" width="168" height="50" alt="TokenX"></h1><span class="brand-divider" aria-hidden="true"></span><p>Admin console</p></div>
+  <div class="admin-header-actions"><nav id="admin-navigation" role="tablist" aria-label="Administrator sections" hidden><button id="admin-accounts" type="button" role="tab" aria-controls="workspace" aria-selected="true">Accounts</button><button id="admin-support" type="button" role="tab" aria-controls="admin-support-panel" aria-selected="false" tabindex="-1"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4h12v9H9l-5 3V4Z" stroke-linejoin="round"/><path d="M7 7h6M7 10h4" stroke-linecap="round"/></svg>Support<span id="admin-support-count" hidden></span></button></nav><button id="logout" class="quiet" hidden>Sign out</button></div>
+</header>
+<main>
+<section id="login">
+  <p class="eyebrow">WELCOME BACK</p><h2>Manage your access codes.</h2>
+  <p>Sign in with your administrator password.</p>
+  <form id="login-form"><label for="secret">Administrator password</label><input id="secret" type="password" autocomplete="off" required><button class="primary">Sign in</button></form>
+  <p class="hint">Your password stays in this page until you sign out or close it.</p>
+</section>
+<div id="workspace" role="tabpanel" aria-labelledby="admin-accounts" hidden>
+<section class="sources-section">
+  <div class="section-heading"><div><p class="eyebrow">ACCOUNTS</p><h2>Token sources</h2></div><div class="source-tools"><button id="refresh-usage">Refresh usage</button></div></div>
+  <p class="source-intro">GitHub account usage · AI credits used this billing period</p>
+  <div id="source-cards" class="source-cards"></div>
+</section>
+<dialog id="edit-user-dialog"><form id="edit-user-form">
+  <p class="eyebrow">EDIT USER</p><h2>Update user name</h2>
+  <label for="edit-user-name">User name</label><input id="edit-user-name" maxlength="180" autocomplete="off" required>
+  <p class="hint">The activation code, token source and device binding stay the same.</p>
+  <div class="dialog-actions"><button type="button" id="cancel-edit-user" class="quiet">Cancel</button><button class="outline">Save changes</button></div>
+</form></dialog>
+<dialog id="edit-source-dialog"><form id="edit-source-form">
+  <p class="eyebrow">EDIT ACCOUNT</p><h2>Update account name</h2>
+  <label for="edit-source-name">Account name</label><input id="edit-source-name" maxlength="60" autocomplete="off" required>
+  <p class="hint">This name appears on the account card and in the token source menu.</p>
+  <div class="dialog-actions"><button type="button" id="cancel-edit-source" class="quiet">Cancel</button><button class="outline">Save changes</button></div>
+</form></dialog>
+
+<section>
+  <div class="section-heading"><div><p class="eyebrow">ACCESS</p><h2>Create activation codes</h2></div></div>
+  <form id="issue-form" class="issue">
+    <label>User name<input id="note" maxlength="180" placeholder="Name or reference" autocomplete="off"></label>
+    <div class="source-field"><label id="source-label">Token source</label><div class="source-picker"><button type="button" id="source-trigger" aria-labelledby="source-label source-value" aria-haspopup="listbox" aria-expanded="false"><span id="source-value">Loading…</span><span aria-hidden="true">⌄</span></button><div id="source-menu" class="source-menu" role="listbox" aria-label="Token source" hidden></div></div></div>
+    <label>Devices<input id="device-count" type="number" max="100" min="1" step="1" value="1" required aria-label="Allowed devices per code"></label><label>Quantity<input id="count" type="number" min="1" max="100" value="1" required></label>
+    <label class="expiry-create">Expires on<div class="datetime-fields"><div class="calendar-field"><input id="expiry" type="hidden"><button type="button" class="calendar-trigger" id="expiry-calendar-button" aria-label="Choose expiration date"><span id="expiry-calendar-label">Choose a date</span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="5" width="14" height="12" rx="2"/><path d="M6.5 3v4M13.5 3v4M3 9h14M6 12h2m4 0h2m-8 3h2m4 0h2"/></svg></button><div id="expiry-calendar" class="calendar-popover" hidden></div></div><input id="expiry-time" type="text" class="time-24" aria-label="Expiration time (24-hour)" value="23:59" placeholder="HH:mm" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" title="24-hour time: 00:00–23:59" autocomplete="off"></div></label>
+    <div class="daily-create">
+      <div class="quota-mode-field"><span class="quota-label">Usage limit</span><div class="quota-modes" role="radiogroup" aria-label="Usage limit mode"><label><input type="radio" name="daily-mode" id="daily-mode-none" value="none" checked><span>No limit</span></label><label><input type="radio" name="daily-mode" id="daily-mode-time" value="time"><span>Time</span></label><label><input type="radio" name="daily-mode" id="daily-mode-credits" value="credits"><span>AI credits</span></label></div></div>
+      <div class="daily-controls quota-controls"><div id="daily-time-fields" class="quota-time-fields" hidden><label>Hours<input id="daily-hours" type="number" value="2" min="0" max="24" step="1" disabled></label><label>Minutes<input id="daily-minutes" type="number" value="0" min="0" max="59" step="1" disabled></label></div><label id="daily-credit-field" class="quota-credit-field" hidden>Total assigned credits<input id="daily-credits" type="number" value="1000" min="0.01" max="1000000" step="0.01" inputmode="decimal" disabled></label><div id="daily-reset-fields" class="quota-reset-fields" hidden><label>Resets every day at<input id="daily-reset" type="text" value="00:00" placeholder="HH:mm" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" title="24-hour time: 00:00–23:59" autocomplete="off" disabled></label><span class="timezone">Beijing · UTC+8</span></div></div>
+      <p id="daily-create-summary">No daily limit. The code expiration still applies.</p>
+    </div>
+    <button class="primary">Create codes</button>
+  </form>
+  <div id="issued" hidden><p id="issued-summary" role="status"></p><div class="issued-actions"><button id="copy">Copy codes</button><button id="clear-codes" class="quiet">Dismiss</button></div><textarea id="codes" hidden readonly aria-label="New activation codes"></textarea></div>
+</section>
+<section>
+  <div class="section-heading"><div><p class="eyebrow">MANAGE</p><h2>Activation codes</h2></div><div class="toolbar"><div class="sort-control"><span>Sort by</span><div class="sort-picker"><button type="button" id="sort-trigger" aria-haspopup="listbox" aria-expanded="false"><span id="sort-label">Custom</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><div id="sort-menu" class="sort-menu" role="listbox" aria-label="Sort activation codes" hidden><button type="button" role="option" data-value="custom" aria-selected="true">Custom</button><button type="button" role="option" data-value="created_desc" aria-selected="false">Newest created</button><button type="button" role="option" data-value="name_asc" aria-selected="false">Name · A–Z</button><button type="button" role="option" data-value="name_desc" aria-selected="false">Name · Z–A</button><button type="button" role="option" data-value="activated_desc" aria-selected="false">Activated · newest</button><button type="button" role="option" data-value="activated_asc" aria-selected="false">Activated · oldest</button></div></div></div><button id="refresh">Refresh</button></div></div>
+  <span id="sort-status" class="sr-only" role="status" aria-live="polite"></span><div class="table-wrap"><table><colgroup><col><col><col><col><col><col><col><col></colgroup><thead><tr><th>User</th><th>Activation code</th><th><span class="status-column-label">Status</span></th><th>Total time</th><th title="Estimated AI credits from reported model usage">AI credits</th><th>Expires</th><th>Last seen</th><th>Actions</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <div class="pagination"><button id="previous" class="quiet">Previous</button><span id="page"></span><button id="next" class="quiet">Next</button></div>
+</section>
+</div>
+<div id="admin-support-panel" role="tabpanel" aria-labelledby="admin-support" hidden><iframe id="admin-support-frame" title="Administrator support inbox" sandbox="allow-scripts allow-forms allow-same-origin" allow="clipboard-write" referrerpolicy="no-referrer"></iframe></div>
+<p id="message" role="status" aria-live="polite"></p>
+</main>
+<dialog id="daily-dialog" aria-labelledby="daily-user">
+  <div class="usage-topbar"><p class="eyebrow">USAGE HISTORY</p><div class="usage-mode-controls"><div class="usage-tabs" role="tablist" aria-label="Usage statistics"><button type="button" id="usage-time-tab" role="tab" aria-selected="true" aria-controls="usage-statistics" data-usage-mode="time">Time</button><button type="button" id="usage-credits-tab" role="tab" aria-selected="false" aria-controls="usage-statistics" tabindex="-1" data-usage-mode="credits">AI credits</button></div><button type="button" id="close-daily" class="quiet" aria-label="Close usage history">✕</button></div></div>
+  <div class="daily-dialog-heading"><h2 id="daily-user"></h2><div class="daily-policy"><strong id="daily-rule"></strong><button id="edit-daily">Edit limit</button></div></div><p id="daily-rule-note" class="account-rule-note"></p>
+  <div id="usage-statistics" role="tabpanel" aria-labelledby="usage-time-tab">
+  <p id="daily-period" class="daily-subtitle"></p>
+  <div class="daily-summary"><div><span id="daily-used-label">Today used</span><strong id="daily-used"></strong></div><div><span id="daily-left-label">Remaining</span><strong id="daily-left"></strong></div><div><span id="daily-total-label">All-time total</span><strong id="daily-total"></strong></div><div class="devices-summary"><span>Devices</span><button type="button" id="edit-devices" aria-expanded="false" aria-controls="device-settings"><strong id="device-summary-value"></strong><span aria-hidden="true">›</span></button></div></div>
+  
+  <div class="device-policy" id="device-settings" hidden><div><h3>Device allowance</h3><p id="device-bound"></p><p id="device-save-note" role="status"></p><p id="device-error" class="error" role="alert"></p></div><div class="device-tools"><label>Allowed devices<input id="device-limit-edit" type="number" max="100" min="1" step="1" value="1"></label><button type="button" id="save-device-limit">Save</button></div></div><form id="daily-settings" hidden>
+    <div class="quota-mode-field"><span class="quota-label">Usage limit</span><div class="quota-modes" role="radiogroup" aria-label="Edit usage limit mode"><label><input type="radio" name="edit-daily-mode" id="edit-daily-mode-none" value="none" checked><span>No limit</span></label><label><input type="radio" name="edit-daily-mode" id="edit-daily-mode-time" value="time"><span>Time</span></label><label><input type="radio" name="edit-daily-mode" id="edit-daily-mode-credits" value="credits"><span>AI credits</span></label></div></div>
+    <div class="daily-controls quota-controls"><div id="edit-daily-time-fields" class="quota-time-fields" hidden><label>Hours<input id="edit-daily-hours" type="number" value="2" min="0" max="24" step="1" disabled></label><label>Minutes<input id="edit-daily-minutes" type="number" value="0" min="0" max="59" step="1" disabled></label></div><label id="edit-daily-credit-field" class="quota-credit-field" hidden>Total assigned credits<input id="edit-daily-credits" type="number" value="1000" min="0.01" max="1000000" step="0.01" inputmode="decimal" disabled></label><div id="edit-daily-reset-fields" class="quota-reset-fields" hidden><label>Resets every day at<input id="edit-daily-reset" type="text" value="00:00" placeholder="HH:mm" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" title="24-hour time: 00:00–23:59" autocomplete="off" disabled></label><span class="timezone">Beijing · UTC+8</span></div></div>
+    <p class="hint quota-edit-note">One limit mode applies at a time. Recorded usage is preserved. Only time limits reset daily; manual Disable and expiration still apply.</p>
+    <p id="edit-credit-note" class="hint" hidden>Total assigned credits do not reset. Increase the assigned total to add available credits. Requests already running can finish above the allowance.</p>
+    <p id="daily-edit-error" class="error" role="alert"></p>
+    <div class="dialog-actions"><button type="button" id="cancel-daily-edit" class="quiet">Cancel</button><button id="save-daily" class="outline">Save changes</button></div>
+  </form>
+  <div class="history-heading"><h3>Daily breakdown</h3><div class="history-ranges" role="group" aria-label="History range"><button type="button" data-days="7" aria-pressed="true">7 days</button><button type="button" data-days="30" aria-pressed="false">30 days</button></div></div>
+  <p id="daily-error" class="error" role="alert" hidden></p>
+  <p id="daily-loading" class="hint" role="status" hidden>Loading daily usage…</p>
+  <div id="daily-chart" class="daily-chart" aria-label="Daily connected time"></div>
+  <p id="chart-selection" class="chart-selection" aria-live="polite">Select a day to see its exact time.</p>
+  <div class="history-scroll"><table class="history-table"><thead><tr id="history-columns"><th>Period starting</th><th>Time used</th><th>Daily limit</th><th>Result</th></tr></thead><tbody id="history-rows"></tbody></table></div>
+  <p id="history-footnote" class="hint history-footnote">Each period starts at its recorded reset time in Beijing (UTC+8). “No report” is unknown, not zero. Earlier all-time usage cannot be split into days. Historical limits belong to their own periods.</p>
+  </div>
+</dialog>
+<dialog id="full-code-dialog"><p class="eyebrow">FULL CODE</p><h2>Activation code</h2><p id="full-code-user"></p><code id="full-code-value"></code><div class="dialog-actions"><button id="close-full-code" class="quiet">Close</button><button id="copy-full-code">Copy code</button></div></dialog>
+<dialog id="renew-dialog">
+<form id="renew-form">
+  <p class="eyebrow">RENEW ACCESS</p><h2>Update expiration</h2>
+  <p id="renew-user"></p>
+  <label for="renew-expiry">New expiration date and time</label>
+  <div class="datetime-fields"><div class="calendar-field"><input id="renew-expiry" type="hidden"><button type="button" class="calendar-trigger" id="renew-calendar-button" aria-label="Choose new expiration date"><span id="renew-calendar-label">Choose a date</span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="5" width="14" height="12" rx="2"/><path d="M6.5 3v4M13.5 3v4M3 9h14M6 12h2m4 0h2m-8 3h2m4 0h2"/></svg></button><div id="renew-calendar" class="calendar-popover" hidden></div></div><input id="renew-time" type="text" class="time-24" aria-label="New expiration time (24-hour)" placeholder="HH:mm" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" title="24-hour time: 00:00–23:59" autocomplete="off" required></div>
+  <label class="renew-checkbox"><input id="renew-unlimited" type="checkbox">No expiration</label>
+  <p class="hint">The activation code and device binding stay the same. Disabled codes remain disabled.</p>
+  <p id="renew-error" class="error" role="alert"></p>
+  <div class="dialog-actions"><button id="cancel-renew" type="button" class="quiet">Cancel</button><button class="primary" id="save-renew">Save changes</button></div>
+</form>
+</dialog>
+<dialog id="saved-code-dialog">
+<form id="saved-code-form">
+  <p class="eyebrow">EXISTING CODE</p><h2>Add a saved code</h2>
+  <p>Older codes were not saved in a recoverable format. Paste the original code to display it in your list. Its status and device binding will stay the same.</p>
+  <label for="saved-code">Original activation code</label><input id="saved-code" type="text" placeholder="TX-…" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+  <p id="saved-code-error" class="error" role="alert"></p>
+  <div class="dialog-actions"><button id="cancel-saved-code" type="button" class="quiet">Cancel</button><button class="primary">Save code</button></div>
+</form>
+</dialog>
+</body></html>

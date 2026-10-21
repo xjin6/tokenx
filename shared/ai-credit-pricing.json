@@ -1,0 +1,53 @@
+{
+  "version": "github-2026-10-21",
+  "source": "https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing",
+  "retrievedAt": "2026-10-21",
+  "currency": "USD",
+  "unitTokens": 1000000,
+  "creditUsd": 0.01,
+  "models": {
+    "gpt-5.3-codex": {
+      "contextThreshold": null,
+      "default": {"input": 1.75, "cachedInput": 0.175, "cacheWrite": 0, "output": 14}
+    },
+    "gpt-5.4-nano": {
+      "contextThreshold": null,
+      "default": {"input": 0.2, "cachedInput": 0.02, "cacheWrite": 0, "output": 1.25}
+    },
+    "gpt-5.6-luna": {
+      "contextThreshold": 200000,
+      "default": {"input": 0.2, "cachedInput": 0.02, "cacheWrite": 0.25, "output": 1.2},
+      "longContext": {"input": 0.4, "cachedInput": 0.04, "cacheWrite": 0.5, "output": 1.8}
+    },
+    "gpt-5.6-sol": {
+      "contextThreshold": 272000,
+      "default": {"input": 4, "cachedInput": 0.4, "cacheWrite": 5, "output": 20},
+      "longContext": {"input": 8, "cachedInput": 0.8, "cacheWrite": 10, "output": 30}
+    },
+    "gpt-5.6-terra": {
+      "contextThreshold": 272000,
+      "default": {"input": 2, "cachedInput": 0.2, "cacheWrite": 2.5, "output": 12},
+      "longContext": {"input": 4, "cachedInput": 0.4, "cacheWrite": 5, "output": 18}
+    },
+    "gpt-6-astra": {
+      "contextThreshold": 272000,
+      "default": {"input": 10, "cachedInput": 1, "cacheWrite": 12.5, "output": 50},
+      "longContext": {"input": 20, "cachedInput": 2, "cacheWrite": 25, "output": 75}
+    },
+    "gpt-6-luna": {
+      "contextThreshold": 272000,
+      "default": {"input": 0.1, "cachedInput": 0.01, "cacheWrite": 0.125, "output": 0.5},
+      "longContext": {"input": 0.2, "cachedInput": 0.02, "cacheWrite": 0.25, "output": 0.75}
+    },
+    "gpt-6-sol": {
+      "contextThreshold": 272000,
+      "default": {"input": 2, "cachedInput": 0.2, "cacheWrite": 2.5, "output": 10},
+      "longContext": {"input": 4, "cachedInput": 0.4, "cacheWrite": 5, "output": 15}
+    },
+    "gpt-6.1-sol": {
+      "contextThreshold": 272000,
+      "default": {"input": 2, "cachedInput": 0.1, "cacheWrite": 2.5, "output": 10},
+      "longContext": {"input": 4, "cachedInput": 0.2, "cacheWrite": 5, "output": 15}
+    }
+  }
+}

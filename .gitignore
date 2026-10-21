@@ -1,0 +1,15 @@
+node_modules/
+dist/
+output/
+/docs/TokenX-Admin-Guide.md
+.DS_Store
+.wrangler/
+.dev.vars*
+.env*
+*.local.json
+
+# Tencent Cloud EdgeOne
+.env
+.edgeone/*
+.tef_dist/*
+  

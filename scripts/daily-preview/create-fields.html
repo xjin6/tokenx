@@ -1,0 +1,5 @@
+    <div class="daily-create">
+      <label class="limit-check"><input type="checkbox" id="daily-enabled"> Daily time limit</label>
+      <div class="daily-controls"><label>Hours<input id="daily-hours" type="number" value="2" min="0" max="24" step="1" disabled></label><label>Minutes<input id="daily-minutes" type="number" value="0" min="0" max="59" step="1" disabled></label><span class="daily-divider"></span><label>Resets every day at<input id="daily-reset" type="text" value="00:00" placeholder="HH:mm" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" disabled></label><span class="timezone">Beijing · UTC+8</span></div>
+      <p id="daily-create-summary">No daily time limit. The code expiration still applies.</p>
+    </div>

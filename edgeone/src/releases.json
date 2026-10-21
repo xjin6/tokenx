@@ -1,0 +1,16 @@
+{
+  "TokenX-2.3.0-mac.zip": {
+    "size": 36863464,
+    "sha256": "39dfe4f08addf063ce78e0fd1bb89a2c2a75f67714fc244f3079f4939ffe59fd",
+    "parts": [
+      {
+        "path": "/releases/2.3.0/mac/39dfe4f08addf063ce78-part-001.bin",
+        "size": 20971520
+      },
+      {
+        "path": "/releases/2.3.0/mac/39dfe4f08addf063ce78-part-002.bin",
+        "size": 15891944
+      }
+    ]
+  }
+}

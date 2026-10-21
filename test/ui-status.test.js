@@ -1,0 +1,155 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+
+// Exercise the shipped UI's handlers without a browser or a live bridge.
+const html = fs.readFileSync(path.join(__dirname, '../assets/ui.html'), 'utf8');
+const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+const handlers = script.slice(0, script.indexOf("\nfetch('/api/status')"));
+
+function ui(fetch) {
+  const elements = new Map();
+  function getElementById(id) {
+    if (!elements.has(id)) {
+      const classes = new Set(), attributes = new Map();
+      elements.set(id, {
+        style: {}, value: '', textContent: '', hidden: false,
+        classList: {
+          add: name => classes.add(name), remove: name => classes.delete(name),
+          contains: name => classes.has(name),
+          toggle(name, value) { if (value) classes.add(name); else classes.delete(name); },
+        },
+        setAttribute: (name, value) => attributes.set(name, value),
+        getAttribute: name => attributes.get(name),
+        removeAttribute: name => attributes.delete(name),
+        focus() {}, select() {},
+      });
+    }
+    return elements.get(id);
+  }
+  const context = vm.createContext({ document: { getElementById }, window: {}, fetch });
+  vm.runInContext(handlers, context);
+  return { element: getElementById, evaluate: source => vm.runInContext(source, context) };
+}
+
+test('a failed Windows resume uses the existing status row and successful retry clears its detail', async () => {
+  let failing = true;
+  const page = ui(async url => {
+    if (url === '/api/toggle-codex') return {
+      ok: !failing, json: async () => failing
+        ? { error: 'codex_environment_unavailable', codexEnabled: false }
+        : { codexEnabled: true },
+    };
+    assert.equal(url, '/api/status');
+    return { json: async () => ({ connected: true, verified: true, codexEnabled: !failing,
+      authError: failing ? 'codex_environment_unavailable' : null }) };
+  });
+  await page.evaluate('toggleCodex()');
+  assert.equal(page.element('codex-text').textContent, 'Setup unavailable');
+  assert.match(page.element('codex-text').title, /Windows couldn't configure Codex/);
+  assert.match(page.element('codex-text').getAttribute('aria-label'), /Windows couldn't configure Codex/);
+  assert.equal(page.element('codex-toggle').getAttribute('aria-checked'), 'false');
+  assert.equal(page.element('token-submit').textContent, 'Disconnect');
+
+  failing = false;
+  await page.evaluate('toggleCodex()');
+  assert.equal(page.element('codex-toggle').getAttribute('aria-checked'), 'true');
+  assert.equal(page.element('codex-text').textContent, 'Active');
+  assert.equal(page.element('codex-text').title, '');
+  assert.equal(page.element('codex-text').getAttribute('aria-label'), undefined);
+});
+
+test('a restored paused configuration failure remains visible after a UI reload', () => {
+  const page = ui(() => { throw new Error('Unexpected request'); });
+  page.evaluate(`applyStatus({ connected: true, verified: true, codexEnabled: false,
+    authError: 'codex_configuration_unavailable' })`);
+  assert.equal(page.element('codex-text').textContent, 'Setup unavailable');
+  assert.match(page.element('codex-text').title, /settings are writable/);
+});
+
+test('a toggle transport failure remains visible without an expanding notice', async () => {
+  const page = ui(async () => { throw new Error('fixture-only connection failure'); });
+  await page.evaluate('toggleCodex()');
+  assert.equal(page.element('codex-text').textContent, 'Connection error');
+  assert.match(page.element('codex-text').title, /Couldn't reach the verification service/);
+});
+
+test('the client shows plan expiry in Beijing 24-hour time and distinguishes unknown from unlimited', () => {
+  const page = ui(() => { throw Error('Unexpected request'); });
+  const at = Date.parse('2026-11-21T15:59:00Z') / 1000;
+  page.evaluate(`applyStatus({ connected: true, verified: true, codexEnabled: true, licenseExpiresAt: ${at} })`);
+  assert.equal(page.element('plan-expires').textContent, '2026-11-21 23:59 · UTC+8');
+  assert.equal(page.element('plan-expires').getAttribute('datetime'), '2026-11-21T15:59:00.000Z');
+  page.evaluate('applyStatus({ connected: true, verified: true, codexEnabled: false, licenseExpiresAt: null })');
+  assert.equal(page.element('plan-expires').textContent, 'No expiration');
+  page.evaluate('applyStatus({ connected: true, verified: true, codexEnabled: true })');
+  assert.equal(page.element('plan-expires').textContent, '—');
+});
+
+test('a time-policy update awaiting its matching usage report never displays unlimited access', () => {
+  const page = ui(() => { throw Error('Unexpected request'); });
+  page.evaluate(`applyStatus({ connected:true,verified:false,codexEnabled:true,quota:{mode:'time'},
+    usage:{tracked:true,policyPending:true,usedSeconds:120,limitSeconds:null,remainingSeconds:null,syncError:'usage_unavailable'} })`);
+  assert.equal(page.element('today-limit').textContent, '/ Syncing time allowance');
+  assert.equal(page.element('today-remaining').textContent, 'Verifying time allowance');
+  assert.equal(page.element('codex-toggle').getAttribute('aria-checked'), 'false');
+});
+
+test('credit mode replaces elapsed-time values with the server credit allowance while retaining plan expiry', () => {
+  const page = ui(() => { throw Error('Unexpected request'); });
+  const at = Date.parse('2026-11-21T15:59:00Z') / 1000;
+  const data = { connected:true,verified:true,codexEnabled:true,licenseExpiresAt:at,
+    usage:{tracked:true,usedSeconds:5400,limitSeconds:null,totalSeconds:9999,lastSyncedAgoSeconds:10},
+    quota:{mode:'credits',usedCredits:78.3,creditLimit:200,remainingCredits:121.7,resetTime:'04:00',lastSyncedAgoSeconds:3} };
+  page.evaluate('applyStatus('+JSON.stringify(data)+')');
+  assert.equal(page.element('today-title').textContent,'AI credits');
+  assert.equal(page.element('today-used').textContent,'78.3');
+  assert.equal(page.element('today-limit').textContent,'/ 200 credits');
+  assert.equal(page.element('today-remaining').textContent,'121.7 remaining');
+  assert.equal(page.element('today-reset').hidden,true);
+  assert.equal(page.element('today-reset').textContent,'');
+  assert.equal(page.element('today-reset').getAttribute('aria-label'),undefined);
+  assert.equal(page.element('plan-expires').textContent,'2026-11-21 23:59 · UTC+8');
+  data.usage.usedSeconds=99999;data.codexEnabled=false;
+  page.evaluate('applyStatus('+JSON.stringify(data)+')');
+  assert.equal(page.element('today-used').textContent,'78.3');
+  assert.equal(page.element('today-card').classList.contains('inactive'),true);
+  data.quota={mode:'time'};data.usage={tracked:true,usedSeconds:300,limitSeconds:7200,remainingSeconds:6900,lastSyncedAgoSeconds:2};data.codexEnabled=true;
+  page.evaluate('applyStatus('+JSON.stringify(data)+')');
+  assert.equal(page.element('today-title').textContent,'Today’s usage');
+  assert.equal(page.element('today-used').textContent,'5 min');
+});
+
+test('credit exhaustion and missing-accounting pauses use concise status labels and keep Disconnect', () => {
+  const page = ui(() => { throw Error('Unexpected request'); });
+  const data={connected:true,codexEnabled:true,verified:false,licenseExpiresAt:null,
+    quota:{mode:'credits',usedCredits:201,creditLimit:200,remainingCredits:0,exhausted:true,resetTime:'04:00',nextResetAt:1792612800,lastSyncedAgoSeconds:2}};
+  page.evaluate('applyStatus('+JSON.stringify(data)+')');
+  assert.equal(page.element('codex-text').textContent,'Credit limit reached');
+  assert.equal(page.element('token-submit').textContent,'Disconnect');
+  data.quota.exhausted=false;data.quota.usedCredits=2;data.quota.remainingCredits=198;data.quota.accountingBlocked=true;
+  page.evaluate('applyStatus('+JSON.stringify(data)+')');
+  assert.equal(page.element('codex-text').textContent,'Usage unavailable');
+  assert.equal(page.element('today-remaining').textContent,'—');
+});
+
+ test('credit display contains no approximation signs and time mode still exposes its daily reset', () => {
+  assert.equal(html.includes('≈'),false);
+  const page=ui(()=>{throw Error('Unexpected request');});
+  page.evaluate("applyStatus({connected:true,verified:true,codexEnabled:true,quota:{mode:'time'},usage:{tracked:true,usedSeconds:60,limitSeconds:7200,remainingSeconds:7140,resetTime:'04:00'}})");
+  assert.equal(page.element('today-reset').hidden,false);
+  assert.equal(page.element('today-reset').textContent,'Resets 04:00 · UTC+8');
+});
+
+
+test('stale credit values never masquerade as current remaining allowance', () => {
+  const page=ui(()=>{throw Error('Unexpected request');});
+  page.evaluate("applyStatus({connected:true,verified:false,codexEnabled:true,quota:{mode:'credits',usedCredits:78.3,creditLimit:300,remainingCredits:221.7,syncError:'verification_unavailable'}})");
+  assert.equal(page.element('codex-text').textContent,'Verification paused');
+  assert.equal(page.element('today-remaining').textContent,'—');
+  assert.equal(page.element('today-sync').textContent,'Sync unavailable');
+  assert.equal(page.element('codex-toggle').getAttribute('aria-checked'),'false');
+});
+

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="118 0 70 56" role="img" aria-label="TokenX">
+
+  <defs><linearGradient id="tokenx" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#58a6ff"/><stop offset="1" stop-color="#a371f7"/></linearGradient></defs>
+  <g fill="url(#tokenx)"><path d="M125 14C140 11 141 29 151 38C161 47 175 48 183 42C175 54 158 53 147 44C137 36 136 22 125 14Z M122 52C134 36 143 26 155 16C163 9 174 5 184 4C168 15 162 22 152 33C141 45 132 50 122 52Z"/></g>
+</svg>

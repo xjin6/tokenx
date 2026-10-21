@@ -1,0 +1,10 @@
+/* Local integrated demo: parent owns Admin navigation and its single session. */
+.review-bar,body>footer,body>header .brand,#signout{display:none!important}
+body{display:flow-root;min-height:0;background:transparent}
+body>header{max-width:none;padding:0 0 8px;justify-content:flex-end}
+body>main{max-width:none;padding:0 0 12px}
+.page-title{margin-top:0}
+.admin-strip{margin-bottom:18px}
+#toast{padding:0 3px}
+dialog[open]{position:fixed;inset:auto;left:50%;top:calc(var(--host-visible-top,0px) + var(--host-visible-height,100vh)/2);margin:0;transform:translate(-50%,-50%);max-height:max(32px,calc(var(--host-visible-height,100vh) - 24px));overscroll-behavior:contain}
+@media(max-width:620px){body>header,body>main{padding-left:2px;padding-right:2px}.page-title h1{font-size:20px}}

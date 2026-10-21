@@ -1,0 +1,109 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const crypto=require('node:crypto');
+const {LicenseClient}=require('../lib/license-client');
+const {derToRaw}=require('../lib/device-identity');
+
+function fixture() {
+  let clock=1000,stored=null,error=null,block=null,calls=0;const invalid=[];
+  const {privateKey,publicKey}=crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  const jwk=publicKey.export({format:'jwk'});
+  const device={identity(){return {publicKey:jwk};},sign(message){return crypto.sign('sha256',Buffer.from(message),{key:privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');},readSession(){return stored;},writeSession(value){stored=value;},deleteSession(){stored=null;}};
+  const transport=async(url,body)=>{
+    calls++;if(block)await block;if(error)return {status:403,body:{error}};
+    if(url.endsWith('/challenge'))return {status:200,body:{challengeId:'test-id',message:JSON.stringify({domain:'tokenx-device-proof-v1',purpose:body.purpose,id:'test-id',publicKey:jwk})}};
+    return {status:200,body:{ok:true,licenseId:'test-license',session:'bound-session',copilotToken:'temporary',tokenExpiresAt:clock+1800,leaseExpiresAt:clock+1200,renewAfter:clock+900}};
+  };
+  const make=(options={})=>new LicenseClient({serviceUrl:'https://test.workers.dev',device,transport,onInvalid:code=>invalid.push(code),clock:()=>clock,...options});
+  return {client:make(),make,device,invalid,privateKey,publicKey,
+    set clock(v){clock=v;},get clock(){return clock;},set error(v){error=v;},set block(v){block=v;},get calls(){return calls;},get stored(){return stored;}};
+}
+const CODE='TX-'+ 'A'.repeat(40);
+
+test('activation persists only a device-bound session; restarts reuse the original device',async()=>{
+  const f=fixture();await f.client.activate(CODE);assert.equal(await f.client.token(),'temporary');
+  assert.equal(f.calls,2);assert.ok(!JSON.stringify(f.stored).includes(CODE));assert.ok(!JSON.stringify(f.stored).includes('temporary'));
+  const restarted=f.make();assert.equal(await restarted.restore(),true);assert.equal(await restarted.token(),'temporary');
+  f.clock+=901;await restarted.tick();assert.equal(f.calls,6);
+});
+
+test('a trusted entry migration renews with the existing device and only then persists the new URL',async()=>{
+  const f=fixture();await f.client.activate(CODE);const previous={...f.stored};
+  const client=f.make({serviceUrl:'https://entry.example',previousServiceUrls:['https://test.workers.dev']});
+  assert.equal(await client.restore(),true);
+  assert.equal(f.stored.serviceUrl,'https://entry.example');
+  assert.equal(f.stored.licenseId,previous.licenseId);assert.equal(client.isAuthorized(),true);
+  assert.equal(f.calls,4);
+});
+
+test('untrusted old service URLs never send the stored session to a new server',async()=>{
+  const f=fixture();await f.client.activate(CODE);const previous={...f.stored},count=f.calls;
+  const client=f.make({serviceUrl:'https://entry.example'});
+  assert.equal(await client.restore(),false);assert.equal(f.calls,count);assert.deepEqual(f.stored,previous);
+});
+
+test('failed entry migration preserves the stored URL and keeps revocation enforcement',async()=>{
+  const f=fixture();await f.client.activate(CODE);const previous={...f.stored};
+  f.error='service_unavailable';
+  const client=f.make({serviceUrl:'https://entry.example',previousServiceUrls:['https://test.workers.dev']});
+  await assert.rejects(client.restore(),/service_unavailable/);assert.deepEqual(f.stored,previous);
+  f.clock+=301;f.error='license_disabled';await assert.rejects(client.renew(),/license_disabled/);
+  assert.equal(f.stored,null);assert.equal(client.isAuthorized(),false);
+});
+
+test('network failures use only the remaining valid lease and apply bounded retry backoff',async()=>{
+  const f=fixture();await f.client.activate(CODE);f.clock+=901;f.error='service_unavailable';
+  assert.equal(await f.client.token(),'temporary');const count=f.calls;
+  assert.equal(await f.client.token(),'temporary');assert.equal(f.calls,count);
+  f.clock+=301;await assert.rejects(f.client.token(),/service_unavailable/);
+  assert.equal(f.client.isAuthorized(),false);assert.equal(f.client.hasSession(),true);
+  f.error=null;f.clock+=301;await f.client.tick();assert.equal(f.client.isAuthorized(),true);
+});
+
+test('disabled licenses immediately lose cached credentials and persisted session',async()=>{
+  const f=fixture();await f.client.activate(CODE);f.clock+=901;f.error='license_disabled';
+  await assert.rejects(f.client.token(),/license_disabled/);
+  assert.equal(f.client.hasSession(),false);assert.equal(f.stored,null);assert.deepEqual(f.invalid,['license_disabled']);
+});
+
+test('an already issued credential survives a disable until the next scheduled renewal',async()=>{
+  const f=fixture();await f.client.activate(CODE);f.clock+=300;f.error='license_disabled';const before=f.calls;
+  assert.equal(await f.client.token(),'temporary');assert.equal(f.calls,before);assert.equal(f.client.hasSession(),true);
+  f.clock+=601;await assert.rejects(f.client.token(),/license_disabled/);
+  assert.equal(f.client.hasSession(),false);assert.equal(f.stored,null);
+});
+
+test('a deleted license clears local session when renewal reports invalid_code',async()=>{
+  const f=fixture();await f.client.activate(CODE);f.clock+=901;f.error='invalid_code';
+  await assert.rejects(f.client.token(),/invalid_code/);
+  assert.equal(f.client.hasSession(),false);assert.equal(f.stored,null);assert.deepEqual(f.invalid,['invalid_code']);
+});
+
+test('disconnect during renewal cannot resurrect an old session',async()=>{
+  const f=fixture();await f.client.activate(CODE);f.clock+=901;
+  let release;f.block=new Promise(resolve=>release=resolve);
+  const pending=f.client.renew();f.client.disconnect();release();
+  await assert.rejects(pending,/operation_cancelled/);assert.equal(f.client.hasSession(),false);assert.equal(f.stored,null);
+});
+
+test('invalid replacement code does not destroy a working activation',async()=>{
+  const f=fixture();await f.client.activate(CODE);const stored=f.stored;
+  await assert.rejects(f.client.activate('gho_not_an_activation_code'),/invalid_code/);
+  f.error='invalid_code';await assert.rejects(f.client.activate(CODE),/invalid_code/);
+  assert.deepEqual(f.stored,stored);assert.equal(f.client.isAuthorized(),true);
+});
+
+test('hardware-style DER signatures convert to the P-256 signature format expected by Workers',()=>{
+  const f=fixture();const message=Buffer.from('TokenX challenge');
+  const der=crypto.sign('sha256',message,f.privateKey);
+  const raw=Buffer.from(derToRaw(der.toString('base64')),'base64url');
+  assert.equal(raw.length,64);assert.equal(crypto.verify('sha256',message,{key:f.publicKey,dsaEncoding:'ieee-p1363'},raw),true);
+  assert.throws(()=>derToRaw(Buffer.from('invalid').toString('base64')));
+});
+
+test('missing local device credentials return to activation instead of an endless connected state',async()=>{
+  const f=fixture();await f.client.activate(CODE);
+  f.device.identity=()=>{throw Object.assign(Error('device_key_missing'),{code:'device_key_missing'});};
+  const restarted=f.make();await assert.rejects(restarted.restore(),/device_key_missing/);
+  assert.equal(restarted.hasSession(),false);assert.equal(restarted.lastError,'device_key_missing');
+});

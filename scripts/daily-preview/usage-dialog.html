@@ -1,0 +1,18 @@
+<dialog id="daily-dialog">
+  <div class="daily-dialog-heading"><div><p class="eyebrow">USAGE HISTORY</p><h2 id="daily-user"></h2></div><button type="button" id="close-daily" class="quiet" aria-label="Close usage history">✕</button></div>
+  <p id="daily-period" class="daily-subtitle"></p>
+  <div class="daily-summary"><div><span>Today used</span><strong id="daily-used"></strong></div><div><span>Remaining</span><strong id="daily-left"></strong></div><div><span>All-time total</span><strong id="daily-total"></strong></div></div>
+  <div class="daily-policy"><div><strong id="daily-rule"></strong><p id="daily-rule-note"></p></div><button id="edit-daily">Edit limit</button></div>
+  <form id="daily-settings" hidden>
+    <label class="limit-check"><input id="edit-daily-enabled" type="checkbox"> Daily time limit</label>
+    <div class="daily-controls"><label>Hours<input id="edit-daily-hours" type="number" min="0" max="24" step="1"></label><label>Minutes<input id="edit-daily-minutes" type="number" min="0" max="59" step="1"></label><label>Daily reset · Beijing<input id="edit-daily-reset" type="text" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]"></label></div>
+    <p class="hint">A lower limit can pause access immediately. Changes do not clear time already used today. Manual Disable and code expiration still apply.</p>
+    <div class="dialog-actions"><button type="button" id="cancel-daily-edit" class="quiet">Cancel</button><button class="outline">Save changes</button></div>
+  </form>
+  <div class="history-heading"><h3>Daily breakdown</h3><div class="history-ranges" role="group" aria-label="History range"><button type="button" data-days="7" aria-pressed="true">7 days</button><button type="button" data-days="30" aria-pressed="false">30 days</button></div></div>
+  <div id="daily-chart" class="daily-chart" aria-label="Daily connected time"></div>
+  <p id="chart-selection" class="chart-selection" aria-live="polite">Select a day to see its exact time.</p>
+  <div class="history-scroll"><table class="history-table"><thead><tr><th>Period starting</th><th>Time used</th><th>Daily limit</th><th>Result</th></tr></thead><tbody id="history-rows"></tbody></table></div>
+  <p class="hint history-footnote">Each day starts at this code’s reset time in Beijing. “No report” is unknown, not zero. Historical limits are shown for their own periods.</p>
+  <div class="preview-simulation"><span>Preview only</span><button id="simulate-reset" type="button">Simulate daily reset</button></div>
+</dialog>

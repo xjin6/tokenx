@@ -1,0 +1,57 @@
+/* Review-only overrides: retain the existing width, surfaces and purple palette. */
+.issue{grid-template-columns:minmax(170px,1fr) 178px 78px 72px 248px auto;gap:12px}
+.issue>.primary{grid-column:6;grid-row:1}
+.issue .datetime-fields{grid-template-columns:minmax(0,1fr) 76px;gap:8px}
+.issue>label,.issue>.source-field{min-width:0}
+.issue input[type=number]{padding-left:10px;padding-right:6px}
+.table-wrap>table col:nth-child(1){width:14.5%}.table-wrap>table col:nth-child(2){width:26%}.table-wrap>table col:nth-child(3){width:7%}.table-wrap>table col:nth-child(4){width:10%}.table-wrap>table col:nth-child(5){width:17%}.table-wrap>table col:nth-child(6){width:11%}.table-wrap>table col:nth-child(7){width:14.5%}
+.user-inline{display:grid;grid-template-columns:16px 18px minmax(0,1fr) 22px;gap:5px;width:100%}
+.user-inline .edit-user{justify-self:end}
+.drag-handle{width:16px;height:30px;padding:0!important;border:0!important;background:transparent!important;color:#756e86;cursor:grab;touch-action:none;display:grid;place-items:center;user-select:none}
+.drag-handle:hover,.drag-handle:focus-visible{color:#cfb5fa}.drag-handle svg{width:12px;height:18px}
+#rows tr.dragging{background:#a371f713;outline:1px solid #9a74d5;outline-offset:-1px}#rows tr.dragging .drag-handle{cursor:grabbing;color:#d7bbff}
+.device-policy{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-bottom:20px}
+.device-policy h3{font-size:12px;font-weight:600;margin:0 0 5px}.device-policy p{font-size:11px;margin:0;color:var(--muted)}
+.device-policy .device-tools{display:flex;gap:10px;align-items:end}
+.device-tools label{font-size:10px;color:var(--muted)}.device-tools input{width:74px;height:34px;padding:5px 9px;margin:5px 0 0;font-variant-numeric:tabular-nums}
+.device-tools button{height:34px;padding:5px 12px;background:transparent}.device-policy .error{margin-top:6px;color:#ec9dab}
+#device-save-note{color:#bfa3ed;min-height:0}.sort-hint{font-size:10px;color:#898497;margin:10px 0 -3px}
+@media(max-width:1100px) and (min-width:761px){.issue{grid-template-columns:minmax(140px,1fr) 146px 66px 66px 224px auto;gap:8px}.issue>.primary{padding-left:10px;padding-right:10px}}
+@media(max-width:760px){.issue{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.issue>.expiry-create{grid-column:1/-1;max-width:310px}.issue>.primary{grid-row:auto;grid-column:2}.issue .datetime-fields{grid-template-columns:minmax(0,1fr) 76px}.device-policy{flex-wrap:wrap}.device-tools{margin-left:auto}}
+
+.drag-handle:focus-visible{outline:1px solid #ba97ec;outline-offset:0;border-radius:4px}
+
+/* Account header and four peer summary values. */
+#daily-dialog .daily-dialog-heading{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) 24px;gap:14px;align-items:center}
+#daily-dialog .daily-dialog-heading h2{font-size:22px;overflow-wrap:anywhere}
+#daily-dialog .daily-policy{display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin:0;text-align:right}
+#daily-dialog .daily-policy strong{font-size:12px;line-height:1.5}
+#daily-dialog .daily-policy button{font-size:11px;padding:5px 10px}
+#daily-dialog .account-rule-note{font-size:11px;color:var(--muted);margin:12px 0 0}
+#daily-dialog .daily-summary{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:20px}
+#daily-dialog .daily-summary>div{min-width:0;padding:0 12px}
+#daily-dialog .daily-summary>div:first-child{padding-left:0}
+#daily-dialog .daily-summary>div:last-child{padding-right:0}
+#daily-dialog .daily-summary strong{font-size:17px}
+#edit-devices{display:flex;gap:8px;align-items:center;border:0;border-bottom:1px dotted #65557b;border-radius:0;padding:0 0 2px;background:transparent;color:#e4d8fc}
+#edit-devices>span{margin-top:5px;font-size:16px;color:#a58dbf}#edit-devices:hover{border-color:#d2afff}
+.device-policy[hidden]{display:none}
+html.preview-modal-open{overflow:hidden;overscroll-behavior:none;scrollbar-gutter:stable}
+#daily-dialog{overscroll-behavior:none}#daily-dialog .history-scroll{overscroll-behavior:contain}
+@media(max-width:480px){#daily-dialog .daily-dialog-heading{grid-template-columns:minmax(0,1fr) minmax(0,1.45fr) 20px;gap:8px}#daily-dialog .daily-dialog-heading h2{font-size:18px}#daily-dialog .daily-policy strong{font-size:11px}#daily-dialog .daily-summary>div{padding:0 7px}#daily-dialog .daily-summary strong{font-size:12px}#daily-dialog .daily-summary span{font-size:9px}}
+/* Align the allowance text itself with the name, not its two-line group. */
+#daily-dialog .daily-dialog-heading{row-gap:6px}
+#daily-dialog .daily-dialog-heading h2{grid-column:1;grid-row:1}
+#daily-dialog .daily-policy{display:contents}
+#daily-dialog .daily-policy strong{grid-column:2;grid-row:1;text-align:right}
+#daily-dialog .daily-policy button{grid-column:2;grid-row:2;justify-self:end}
+#daily-dialog .daily-dialog-heading>#close-daily{grid-column:3;grid-row:1}
+/* Keep the code and its copy target inside their own column. */
+.table-wrap>table col:nth-child(2){width:29%}
+.table-wrap>table col:nth-child(3){width:7.5%}
+.table-wrap>table col:nth-child(4){width:8.5%}
+.table-wrap>table col:nth-child(5){width:15.5%}
+.table-wrap>table col:nth-child(6){width:10.5%}
+.code-inline{display:grid;grid-template-columns:minmax(0,1fr) 18px;gap:6px;width:100%;max-width:100%;padding:4px 6px 4px 7px;box-sizing:border-box}
+.activation-code{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.copy-icon{position:relative;width:18px;min-width:18px;justify-self:end}
