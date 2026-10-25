@@ -92,7 +92,8 @@ wire_api = "responses"
     assert.equal(isTokenXManagedConfig(old, 4141), false);
     const next = injectCodexConfig(old, 18921, options);
     assert.ok(next.includes(JSON.stringify(nextPath)));
-    assert.doesNotMatch(next, /previous-client/i);
+    assert.match(next, /\[model_providers\.previous-client\]/);
+    assert.doesNotMatch(next, /# Previous-Client default|\.previous-client[/\\]/);
     assert.match(next, /^model_provider = "tokenx"$/m);
     assert.match(next, /^model_catalog_json = .* # TokenX default$/m);
     assert.doesNotMatch(next, /^model_(?:context_window|auto_compact_token_limit)/m);
@@ -101,7 +102,9 @@ wire_api = "responses"
     assert.ok(injectCodexConfig(edited, 18921, options).includes('"/my/custom-models.json"'));
     assert.ok(restoreCodexConfigContents(edited, '', options).includes('"/my/custom-models.json"'));
     const currentPath = old.replace(JSON.stringify(oldPath), JSON.stringify(nextPath));
-    assert.doesNotMatch(injectCodexConfig(currentPath, 18921, options), /previous-client/i);
+    const migratedCurrentPath = injectCodexConfig(currentPath, 18921, options);
+    assert.match(migratedCurrentPath, /\[model_providers\.previous-client\]/);
+    assert.doesNotMatch(migratedCurrentPath, /# Previous-Client default/);
   }
 });
 
@@ -385,4 +388,222 @@ base_url = "https://example.test/v1"
 `;
 
   assert.equal(restoreCodexConfigContents(userConfig), userConfig);
+});
+
+function providerBlock(source, id) {
+  const marker = [`[model_providers.${id}]`, `[model_providers.${JSON.stringify(id)}]`, `[model_providers.'${id}']`]
+    .find(value => source.startsWith(value) || source.includes(`\n${value}`));
+  if (!marker) return null;
+  const start = source.indexOf(marker);
+  if (start === -1) return null;
+  return source.slice(start + marker.length).split(/\r?\n\[/)[0];
+}
+
+function previousProviderConfig(id = 'previous-client') {
+  return `model_provider = ${JSON.stringify(id)}
+
+[model_providers.${JSON.stringify(id)}]
+name = "TokenX"
+base_url = "http://127.0.0.1:18921/v1"
+env_key = "OPENAI_API_KEY"
+wire_api = "responses"
+`;
+}
+
+test('upgrade keeps saved provider selections resolvable on macOS and Windows', () => {
+  for (const platform of ['darwin', 'win32']) {
+    const before = previousProviderConfig('Previous-Client') + `
+[profiles.work]
+model_provider = "Previous-Client"
+
+[mcp_servers.personal]
+command = "my-tool"
+`;
+    const result = injectCodexConfig(before, 18921, { platform });
+    assert.match(result, /^model_provider = "tokenx"$/m);
+    assert.ok(providerBlock(result, 'Previous-Client'));
+    assert.equal(providerBlock(result, 'Previous-Client').trim(), providerBlock(result, 'tokenx').trim());
+    assert.match(result, /\[profiles\.work\]\nmodel_provider = "Previous-Client"/);
+    assert.match(result, /\[mcp_servers\.personal\]\ncommand = "my-tool"/);
+    if (platform === 'win32') {
+      assert.match(providerBlock(result, 'Previous-Client'), /experimental_bearer_token = "PROXY_MANAGED"/);
+      assert.match(providerBlock(result, 'Previous-Client'), /requires_openai_auth = false/);
+      assert.doesNotMatch(providerBlock(result, 'Previous-Client'), /env_key/);
+    } else assert.match(providerBlock(result, 'Previous-Client'), /env_key = "OPENAI_API_KEY"/);
+    const repeated = injectCodexConfig(result, 18921, { platform });
+    assert.equal(repeated, result);
+    assert.equal((repeated.match(/\[model_providers\.Previous-Client\]/g) || []).length, 1);
+    assert.equal(isTokenXManagedConfig(previousProviderConfig('Previous-Client')), true);
+  }
+});
+
+test('backup evidence and trusted policy both recover an already-migrated configuration', () => {
+  const current = injectCodexConfig('model_reasoning_effort = "ultra"\n', 18921);
+  for (const platform of ['darwin', 'win32']) {
+    const fromBackup = injectCodexConfig(current, 18921, {
+      platform, compatibilitySources: [previousProviderConfig('FromBackup')],
+    });
+    assert.ok(providerBlock(fromBackup, 'FromBackup'));
+    assert.match(fromBackup, /^model_reasoning_effort = "ultra"$/m);
+    const fromPolicy = injectCodexConfig(current, 18921, {
+      platform, compatibilityProviderIds: ['FromPolicy', 'FromPolicy'],
+    });
+    assert.ok(providerBlock(fromPolicy, 'FromPolicy'));
+    assert.equal((fromPolicy.match(/\[model_providers\.FromPolicy\]/g) || []).length, 1);
+    assert.equal(restoreCodexConfigContents(fromPolicy), 'model_reasoning_effort = "ultra"\n\n');
+  }
+});
+
+test('unowned backup tables and current alias collisions cannot be claimed', () => {
+  const unowned = previousProviderConfig('Independent').replace('name = "TokenX"', 'name = "Another app"');
+  const current = `model = "custom-model"
+
+[model_providers.FromPolicy]
+name = "My hosted provider"
+base_url = "https://user.example/v1"
+env_key = "PERSONAL_KEY"
+wire_api = "responses"
+`;
+  const result = injectCodexConfig(current, 18921, {
+    compatibilityProviderIds: ['FromPolicy'],
+    compatibilitySources: [unowned, previousProviderConfig('FromPolicy')],
+  });
+  assert.equal(providerBlock(result, 'Independent'), null);
+  assert.equal((result.match(/\[model_providers\.FromPolicy\]/g) || []).length, 1);
+  assert.match(providerBlock(result, 'FromPolicy'), /https:\/\/user\.example\/v1/);
+  assert.match(providerBlock(result, 'FromPolicy'), /PERSONAL_KEY/);
+  assert.doesNotMatch(providerBlock(result, 'FromPolicy'), /127\.0\.0\.1/);
+  const sameLocalName = previousProviderConfig('LocalOther').replace('"TokenX"', '"Another app"');
+  const localResult = injectCodexConfig(sameLocalName, 18921, { compatibilityProviderIds: ['LocalOther'] });
+  assert.match(providerBlock(localResult, 'LocalOther'), /name = "Another app"/);
+});
+
+test('compatibility policy ignores reserved, malformed and excessive provider identifiers', () => {
+  const forbidden = ['openai', 'OpenAI', 'ollama', 'lmstudio', 'amazon-bedrock', '__proto__', 'prototype', 'constructor',
+    '', 'two words', 'a.b', 'line\nbreak', 'x]\\n[profiles.injected', 'x'.repeat(81), null, {}, 1];
+  const result = injectCodexConfig('', 18921, { compatibilityProviderIds: [...forbidden, 'Accepted'] });
+  assert.ok(providerBlock(result, 'Accepted'));
+  assert.equal((result.match(/^\[model_providers\./gm) || []).length, 2);
+  const limited = injectCodexConfig('', 18921, { compatibilityProviderIds: Array.from({ length: 20 }, (_, i) => `old-${i}`) });
+  assert.equal((limited.match(/^\[model_providers\./gm) || []).length, 9);
+});
+
+test('quoted provider IDs keep their case, BOM and CRLF through compatibility injection', () => {
+  const original = '\uFEFF' + previousProviderConfig('Old_CLIENT').replaceAll('\n', '\r\n');
+  const injected = injectCodexConfig(original, 18921, {
+    platform: 'win32', compatibilityProviderIds: ['old_client'],
+  });
+  assert.equal(injected.startsWith('\uFEFF'), true);
+  assert.equal(/(^|[^\r])\n/.test(injected), false);
+  assert.ok(providerBlock(injected, 'Old_CLIENT'));
+  assert.ok(providerBlock(injected, 'old_client'));
+  assert.equal((injected.match(/^\[model_providers\./gm) || []).length, 3);
+  assert.equal(injectCodexConfig(injected, 18921, { platform: 'win32' }), injected);
+});
+
+test('fake provider definitions in arrays, nested tables and multiline text are not alias evidence', () => {
+  const source = `developer_instructions = '''
+[model_providers.text_only]
+name = "TokenX"
+base_url = "http://127.0.0.1:18921/v1"
+env_key = "OPENAI_API_KEY"
+wire_api = "responses"
+'''
+
+[[model_providers.array_only]]
+name = "TokenX"
+base_url = "http://127.0.0.1:18921/v1"
+env_key = "OPENAI_API_KEY"
+wire_api = "responses"
+
+[model_providers.nested_only.http_headers]
+name = "TokenX"
+base_url = "http://127.0.0.1:18921/v1"
+env_key = "OPENAI_API_KEY"
+wire_api = "responses"
+`;
+  const result = injectCodexConfig('', 18921, { compatibilitySources: [source] });
+  assert.equal((result.match(/^\[model_providers\./gm) || []).length, 1);
+  assert.doesNotMatch(result, /text_only|array_only|nested_only/);
+});
+
+test('restore retains only owned definitions needed by preserved profiles', () => {
+  for (const platform of ['darwin', 'win32']) {
+    const before = previousProviderConfig('Prior') + `
+[profiles."My work"]
+model_provider = "Prior"
+
+[profiles.idle]
+model = "user-choice"
+`;
+    const running = injectCodexConfig(before, 18921, { platform, compatibilityProviderIds: ['UnusedAlias'] });
+    const restored = restoreCodexConfigContents(running);
+    assert.ok(providerBlock(restored, 'Prior'));
+    assert.equal(providerBlock(restored, 'UnusedAlias'), null);
+    assert.equal(providerBlock(restored, 'tokenx'), null);
+    assert.match(restored, /\[profiles\."My work"\]\nmodel_provider = "Prior"/);
+    assert.doesNotMatch(restored.split('[model_providers.')[0], /^model_provider\s*=/m);
+    assert.equal(restoreCodexConfigContents(restored), restored);
+    const next = injectCodexConfig(restored, 18921, { platform });
+    assert.ok(providerBlock(next, 'Prior'));
+    const changed = running.replace('model_provider = "Prior"', 'model_provider = "openai"');
+    assert.equal(providerBlock(restoreCodexConfigContents(changed), 'Prior'), null);
+  }
+});
+
+test('restore chooses the original user provider over an injected definition needed by a profile', () => {
+  const before = `model_provider = "openai"
+
+[model_providers.tokenx]
+name = "My actual service"
+base_url = "https://user.example/v1"
+env_key = "PERSONAL_KEY"
+
+[profiles.work]
+model_provider = "tokenx"
+`;
+  const running = injectCodexConfig(before, 18921, { compatibilityProviderIds: ['Prior'] });
+  const restored = restoreCodexConfigContents(running, before);
+  assert.match(providerBlock(restored, 'tokenx'), /https:\/\/user\.example\/v1/);
+  assert.doesNotMatch(providerBlock(restored, 'tokenx'), /127\.0\.0\.1/);
+  assert.equal(providerBlock(restored, 'Prior'), null);
+  assert.equal((restored.match(/\[model_providers\.tokenx\]/g) || []).length, 1);
+  assert.equal(restoreCodexConfigContents(restored, before), restored);
+});
+
+test('alternate TOML provider definitions are occupied and never duplicated by an alias', () => {
+  const variants = [
+    '[model_providers]\nPrior = { name = "Independent", base_url = "https://user.example/v1", wire_api = "responses" }\n',
+    '[model_providers]\n"Prior" = { name = "Independent", base_url = "https://user.example/v1" }\n',
+    'model_providers.Prior.name = "Independent"\nmodel_providers.Prior.base_url = "https://user.example/v1"\n',
+    '[model_providers.Prior.http_headers]\nx-user-setting = "preserve"\n',
+    '[[model_providers.Prior]]\nname = "Independent"\nbase_url = "https://user.example/v1"\n',
+  ];
+  for (const source of variants) {
+    const result = injectCodexConfig(source, 18921, {
+      compatibilityProviderIds: ['Prior'], compatibilitySources: [previousProviderConfig('Prior')],
+    });
+    assert.ok(result.includes(source));
+    assert.equal(providerBlock(result, 'Prior'), null);
+    assert.ok(providerBlock(result, 'tokenx'));
+  }
+  const caseSensitive = injectCodexConfig('[Model_Providers.Prior]\nname = "Independent"\n', 18921, {
+    compatibilityProviderIds: ['Prior'],
+  });
+  assert.ok(caseSensitive.includes('[Model_Providers.Prior]\nname = "Independent"'));
+  assert.ok(providerBlock(caseSensitive, 'Prior'));
+});
+
+test('quoted fields and dotted profile selectors remain valid during restore', () => {
+  const before = previousProviderConfig('Prior').replace('name =', '"name" =').replace('base_url =', "'base_url' =") + `
+[profiles]
+work.model_provider = "Prior"
+`;
+  const running = injectCodexConfig(before, 18921);
+  assert.ok(providerBlock(running, 'Prior'));
+  assert.equal((running.match(/\[model_providers\.(?:Prior|"Prior")\]/g) || []).length, 1);
+  const restored = restoreCodexConfigContents(running);
+  assert.ok(providerBlock(restored, 'Prior'));
+  assert.match(restored, /work\.model_provider = "Prior"/);
+  assert.equal(restoreCodexConfigContents(restored), restored);
 });

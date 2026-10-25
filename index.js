@@ -627,6 +627,10 @@ async function writeCodexConfig() {
   const backupExists = fs.existsSync(backupPath);
   let src = "";
   if (configExists) src = fs.readFileSync(CODEX_CONFIG, "utf-8");
+  // Capture provider compatibility evidence before refreshing or cleaning the
+  // restoration baseline. An upgrade may already have replaced the live ID.
+  const compatibilitySources = [src];
+  if (backupExists) compatibilitySources.push(fs.readFileSync(backupPath, "utf-8"));
   // Refresh the baseline whenever the live file belongs to the user (or
   // another tool), rather than trusting an old .bak that TokenX may itself
   // have created in a previous version.
@@ -678,7 +682,14 @@ async function writeCodexConfig() {
   // merge from it first; the backup is only the restoration baseline.
   writeTextAtomic(
     CODEX_CONFIG,
-    injectCodexConfig(src, PROXY_PORT, { platform: process.platform, modelCatalogPath }),
+    injectCodexConfig(src, PROXY_PORT, {
+      platform: process.platform, modelCatalogPath, compatibilitySources,
+      // The authenticated grant supplies historical IDs even after a clean
+      // upgrade removed every old local definition. It never supplies URLs,
+      // credentials or arbitrary TOML; the injector validates IDs and preserves
+      // any conflicting provider owned by the user or another application.
+      compatibilityProviderIds: licenseClient.grant?.codexProviderIds,
+    }),
   );
 
   if (process.platform === "win32") {

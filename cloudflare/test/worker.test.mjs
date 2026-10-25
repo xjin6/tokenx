@@ -63,6 +63,48 @@ test('only the first device binds; a replay or copied session cannot authorize a
   assert.ok(!source.cached_token.includes('temporary-test-token'));
 });
 
+test('successful activation and renewal publish fixed provider compatibility policy, never caller input',async t=>{
+  const app=setup(t),expected=['kobashi','copilot-bridge'];
+  assert.equal(Object.hasOwn((await app.call('/health')).body,'codexProviderIds'),false);
+  for(const usageProtocol of [undefined,2]){
+    const dev=await device(),other=await device(),issued=await app.issue();
+    const requested=['openai','caller-provider','https://example.invalid/v1'];
+    const activationChallenge=await app.call('/v1/challenge',{
+      purpose:'activate',code:issued.code,publicKey:dev.publicKey,usageProtocol,
+      creditQuotaProtocol:2,codexProviderIds:requested,
+    });
+    assert.equal(activationChallenge.status,200);
+    assert.equal(Object.hasOwn(activationChallenge.body,'codexProviderIds'),false);
+    assert.equal(Object.hasOwn(JSON.parse(activationChallenge.body.message),'codexProviderIds'),false);
+    const failed=await app.prove(other,activationChallenge.body);
+    assert.equal(failed.body.error,'invalid_device_proof');
+    assert.equal(Object.hasOwn(failed.body,'codexProviderIds'),false);
+    const granted=await app.call('/v1/activate',{
+      challengeId:activationChallenge.body.challengeId,
+      signature:await dev.sign(activationChallenge.body.message),codexProviderIds:requested,
+    });
+    assert.equal(granted.status,200);
+    assert.deepEqual(granted.body.codexProviderIds,expected);
+    assert.equal(granted.body.copilotToken,'temporary-test-token');
+    await app.resetRate(issued.id);
+    const renewalChallenge=await app.call('/v1/challenge',{
+      purpose:'renew',session:granted.body.session,publicKey:dev.publicKey,usageProtocol,
+      creditQuotaProtocol:2,codexProviderIds:[],
+    });
+    assert.equal(renewalChallenge.status,200);
+    assert.equal(Object.hasOwn(renewalChallenge.body,'codexProviderIds'),false);
+    const renewed=await app.call('/v1/renew',{
+      challengeId:renewalChallenge.body.challengeId,
+      signature:await dev.sign(renewalChallenge.body.message),codexProviderIds:['caller-provider'],
+    });
+    assert.equal(renewed.status,200);
+    assert.deepEqual(renewed.body.codexProviderIds,expected);
+    const replay=await app.prove(dev,renewalChallenge.body,'renew');
+    assert.equal(replay.body.error,'challenge_expired');
+    assert.equal(Object.hasOwn(replay.body,'codexProviderIds'),false);
+  }
+});
+
 test('signed usage counts confirmed intervals, handles stop, duplicates, and long offline gaps',async t=>{
   let time=Date.now();t.mock.method(Date,'now',()=>time);
   const app=setup(t),dev=await device(),issued=await app.issue();

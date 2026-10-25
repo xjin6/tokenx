@@ -1,0 +1,16 @@
+{
+  "name": "TokenX Admin",
+  "short_name": "TokenX",
+  "start_url": "/admin",
+  "display": "standalone",
+  "background_color": "#0a0c10",
+  "theme_color": "#0a0c10",
+  "icons": [
+    {
+      "src": "/tokenx-app-icon.png?v=3",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -13,9 +13,10 @@ function runtime(t, session, options = {}) {
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const root = path.resolve(__dirname, "..");
   const configPath = path.join(home, ".codex/config.toml");
-  const baseline = 'model = "gpt-5.5"\n\n[mcp_servers.example]\ncommand = "example"\n';
+  const baseline = options.configSource ?? 'model = "gpt-5.5"\n\n[mcp_servers.example]\ncommand = "example"\n';
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
   fs.writeFileSync(configPath, baseline);
+  if (options.backupSource !== undefined) fs.writeFileSync(configPath + '.bak', options.backupSource);
   const otherSettings = path.join(home, ".claude/settings.json");
   fs.mkdirSync(path.dirname(otherSettings), { recursive: true });
   fs.writeFileSync(otherSettings, '{"userOwned":true}\n');
@@ -30,7 +31,7 @@ function runtime(t, session, options = {}) {
     constructor() { this.grant=null;this.session=stored;this.generation=0;this.serviceUrl='https://test.invalid'; }
     hasSession(){return !!this.session;}
     isAuthorized(){return !!this.grant;}
-    async activate(code){if(!code.startsWith('TX-'))throw Object.assign(Error('invalid_code'),{code:'invalid_code'});this.generation++;this.session={licenseId:'test-license',session:'test-bound-session'};this.grant={usageReporting:true,copilotToken:'test-copilot-token',tokenExpiresAt:Date.now()/1000+3600};}
+    async activate(code){if(!code.startsWith('TX-'))throw Object.assign(Error('invalid_code'),{code:'invalid_code'});this.generation++;this.session={licenseId:'test-license',session:'test-bound-session'};this.grant={usageReporting:true,copilotToken:'test-copilot-token',tokenExpiresAt:Date.now()/1000+3600,codexProviderIds:options.compatibilityProviderIds};}
     async restore(){if(!stored)return false;await this.activate('TX-test');return true;}
     async token(){if(!this.session)throw Error('not_activated');return 'test-copilot-token';}
     async tick(){}
@@ -212,6 +213,60 @@ test("Windows activation, pause, resume and disconnect use managed environment r
   ]);
   assert.equal(app.commands.some(({ command }) => /\bsetx\b|\bREG DELETE\b/i.test(command)), false);
   assert.equal(fs.readFileSync(app.configPath, "utf8"), app.baseline);
+});
+
+for (const platform of ['darwin', 'win32']) {
+  test(`${platform} cold upgrade repairs saved provider IDs without old config or backup`, async t => {
+    // 2.3.0 already removed the old provider; only a saved selector carries it.
+    const { injectCodexConfig } = require('../lib/codex-config');
+    const baseline = 'model = "gpt-user-choice"\n\n[mcp_servers.example]\ncommand = "example"\n';
+    const app = runtime(t, {codexEnabled:true}, {
+      platform, configSource: injectCodexConfig(baseline, 18921, {platform}),
+      compatibilityProviderIds: ['kobashi', 'copilot-bridge'],
+    });
+    assert.equal(fs.existsSync(app.configPath + '.bak'), false);
+    await app.start();
+    const check = () => {
+      const text = fs.readFileSync(app.configPath, 'utf8');
+      assert.match(text, /^model_provider = "tokenx"$/m);
+      const blocks = new Map();
+      for (const block of text.split(/(?=^\[)/m)) {
+        const match = block.match(/^\[model_providers\.(?:"([A-Za-z0-9_-]+)"|([A-Za-z0-9_-]+))\]/);
+        if (!match) continue;
+        const id = match[1] || match[2];
+        assert.equal(blocks.has(id), false, 'no duplicate provider definitions');
+        blocks.set(id, block);
+      }
+      for (const id of ['tokenx', 'kobashi', 'copilot-bridge']) {
+        const block = blocks.get(id);
+        assert.ok(block, `saved provider ${id} remains resolvable`);
+        assert.match(block, /^name = "TokenX"$/m);
+        assert.match(block, /^base_url = "http:\/\/127\.0\.0\.1:18921\/v1"$/m);
+        assert.match(block, platform === 'win32' ? /^experimental_bearer_token = "PROXY_MANAGED"$/m : /^env_key = "OPENAI_API_KEY"$/m);
+      }
+      assert.match(text, /\[mcp_servers\.example\]\ncommand = "example"/);
+      assert.match(text, /model = "gpt-user-choice"/);
+    };
+    check();
+    await app.evaluate('writeCodexConfig()');
+    check();
+    await app.request('/api/toggle-codex', {});
+    assert.doesNotMatch(fs.readFileSync(app.configPath, 'utf8'), /model_providers/);
+    await app.request('/api/toggle-codex', {});
+    check();
+    await app.request('/api/disconnect', {});
+    await app.request('/api/token-login', {token:'TX-test'});
+    check();
+    app.checkOtherSettings();
+  });
+}
+
+test('runtime recovers owned provider evidence before replacing the config backup', async t => {
+  const old = 'model_provider = "previous-client"\n\n[model_providers.previous-client]\nname = "TokenX"\nbase_url = "http://127.0.0.1:18921/v1"\nenv_key = "OPENAI_API_KEY"\nwire_api = "responses"\n';
+  const app = runtime(t, {codexEnabled:true}, {backupSource:old});
+  await app.start();
+  assert.match(fs.readFileSync(app.configPath, 'utf8'), /\[model_providers\.(?:"previous-client"|previous-client)\]/);
+  assert.equal(fs.readFileSync(app.configPath + '.bak', 'utf8'), app.baseline);
 });
 
 test("Windows environment setup failure restores configuration instead of reporting a ready bridge", async t => {

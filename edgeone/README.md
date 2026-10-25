@@ -32,6 +32,19 @@ node scripts/stage-edgeone-release.js --from /absolute/path/to/previous-stage
 
 `--from` 只提供分片缓存，部署源码仍取自当前仓库。每个分片必须符合路径、长度和 20 MiB 上限；全部分片按清单重组后的 SHA-256 必须匹配，校验完成后才打印可用于部署的临时目录。命令拒绝符号链接和重定向，不发送管理员口令或 Cookie。失败只清理本次新建的暂存目录，原缓存保持不变。暂存目录始终位于本机临时目录、OneDrive 与仓库之外，不会增加同步空间。
 
+### CLI 部署
+
+EdgeOne CLI 已完成一次腾讯云中国区授权。后续无需每次扫码：
+
+```bash
+node scripts/stage-edgeone-release.js
+edgeone makers deploy /absolute/stage-directory \
+  --name tokenx-access-entry --env production --area global \
+  --skip-ai-gateway-sync
+```
+
+首次在新电脑上运行 `edgeone login` 完成一次浏览器授权；之后 CLI 会复用本机凭证。CI 或无人值守环境可使用 `EDGEONE_PAGES_API_TOKEN` 环境变量和 `--token`，不要把令牌写入仓库、OneDrive 或命令记录。CLI 会复用项目 `makers-2kccyarjztfk`，不会创建新项目或更换域名。
+
 将打印出的目录部署到现有项目 `tokenx-access-entry`（`makers-2kccyarjztfk`）。该辅助命令仅准备文件，不执行上传。管理指南、Secrets、Cloudflare 配置、数据库和完整仓库均不进入部署目录；CLI 登录凭据也不写入命令参数或日志。
 
 ## 传输约束
@@ -48,6 +61,8 @@ node scripts/stage-edgeone-release.js --from /absolute/path/to/previous-stage
 ## 安装包下载
 
 `src/releases.json` 只声明公开文件名、整包长度与 SHA-256、以及静态分片路径和长度。`GET /downloads/<filename>` 顺序流式读取这些固定分片，不经过有正文大小限制的 JSON API 转发。它不接收自定义回源 URL，不转发管理员凭证或 Cookie。客户端仍按签名清单校验整包长度和 SHA-256。
+
+大文件通过平台原生 `ReadableStream.pipeTo` 顺序转发，不在 JavaScript 中逐块复制和计数，以适配 Edge Functions 每次执行 200 ms 的 CPU 限额。每个静态分片必须返回与清单一致的 `Content-Length` 且不压缩；短流、超长流和内容变更由客户端的完整长度／签名 SHA-256 校验拒绝。不要重新改回逐块 JS pump。参考 [Makers 限制](https://edgeone.ai/document/187317955530207232) 和 [原生流 API](https://edgeone.ai/document/52695)。
 
 当前适配使用项目的两个固定域名之一读取静态分片，以避开 EdgeOne 原生同域回源捷径；只能选与请求入口不同的现有项目域名。部署成功或 HEAD 返回 200 并不代表安装包可用，必须完成真实 GET 下载并校验整包后，再发布不可变的签名版本。2.3.0 最终验收结果见发布记录。
 

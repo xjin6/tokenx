@@ -8,7 +8,7 @@ const MAX_ARCHIVE=512*1024*1024;
 const MAX_PART=20*1024*1024;
 function headers(type='application/json'){
   return new Headers({'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
-    'Referrer-Policy':'no-referrer','X-TokenX-Download':'static-parts-v3'});
+    'Referrer-Policy':'no-referrer','X-TokenX-Download':'static-parts-v4'});
 }
 function failure(code,status,reason){return new Response(JSON.stringify({ok:false,error:code,...(reason?{reason}:{})}),{status,headers:headers()});}
 function validateRelease(item){
@@ -49,7 +49,7 @@ export async function releaseDownload(context,options={}){
     const response=await fetchImpl(assetOrigin+part.path,{method:'GET',redirect:'manual',signal:controller.signal,
       headers:{Host:new URL(assetOrigin).host,'Accept-Encoding':'identity'},eo:{timeoutSetting:{connectTimeout:10000,writeTimeout:10000,readTimeout:300000}}});
     const length=response.headers.get('Content-Length'),encoding=response.headers.get('Content-Encoding');
-    if(response.status!==200||!response.body||(length!==null&&(!/^\d+$/.test(length)||Number(length)!==part.size))
+    if(response.status!==200||!response.body||length===null||!/^\d+$/.test(length)||Number(length)!==part.size
       ||encoding&&encoding!=='identity'){
       try{await response.body?.cancel();}catch{}
       const reason=response.status!==200?'status_'+response.status:!response.body?'no_body':encoding&&encoding!=='identity'?'unexpected_encoding':'length_mismatch';
@@ -61,25 +61,20 @@ export async function releaseDownload(context,options={}){
   try{first=await partResponse(item.parts[0]);}catch(error){clean();controller.abort();return failure('download_part_unavailable',502,error.downloadReason||'fetch_throw');}
   const stream=new TransformStream();
   const transfer=(async()=>{
-    const writer=stream.writable.getWriter();let reader;
     try{
       for(let i=0;i<item.parts.length;i++){
-        const part=item.parts[i],response=i===0?first:await partResponse(part);
-        let received=0;reader=response.body.getReader();
-        // EdgeOne's TransformStream ignores transformer callbacks. Count bytes
-        // using its documented reader/writer APIs instead of a custom transform.
-        for(;;){
-          const {value,done}=await reader.read();if(done)break;
-          received+=value.byteLength;if(received>part.size)throw Error('download_part_size_mismatch');
-          await writer.write(value);
-        }
-        reader.releaseLock();reader=null;
-        if(received!==part.size)throw Error('download_part_size_mismatch');
+        const response=i===0?first:await partResponse(item.parts[i]);
+        // Makers grants only 200 ms of CPU per invocation. Native piping avoids
+        // running JavaScript for every download chunk. Static parts require an
+        // exact Content-Length; the client still verifies full size and signed
+        // SHA-256 before any archive can be installed.
+        await response.body.pipeTo(stream.writable,{preventClose:true,signal:controller.signal});
       }
-      await writer.close();
+      const writer=stream.writable.getWriter();
+      try{await writer.close();}finally{writer.releaseLock();}
     }catch{
-      controller.abort();try{await reader?.cancel();}catch{}try{await writer.abort('download_interrupted');}catch{}
-    }finally{try{reader?.releaseLock();}catch{}writer.releaseLock();clean();}
+      controller.abort();try{await stream.writable.abort('download_interrupted');}catch{}
+    }finally{clean();}
   })();
   context.waitUntil(transfer);
   return new Response(stream.readable,{status:200,headers:outgoing});

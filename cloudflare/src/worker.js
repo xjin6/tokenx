@@ -9,6 +9,10 @@ import {InboxError,clientInbox} from './client-inbox.js';
 import {ReleaseError,latestRelease,publishRelease} from './client-releases.js';
 const utf8 = new TextEncoder();
 const now = () => Math.floor(Date.now() / 1000);
+// Saved Codex conversations can still select identifiers used by earlier
+// TokenX clients. Publish only this fixed migration policy with a valid grant;
+// clients supply their current local endpoint and validate every alias.
+const CODEX_COMPATIBILITY_PROVIDER_IDS = Object.freeze(['kobashi','copilot-bridge']);
 export class ApiError extends Error {
   constructor(code, status = 400) { super(code); this.code = code; this.status = status; }
 }
@@ -248,7 +252,7 @@ async function prove(request,env,purpose) {
   if(current.binding_version!==p.version||!await env.DB.prepare('SELECT device_hash FROM license_devices WHERE license_id=? AND device_hash=?').bind(current.id,p.deviceHash).first())fail('authorization_changed',403);
   const leaseExpires=Math.min(now()+1200,token.expires_at,current.expires_at||Infinity);
   const usage=p.usageProtocol===2?await dailySnapshot(env,current,now(),p.deviceHash):{serverTime:now(),quota:await quotaSnapshot(env,current,now())};
-  return json({...usage,ok:true,usageReporting:true,aiCreditsReporting:1,creditQuotaProtocol:2,licenseExpiresAt:current.expires_at,licenseId:current.id,session:await session(env,current,p.deviceHash),copilotToken:token.token,
+  return json({...usage,ok:true,usageReporting:true,aiCreditsReporting:1,creditQuotaProtocol:2,codexProviderIds:CODEX_COMPATIBILITY_PROVIDER_IDS,licenseExpiresAt:current.expires_at,licenseId:current.id,session:await session(env,current,p.deviceHash),copilotToken:token.token,
     tokenExpiresAt:token.expires_at,leaseExpiresAt:leaseExpires,renewAfter:Math.min(now()+870+Math.floor(Math.random()*30),leaseExpires-120)});
 }
 async function audit(env,action,id) {return env.DB.prepare('INSERT INTO admin_events(action,license_id,created_at) VALUES (?,?,?)').bind(action,id,now()).run();}
@@ -454,7 +458,7 @@ export default {
       if(url.pathname==='/health')return json({ok:true,service:'TokenX licensing',configured:!!(env.DB&&env.ADMIN_SECRET&&env.LICENSE_SECRET&&env.SESSION_SECRET&&env.COPILOT_GITHUB_TOKEN)});
       const adminPage=url.pathname==='/admin'||url.pathname==='/admin/';
       const supportPage=['/support','/support/','/support.html'].includes(url.pathname);
-      const staticAsset=['/admin.js','/admin.css','/admin-support.js','/admin-support.css','/support.js','/support.css','/support-embed.css','/tokenx-wordmark.svg','/tokenx.svg'].includes(url.pathname);
+      const staticAsset=['/admin.js','/admin.css','/admin-support.js','/admin-support.css','/support.js','/support.css','/support-embed.css','/tokenx-wordmark.svg','/tokenx.svg','/tokenx-app-icon.png','/site.webmanifest'].includes(url.pathname);
       if((adminPage||supportPage||staticAsset)&&['GET','HEAD'].includes(request.method)) {
         const path=adminPage?'/':supportPage?'/support':url.pathname;
         const response=await env.ASSETS.fetch(new Request(url.origin+path,request));
