@@ -10,7 +10,7 @@ const {
   restoreCodexConfigContents,
   isTokenXManagedConfig,
   isTokenXManagedAuth,
-} = require("./lib/codex-config");
+} = require("./src/codex-config");
 const {
   EMPTY_CATALOG_MODEL_ID,
   buildTokenXModelCatalog,
@@ -18,23 +18,23 @@ const {
   writeModelCatalogAtomic,
   getTokenXModelCatalogPath,
   selectCopilotOpenAIModels,
-} = require("./lib/codex-model-catalog");
-const { createResponsesSseNormalizer } = require("./lib/responses-sse-normalizer");
-const { normalizeCodexRequest, retryCodexRequest } = require("./lib/codex-request-compat");
-const { CodexModelCapabilities } = require("./lib/codex-model-capabilities");
-const { CodexClientLifecycle } = require("./lib/codex-client-lifecycle");
-const { probeCodexModel } = require("./lib/codex-model-probe");
-const { createCodexProbeTransport } = require("./lib/codex-probe-transport");
+} = require("./src/codex-model-catalog");
+const { createResponsesSseNormalizer } = require("./src/responses-sse-normalizer");
+const { normalizeCodexRequest, retryCodexRequest } = require("./src/codex-request-compat");
+const { CodexModelCapabilities } = require("./src/codex-model-capabilities");
+const { CodexClientLifecycle } = require("./src/codex-client-lifecycle");
+const { probeCodexModel } = require("./src/codex-model-probe");
+const { createCodexProbeTransport } = require("./src/codex-probe-transport");
 
-const { LicenseClient } = require("./lib/license-client");
-const { createDeviceIdentity } = require("./lib/device-identity");
-const { UsageReporter } = require("./lib/usage-reporter");
-const { AiCreditReporter } = require("./lib/ai-credit-reporter");
-const { ClientInbox } = require("./lib/client-inbox");
-const { AppUpdater } = require("./lib/app-updater");
-const { createClientControl } = require("./lib/client-control");
-const { createUsageObserver } = require("./lib/ai-credit-usage");
-const { createWindowsEnvironment, powershellExecutable } = require("./lib/windows-environment");
+const { LicenseClient } = require("./src/license-client");
+const { createDeviceIdentity } = require("./src/device-identity");
+const { UsageReporter } = require("./src/usage-reporter");
+const { AiCreditReporter } = require("./src/ai-credit-reporter");
+const { ClientInbox } = require("./src/client-inbox");
+const { AppUpdater } = require("./src/app-updater");
+const { createClientControl } = require("./src/client-control");
+const { createUsageObserver } = require("./src/ai-credit-usage");
+const { createWindowsEnvironment, powershellExecutable } = require("./src/windows-environment");
 
 const DEBUG = process.argv.includes("--debug");
 const log = (...a) => console.log(...a);

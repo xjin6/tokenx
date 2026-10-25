@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
-const source=fs.readFileSync(path.join(__dirname,'../cloudflare/public/admin.js'),'utf8');
+const source=fs.readFileSync(path.join(__dirname,'../services/cloudflare/public/admin.js'),'utf8');
 const transport=source.slice(0,source.indexOf('function date('));
 const refresh=source.slice(source.indexOf('async function refreshUsage('),source.indexOf('function closeSourceMenu('));
 

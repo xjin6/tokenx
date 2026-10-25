@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {ClientInbox}=require('../lib/client-inbox');
+const {ClientInbox}=require('../src/client-inbox');
 const message=(id=1)=>({id,ticketId:'TXS-11111111-1111-4111-8111-111111111111',title:'Support',body:'Hello <script>plain text</script>',createdAt:100,readAt:null});
 function setup(transport){let now=200;const client={generation:1,session:{licenseId:'license-a',session:'test-only-session'},serviceUrl:'https://test.invalid/',serverNow:()=>now};
 const signed=[];const inbox=new ClientInbox({client,device:{sign(value){signed.push(JSON.parse(value));return 'test-proof';}},transport});return {client,inbox,signed,advance(n){now+=n;}};}

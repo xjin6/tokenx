@@ -6,7 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { resolveWindowsDeviceHelper } = require('../lib/windows-device-helper');
+const { resolveWindowsDeviceHelper } = require('../src/windows-device-helper');
 
 function fixture(t) {
   const parent = fs.realpathSync(os.tmpdir());
@@ -72,7 +72,7 @@ test('concurrent processes install one complete executable without partial scrat
   const f = fixture(t);
   const script = `const {resolveWindowsDeviceHelper}=require(process.argv[1]);process.stdout.write(resolveWindowsDeviceHelper({bundledPath:process.argv[2],cacheRoot:process.argv[3]}));`;
   const results = await Promise.all(Array.from({ length: 6 }, () => promisify(execFile)(process.execPath,
-    ['-e', script, require.resolve('../lib/windows-device-helper'), f.bundledPath, f.cacheRoot],
+    ['-e', script, require.resolve('../src/windows-device-helper'), f.bundledPath, f.cacheRoot],
     { encoding: 'utf8', timeout: 20000, windowsHide: true })));
   const helpers = results.map(result => result.stdout);
   assert.equal(new Set(helpers).size, 1);

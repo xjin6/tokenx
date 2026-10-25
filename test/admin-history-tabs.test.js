@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
-const source=fs.readFileSync(path.join(__dirname,'../cloudflare/public/admin.js'),'utf8');
+const source=fs.readFileSync(path.join(__dirname,'../services/cloudflare/public/admin.js'),'utf8');
 const formatter=source.slice(source.indexOf('function usageDuration('),source.indexOf('const nameCollator='));
 const daily=source.slice(source.indexOf('let dailyRow='),source.indexOf('// Account device allowance'));
 const wrappers=source.slice(source.indexOf('const originalRenderDaily='));

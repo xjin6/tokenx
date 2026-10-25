@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { UsageReporter } = require('../lib/usage-reporter');
+const { UsageReporter } = require('../src/usage-reporter');
 
 function fixture() {
   let now = 1000;

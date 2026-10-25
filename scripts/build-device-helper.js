@@ -26,8 +26,8 @@ function buildDeviceHelper(options = {}) {
   if (!compiler) {
     throw new Error('The .NET Framework C# compiler is missing. Install .NET Framework 4.8 before building.');
   }
-  const source = options.sourcePath || path.join(root, 'windows', 'device-key.cs');
-  if (!fs.existsSync(source)) throw new Error('Missing windows/device-key.cs');
+  const source = options.sourcePath || path.join(root, 'native', 'windows', 'device-key.cs');
+  if (!fs.existsSync(source)) throw new Error('Missing native/windows/device-key.cs');
   const output = options.outputPath || path.join(root, 'output', 'native', 'tokenx-device-key.exe');
   fs.mkdirSync(path.dirname(output), { recursive: true });
   const result = spawnSync(compiler, [

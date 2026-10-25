@@ -13,7 +13,7 @@ const { auditClientSource, auditClientArtifact } = require('./check-client-brand
 
 const root = path.resolve(__dirname, '..');
 const buildInputs = [
-  'index.js', 'windows/device-key.cs', 'package.json', 'package-lock.json',
+  'index.js', 'native/windows/device-key.cs', 'package.json', 'package-lock.json',
   'scripts/build-win.js', 'scripts/build-device-helper.js', 'scripts/set-icon.js',
   'scripts/tool-dependencies.js', 'scripts/archive-windows.ps1',
   'scripts/client-assets.js', 'scripts/check-client-branding.js',
@@ -80,7 +80,7 @@ function sourceFiles(directory, prefix = '') {
 
 function releaseSources(directory) {
   const files = {};
-  for (const folder of ['lib']) {
+  for (const folder of ['src']) {
     Object.assign(files, sourceFiles(path.join(directory, folder), folder));
   }
   for (const relative of CLIENT_ASSETS) {
@@ -123,7 +123,7 @@ async function buildWindows() {
 
   // Only these source inputs may enter the package. In particular, never copy
   // docs/, user credentials, or the workspace's existing dist/ and output/.
-  for (const folder of ['lib']) {
+  for (const folder of ['src']) {
     fs.cpSync(path.join(root, folder), path.join(app, folder), { recursive: true });
   }
   copyClientAssets(root, app);
@@ -136,9 +136,9 @@ async function buildWindows() {
     `APP_VERSION = ${JSON.stringify(version)}; APP_DATE = ${JSON.stringify(releaseDate)};`,
   ));
   const nativeSource = path.join(staging, 'device-key.cs');
-  fs.copyFileSync(path.join(root, 'windows', 'device-key.cs'), nativeSource);
-  sourceHashes['windows/device-key.cs'] = sha256(nativeSource);
-  for (const name of buildInputs.filter(name => name !== 'index.js' && name !== 'windows/device-key.cs')) {
+  fs.copyFileSync(path.join(root, 'native', 'windows', 'device-key.cs'), nativeSource);
+  sourceHashes['native/windows/device-key.cs'] = sha256(nativeSource);
+  for (const name of buildInputs.filter(name => name !== 'index.js' && name !== 'native/windows/device-key.cs')) {
     sourceHashes[name] = sha256(path.join(root, name));
   }
   assertSourcesMatch(sourceHashes, releaseSources(root));
@@ -158,14 +158,14 @@ if (process.argv.includes('--self-test')) {
   const path = require('node:path');
   const crypto = require('node:crypto');
   const { execFileSync } = require('node:child_process');
-  const { createDeviceIdentity } = require('./lib/device-identity');
-  const { resolveWindowsDeviceHelper } = require('./lib/windows-device-helper');
-  const { LicenseClient } = require('./lib/license-client');
-  const { UsageReporter } = require('./lib/usage-reporter');
-  const { ClientInbox } = require('./lib/client-inbox');
-  const { AppUpdater, windowsInstaller } = require('./lib/app-updater');
-  const { injectCodexConfig } = require('./lib/codex-config');
-  const { planEnvironmentChanges } = require('./lib/windows-environment');
+  const { createDeviceIdentity } = require('./src/device-identity');
+  const { resolveWindowsDeviceHelper } = require('./src/windows-device-helper');
+  const { LicenseClient } = require('./src/license-client');
+  const { UsageReporter } = require('./src/usage-reporter');
+  const { ClientInbox } = require('./src/client-inbox');
+  const { AppUpdater, windowsInstaller } = require('./src/app-updater');
+  const { injectCodexConfig } = require('./src/codex-config');
+  const { planEnvironmentChanges } = require('./src/windows-environment');
   const testNamespace = 'test-' + crypto.randomUUID();
   const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'tokenx-windows-self-test-'));
   let helper;

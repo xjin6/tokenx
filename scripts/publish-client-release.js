@@ -1,7 +1,7 @@
 'use strict';
 
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
-const {AppUpdater,verifyRelease}=require('../lib/app-updater');
+const {AppUpdater,verifyRelease}=require('../src/app-updater');
 async function json(response){
  if(!response.body)throw Error('Empty release-service response');const reader=response.body.getReader(),chunks=[];let length=0;
  try{for(;;){const {done,value}=await reader.read();if(done)break;length+=value.byteLength;if(length>65536)throw Error('Release-service response is too large');chunks.push(value);}}finally{await reader.cancel().catch(()=>{});}

@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
-const pub = path.join(root, 'cloudflare/public');
+const pub = path.join(root, 'services/cloudflare/public');
 const read = name => fs.readFileSync(path.join(pub, name), 'utf8');
 let html = read('index.html');
 let js = read('admin.js');

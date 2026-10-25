@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
-const script=fs.readFileSync(path.join(__dirname,'../cloudflare/public/admin-support.js'),'utf8');
+const script=fs.readFileSync(path.join(__dirname,'../services/cloudflare/public/admin-support.js'),'utf8');
 function harness(hash=''){
  const elements=new Map(),events={},posts=[],calls=[],frames=[];
  let response=async()=>({ok:true,status:200,json:async()=>({ok:true,tickets:[],counts:{pending:2}})}),uuid=0;

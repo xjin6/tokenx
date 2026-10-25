@@ -6,16 +6,16 @@ import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import {relay} from '../edgeone/src/relay.mjs';
+import {relay} from '../services/edgeone/src/relay.mjs';
 const require=createRequire(import.meta.url),root=fileURLToPath(new URL('../',import.meta.url));
 const {ensureToolDependencies}=require('./tool-dependencies.js');
 const toolDir=process.env.TOKENX_LOCAL_TOOL_CACHE||(await ensureToolDependencies('cloudflare')).directory;
 const tools=createRequire(path.join(toolDir,'package.json'));
 assert.equal(tools('wrangler/package.json').version,'4.142.0');
 const {Miniflare,convertV4MiniflareOptions}=tools('miniflare'),esbuild=tools('esbuild');
-const {LicenseClient}=require('../lib/license-client'),{UsageReporter}=require('../lib/usage-reporter');
+const {LicenseClient}=require('../src/license-client'),{UsageReporter}=require('../src/usage-reporter');
 const keys={ADMIN_SECRET:'local-admin-'.repeat(4),LICENSE_SECRET:'local-license-'.repeat(4),SESSION_SECRET:'local-session-'.repeat(4),COPILOT_GITHUB_TOKEN:'local-not-real'};
-const bundle=await esbuild.build({entryPoints:[path.join(root,'cloudflare/src/worker.js')],bundle:true,write:false,format:'esm',platform:'browser'});
+const bundle=await esbuild.build({entryPoints:[path.join(root,'services/cloudflare/src/worker.js')],bundle:true,write:false,format:'esm',platform:'browser'});
 let mockCredentialRevoked=false;
 const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:'multi-device-local',script:bundle.outputFiles[0].text,modules:true,compatibilityDate:'2026-09-28',bindings:keys,d1Databases:{DB:'isolated-multi-device'},outboundService:async request=>{
   if(request.url==='https://api.githubcopilot.com/models')return Response.json({data:[{id:'mock-model',vendor:'OpenAI'}]});
@@ -29,9 +29,9 @@ function identity(){let saved=null;const pair=crypto.generateKeyPairSync('ec',{n
 const checks=[];const pass=label=>{checks.push(label);console.log('PASS '+label);};
 try{
  const db=await mf.getD1Database('DB');
- async function migrate(names){for(const name of names){const sql=readFileSync(path.join(root,'cloudflare/migrations',name),'utf8');
+ async function migrate(names){for(const name of names){const sql=readFileSync(path.join(root,'services/cloudflare/migrations',name),'utf8');
  const statements=JSON.parse(execFileSync('python3',['-c',`import sqlite3,json,sys\nbuf='';out=[]\nfor ch in sys.stdin.read():\n buf+=ch\n if ch==';' and sqlite3.complete_statement(buf):out.append(buf);buf=''\nprint(json.dumps(out))`],{input:sql,encoding:'utf8'}));for(const statement of statements)await db.prepare(statement).run();}}
- const names=readdirSync(path.join(root,'cloudflare/migrations')).filter(n=>n.endsWith('.sql')).sort();await migrate(names.filter(n=>n<'0011'));
+ const names=readdirSync(path.join(root,'services/cloudflare/migrations')).filter(n=>n.endsWith('.sql')).sort();await migrate(names.filter(n=>n<'0011'));
  const legacy=identity(),raw=legacy.identity().publicKey,jwk={kty:'EC',crv:'P-256',x:raw.x,y:raw.y},hash=crypto.createHash('sha256').update(JSON.stringify(jwk)).digest('base64url'),t=Math.floor(Date.now()/1000),run=crypto.randomUUID(),start=Math.floor((t+8*3600)/86400)*86400-8*3600;
  await db.prepare(`INSERT INTO licenses(id,code_digest,prefix,note,source_id,device_key,device_hash,binding_version,created_at,daily_limit_seconds) VALUES('legacy','legacy-digest','TX-LEGACY','Existing customer','default',?,?,4,?,120)`).bind(JSON.stringify(jwk),hash,t).run();
  const state={runId:run,sequence:1,bindingVersion:4,periodStart:start,leaseStart:t,leaseUntil:t+60,active:true,closed:false};

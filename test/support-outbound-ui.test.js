@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
-const source=fs.readFileSync(path.join(__dirname,'../cloudflare/public/support.js'),'utf8');
+const source=fs.readFileSync(path.join(__dirname,'../services/cloudflare/public/support.js'),'utf8');
 const script=source.slice(source.indexOf('// Proactive messages use'),source.indexOf('// The parent owns administrator authentication.'));
 function harness(){
  const elements=new Map(),calls=[];let response=async()=>({recipients:[],nextOffset:null}),uuid=0;

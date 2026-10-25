@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { LicenseClient } = require('../lib/license-client');
-const { UsageReporter } = require('../lib/usage-reporter');
+const { LicenseClient } = require('../src/license-client');
+const { UsageReporter } = require('../src/usage-reporter');
 const CODE = 'TX-' + 'A'.repeat(40);
 
 // A strict server contract double: elapsed time and persistent allowance live

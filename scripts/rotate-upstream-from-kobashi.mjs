@@ -14,7 +14,7 @@ async function api(route,body){const r=await fetch('https://auth.tokenx.dns.army
 const require=createRequire(import.meta.url),{ensureToolDependencies}=require('./tool-dependencies.js');
 const toolDir=process.env.TOKENX_LOCAL_TOOL_CACHE||(await ensureToolDependencies('cloudflare')).directory;
 const wrangler=path.join(toolDir,'node_modules/wrangler/bin/wrangler.js');
-async function cli(argv,input){return new Promise((resolve,reject)=>{const p=spawn(process.execPath,[wrangler,...argv,'--cwd',path.join(root,'cloudflare')],{stdio:['pipe','pipe','pipe'],env:{...process.env,CI:'true'}});let out='';p.stdout.on('data',chunk=>out+=chunk);p.stderr.on('data',()=>{});p.on('error',()=>reject(Error('Unable to start Wrangler.')));p.on('close',code=>code===0?resolve(out):reject(Error('Wrangler operation failed; no credential output retained.')));p.stdin.end(input||'');});}
+async function cli(argv,input){return new Promise((resolve,reject)=>{const p=spawn(process.execPath,[wrangler,...argv,'--cwd',path.join(root,'services','cloudflare')],{stdio:['pipe','pipe','pipe'],env:{...process.env,CI:'true'}});let out='';p.stdout.on('data',chunk=>out+=chunk);p.stderr.on('data',()=>{});p.on('error',()=>reject(Error('Unable to start Wrangler.')));p.on('close',code=>code===0?resolve(out):reject(Error('Wrangler operation failed; no credential output retained.')));p.stdin.end(input||'');});}
 const current=(await api('upstream-check',{action:'reveal-source-token',sourceId:state.sourceId})).token;
 let candidate=current;
 if(!manual){

@@ -10,13 +10,13 @@ const require=createRequire(import.meta.url),root=fileURLToPath(new URL('../',im
 const {ensureToolDependencies}=require('./tool-dependencies.js');
 const tools=process.env.TOKENX_LOCAL_TOOL_CACHE?createRequire(path.join(process.env.TOKENX_LOCAL_TOOL_CACHE,'package.json')):
   createRequire(path.join((await ensureToolDependencies('cloudflare')).directory,'package.json'));
-assert.equal(tools('wrangler/package.json').version,JSON.parse(readFileSync(path.join(root,'cloudflare/package.json'),'utf8')).devDependencies.wrangler,
+assert.equal(tools('wrangler/package.json').version,JSON.parse(readFileSync(path.join(root,'services/cloudflare/package.json'),'utf8')).devDependencies.wrangler,
   'Local runtime must match the repository-pinned Wrangler version');
 const {Miniflare,convertV4MiniflareOptions}=tools('miniflare'),esbuild=tools('esbuild');
 const keys={ADMIN_SECRET:'local-test-admin-secret-'.repeat(4),LICENSE_SECRET:'local-test-license-secret-'.repeat(4),
   SESSION_SECRET:'local-test-session-secret-'.repeat(4),COPILOT_GITHUB_TOKEN:'local-test-unused-upstream',
   SUPPORT_EMAIL_ENABLED:'1',SUPPORT_EMAIL_FROM:'support@notify.example.com',RESEND_API_KEY:'re_local_test_only'};
-const bundle=await esbuild.build({stdin:{contents:`import worker from './cloudflare/src/worker.js';
+const bundle=await esbuild.build({stdin:{contents:`import worker from './services/cloudflare/src/worker.js';
   export default {async fetch(request,env,ctx){
     if(new URL(request.url).pathname==='/__local_test_cron'){await worker.scheduled({cron:'*/5 * * * *'},env,ctx);return Response.json({ok:true});}
     return worker.fetch(request,env,ctx);
@@ -38,7 +38,7 @@ async function waitFor(check){
 }
 try{
   const db=await mf.getD1Database('DB');
-  const statements=JSON.parse(execFileSync('python3',['-c',`import sqlite3,json,pathlib\nout=[]\nfor p in sorted(pathlib.Path(${JSON.stringify(path.join(root,'cloudflare/migrations'))}).glob('*.sql')):\n buf=''\n for ch in p.read_text():\n  buf+=ch\n  if ch==';' and sqlite3.complete_statement(buf):\n   out.append(buf);buf=''\n if buf.strip() and not buf.strip().startswith('--'):raise RuntimeError(buf)\nprint(json.dumps(out))`],{encoding:'utf8'}));
+  const statements=JSON.parse(execFileSync('python3',['-c',`import sqlite3,json,pathlib\nout=[]\nfor p in sorted(pathlib.Path(${JSON.stringify(path.join(root,'services/cloudflare/migrations'))}).glob('*.sql')):\n buf=''\n for ch in p.read_text():\n  buf+=ch\n  if ch==';' and sqlite3.complete_statement(buf):\n   out.append(buf);buf=''\n if buf.strip() and not buf.strip().startswith('--'):raise RuntimeError(buf)\nprint(json.dumps(out))`],{encoding:'utf8'}));
   for(const sql of statements)await db.prepare(sql).run();
   pass('all migrations apply to isolated local D1');
   async function call(route,body,token,method=body===undefined?'GET':'POST'){

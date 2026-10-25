@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const { LicenseClient } = require('../lib/license-client');
+const { LicenseClient } = require('../src/license-client');
 const origin = process.env.TOKENX_ENTRY_TEST_ORIGIN || 'https://auth.tokenx.dns.army';
 assert.ok(['https://auth.tokenx.dns.army','https://tokenx-access-entry-u6iytjp7.edgeone.dev'].includes(origin));
 const cookieFile = process.env.TOKENX_ENTRY_COOKIE_FILE;

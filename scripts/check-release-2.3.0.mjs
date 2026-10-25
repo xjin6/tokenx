@@ -1,6 +1,6 @@
 // Authorized release check: disposable code/device only, no model inference.
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import crypto from 'node:crypto';import assert from 'node:assert/strict';import {createRequire} from 'node:module';
-const require=createRequire(import.meta.url),{LicenseClient}=require('../lib/license-client'),{ClientInbox}=require('../lib/client-inbox');
+const require=createRequire(import.meta.url),{LicenseClient}=require('../src/license-client'),{ClientInbox}=require('../src/client-inbox');
 const origin=process.argv[2],authority='https://tokenx-licenses.tokenx-access-5934.workers.dev';
 assert.ok([authority,'https://auth.tokenx.dns.army'].includes(origin),'Use the configured release origin.');
 const secret=JSON.parse(fs.readFileSync(path.join(os.homedir(),'.tokenx-admin/cloudflare-secrets.json'),'utf8')).ADMIN_SECRET;

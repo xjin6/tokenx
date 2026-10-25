@@ -8,8 +8,8 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { LicenseClient } = require('../lib/license-client');
-const { injectCodexConfig, restoreCodexConfigContents } = require('../lib/codex-config');
+const { LicenseClient } = require('../src/license-client');
+const { injectCodexConfig, restoreCodexConfigContents } = require('../src/codex-config');
 const ROOT = path.resolve(import.meta.dirname, '..');
 const ENTRY = 'https://auth.tokenx.dns.army';
 const AUTHORITY = 'https://tokenx-licenses.tokenx-access-5934.workers.dev';

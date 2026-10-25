@@ -22,7 +22,7 @@ test('Windows credential recovery distinguishes missing hardware from temporary 
   execFileSync(compiler, [
     '/nologo', '/optimize+', '/target:exe', '/main:WindowsDevicePolicyTest',
     '/reference:System.Web.Extensions.dll', '/reference:System.Security.dll',
-    '/out:' + executable, path.join(__dirname, '../windows/device-key.cs'),
+    '/out:' + executable, path.join(__dirname, '../native/windows/device-key.cs'),
     path.join(__dirname, 'windows-device-policy.cs'),
   ], { encoding: 'utf8', timeout: 20000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const result = execFileSync(executable, [], {

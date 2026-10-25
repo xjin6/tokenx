@@ -23,11 +23,11 @@ function fixture(t) {
 function sourceFixture(t) {
   const directory = fixture(t);
   for (const name of [
-    'index.js', 'windows/device-key.cs', 'package.json', 'package-lock.json',
+    'index.js', 'native/windows/device-key.cs', 'package.json', 'package-lock.json',
     'scripts/build-win.js', 'scripts/build-device-helper.js', 'scripts/set-icon.js',
     'scripts/tool-dependencies.js', 'scripts/archive-windows.ps1',
     'scripts/client-assets.js', 'scripts/check-client-branding.js',
-    'lib/usage-reporter.js', ...CLIENT_ASSETS,
+    'src/usage-reporter.js', ...CLIENT_ASSETS,
   ]) {
     const filename = path.join(directory, name);
     fs.mkdirSync(path.dirname(filename), { recursive: true });
@@ -40,7 +40,7 @@ test('release freeze rejects added, removed and changed runtime inputs', t => {
   const directory = sourceFixture(t);
   const before = releaseSources(directory);
   assert.doesNotThrow(() => assertSourcesMatch(before, releaseSources(directory)));
-  const added = path.join(directory, 'lib/new-runtime.js');
+  const added = path.join(directory, 'src/new-runtime.js');
   fs.writeFileSync(added, 'module.exports = {};');
   assert.throws(() => assertSourcesMatch(before, releaseSources(directory)), /Source changed/);
   fs.unlinkSync(added);

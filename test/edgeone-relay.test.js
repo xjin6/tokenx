@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const load = () => import('../edgeone/src/relay.mjs');
+const load = () => import('../services/edgeone/src/relay.mjs');
 const ENTRY = 'https://entry.example';
 
 test('entry preserves device proof bytes and only contacts the fixed original Worker', async () => {
@@ -232,7 +232,7 @@ test('entry preserves the host fetch receiver and omits absent GET bodies', asyn
 });
 
 test('entry interoperates with the existing Worker authentication and asset routes', async () => {
-  const {relay}=await load();const {default:worker}=await import('../cloudflare/src/worker.js');
+  const {relay}=await load();const {default:worker}=await import('../services/cloudflare/src/worker.js');
   const env={ADMIN_SECRET:'test-admin-'.repeat(4),LICENSE_SECRET:'test-license-'.repeat(4),SESSION_SECRET:'test-session-'.repeat(4),
     DB:{},COPILOT_GITHUB_TOKEN:'test-only',ASSETS:{fetch:async()=>new Response('<html>TokenX admin</html>',{headers:{'Content-Type':'text/html'}})}};
   const fetchImpl=(url,options)=>worker.fetch(new Request(url,options),env);
@@ -267,7 +267,7 @@ test('Support routes carry only their bearer to the fixed origin and reject cros
 });
 
 test('Support assets load with same-origin framing while Admin remains unframeable',async()=>{
-  const {relay}=await load();const {default:worker}=await import('../cloudflare/src/worker.js');
+  const {relay}=await load();const {default:worker}=await import('../services/cloudflare/src/worker.js');
   const paths=[];const env={ASSETS:{fetch:async r=>{paths.push(new URL(r.url).pathname);return new Response('test asset',{headers:{'Content-Type':'text/html'}})}}};
   for(const path of ['/support','/support/','/support.html','/support.js','/support.css','/support-embed.css','/admin-support.js','/admin-support.css','/admin']){
     const r=await relay(new Request(ENTRY+path),{fetchImpl:(url,opts)=>worker.fetch(new Request(url,opts),env)});
@@ -276,7 +276,7 @@ test('Support assets load with same-origin framing while Admin remains unframeab
     assert.ok(r.headers.get('Content-Security-Policy').includes(page?"frame-ancestors 'self'":"frame-ancestors 'none'"));
   }
   assert.deepEqual(paths.slice(0,3),['/support','/support','/support']);
-  const config=JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname,'../edgeone/edgeone.json'),'utf8'));
+  const config=JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname,'../services/edgeone/edgeone.json'),'utf8'));
   assert.ok(!config.headers.some(rule=>rule.source==='/*'&&rule.headers.some(h=>h.key==='X-Frame-Options')),'Platform headers must not overwrite route-specific frame protection');
 });
 

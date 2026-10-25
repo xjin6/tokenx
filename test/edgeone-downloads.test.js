@@ -1,7 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
-const modulePromise=import('../edgeone/src/downloads.mjs');
+const modulePromise=import('../services/edgeone/src/downloads.mjs');
 const filename='TokenX-2.3.0-mac.zip',path='/downloads/'+filename;
 function fixture(){
  const parts=[Buffer.from('first static part'),Buffer.from('second static part')],whole=Buffer.concat(parts);
@@ -64,7 +64,7 @@ test('missing or redirected first part returns a bounded failure before starting
 });
 
 test('client rejects short or excessive bodies even if a mocked origin lies about Content-Length',async()=>{
- const {AppUpdater}=require('../lib/app-updater');
+ const {AppUpdater}=require('../src/app-updater');
  const fs=require('node:fs'),os=require('node:os'),filePath=require('node:path');
  const pair=crypto.generateKeyPairSync('ed25519');
  for(const extra of [-1,1]){

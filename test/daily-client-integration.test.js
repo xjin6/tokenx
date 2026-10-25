@@ -4,14 +4,14 @@ const {DatabaseSync}=require('node:sqlite');
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
-const {LicenseClient}=require('../lib/license-client');
-const {UsageReporter}=require('../lib/usage-reporter');
+const {LicenseClient}=require('../src/license-client');
+const {UsageReporter}=require('../src/usage-reporter');
 
 async function fixture(t,{limit=1,reset='00:00'}={}){
-  const {default:worker}=await import('../cloudflare/src/worker.js');
-  const {relay}=await import('../edgeone/src/relay.mjs');
+  const {default:worker}=await import('../services/cloudflare/src/worker.js');
+  const {relay}=await import('../services/edgeone/src/relay.mjs');
   const db=new DatabaseSync(':memory:');t.after(()=>db.close());
-  const migrations=path.join(__dirname,'../cloudflare/migrations');
+  const migrations=path.join(__dirname,'../services/cloudflare/migrations');
   for(const file of fs.readdirSync(migrations).filter(n=>n.endsWith('.sql')).sort())db.exec(fs.readFileSync(path.join(migrations,file),'utf8'));
   function prepare(sql,args=[]){return {
     bind(...v){return prepare(sql,v);},async first(){return db.prepare(sql).get(...args)||null;},

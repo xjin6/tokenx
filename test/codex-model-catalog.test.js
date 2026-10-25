@@ -12,7 +12,7 @@ const {
   loadBundledCodexModelCatalog,
   selectCopilotOpenAIModels,
   writeModelCatalogAtomic,
-} = require("../lib/codex-model-catalog");
+} = require("../src/codex-model-catalog");
 
 function modelRecord(slug, overrides = {}) {
   return {

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const {
   createWindowsEnvironment, planEnvironmentChanges, powershellExecutable, READ_SCRIPT, WRITE_SCRIPT,
-} = require("../lib/windows-environment");
+} = require("../src/windows-environment");
 
 const absent = () => ({ exists: false });
 const entry = (value, kind = "String") => ({ exists: true, value, kind });

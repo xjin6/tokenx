@@ -3,8 +3,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { CodexModelCapabilities } = require("../lib/codex-model-capabilities");
-const { buildTokenXModelCatalog } = require("../lib/codex-model-catalog");
+const { CodexModelCapabilities } = require("../src/codex-model-capabilities");
+const { buildTokenXModelCatalog } = require("../src/codex-model-catalog");
 
 function model(id = "gpt-unreleased") {
   return { id, vendor: "OpenAI", model_picker_enabled: true, policy: { state: "enabled" },

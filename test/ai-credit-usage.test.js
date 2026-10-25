@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createUsageObserver, normalizeUsage } = require('../lib/ai-credit-usage');
+const { createUsageObserver, normalizeUsage } = require('../src/ai-credit-usage');
 
 function observed(options = {}) {
   const records = [];

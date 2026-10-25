@@ -5,13 +5,13 @@ const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
 
-const source = fs.readFileSync(path.join(__dirname, '../lib/device-identity.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../src/device-identity.js'), 'utf8');
 function adapter(platform, respond, { packaged = true, exists = true } = {}) {
   const calls = [], resolutions = [];
   const executable = path.resolve('disposable-package', 'tokenx.exe');
   const cachedHelper = path.resolve('disposable-runtime-cache', 'helper-hash', 'tokenx-device-key.exe');
   const context = vm.createContext({
-    Buffer, module: { exports: {} }, __dirname: path.join(__dirname, '../lib'),
+    Buffer, module: { exports: {} }, __dirname: path.join(__dirname, '../src'),
     process: { platform, pkg: packaged, execPath: executable },
     require(name) {
       if (name === './windows-device-helper') return {

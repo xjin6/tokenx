@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { Writable, Readable } = require("node:stream");
 const test = require("node:test");
-const { createCodexProbeTransport } = require("../lib/codex-probe-transport");
+const { createCodexProbeTransport } = require("../src/codex-probe-transport");
 
 function harness(options = {}) {
   const calls = []; let generation = 0;

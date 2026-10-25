@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { probeCodexModel, createProbeRequest, PROBE_TOOL } = require("../lib/codex-model-probe");
+const { probeCodexModel, createProbeRequest, PROBE_TOOL } = require("../src/codex-model-probe");
 const model = { id: "gpt-future", capabilities: { supports: { reasoning_effort: ["low", "high", "xhigh", "max"] } } };
 function success() {
   return { status: 200, headers: { "content-type": "text/event-stream" }, body: `data: ${JSON.stringify({ type: "response.completed", response: {

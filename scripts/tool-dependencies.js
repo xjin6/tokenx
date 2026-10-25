@@ -16,7 +16,7 @@ function inside(parent, child) {
 
 function dependencyPlan(group, options = {}) {
   const root = path.resolve(options.root || ROOT);
-  const project = group === 'build' ? root : group === 'cloudflare' ? path.join(root, 'cloudflare') : null;
+  const project = group === 'build' ? root : group === 'cloudflare' ? path.join(root, 'services', 'cloudflare') : null;
   if (!project) throw new Error('Unknown tool group: ' + group);
   const manifest = JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf8'));
   const lockText = fs.readFileSync(path.join(project, 'package-lock.json'), 'utf8');

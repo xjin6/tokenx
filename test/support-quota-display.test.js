@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const source = fs.readFileSync(path.join(__dirname, '../cloudflare/public/support.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../services/cloudflare/public/support.js'), 'utf8');
 function harness() {
   const context = vm.createContext({ customer: { code: 'TX-DEMO' }, profiles: new Map(), view: 'customer',
     tr: (key, values = {}) => ({ noLimit: 'No daily limit', assignedCredits: 'Assigned credits', dailyLimit: 'Daily allowance', hoursValue: values.hours + ' hr', minutesValue: values.minutes + ' min' })[key] });

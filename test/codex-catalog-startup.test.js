@@ -4,7 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
-const configHelpers = require("../lib/codex-config");
+const configHelpers = require("../src/codex-config");
 const source = fs.readFileSync(path.join(__dirname, "../index.js"), "utf8");
 const writeSource = source.slice(source.indexOf("async function writeCodexConfig()"),
   source.indexOf("// Remove only what writeCodexConfig() injected"));

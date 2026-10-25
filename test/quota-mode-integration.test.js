@@ -5,16 +5,16 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { LicenseClient } = require('../lib/license-client');
-const { UsageReporter } = require('../lib/usage-reporter');
-const { AiCreditReporter } = require('../lib/ai-credit-reporter');
-const { createUsageObserver } = require('../lib/ai-credit-usage');
+const { LicenseClient } = require('../src/license-client');
+const { UsageReporter } = require('../src/usage-reporter');
+const { AiCreditReporter } = require('../src/ai-credit-reporter');
+const { createUsageObserver } = require('../src/ai-credit-usage');
 
 async function fixture(t) {
-  const { default: worker } = await import('../cloudflare/src/worker.js');
-  const { relay } = await import('../edgeone/src/relay.mjs');
+  const { default: worker } = await import('../services/cloudflare/src/worker.js');
+  const { relay } = await import('../services/edgeone/src/relay.mjs');
   const raw = new DatabaseSync(':memory:');
-  const migrations = path.join(__dirname, '../cloudflare/migrations');
+  const migrations = path.join(__dirname, '../services/cloudflare/migrations');
   for (const file of fs.readdirSync(migrations).filter(x => x.endsWith('.sql')).sort()) raw.exec(fs.readFileSync(path.join(migrations, file), 'utf8'));
   function prepare(sql, args = []) {
     return { bind(...values) { return prepare(sql, values); },

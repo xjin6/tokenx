@@ -5,12 +5,12 @@ const path = require("node:path");
 const { Readable, Writable } = require("node:stream");
 const vm = require("node:vm");
 const test = require("node:test");
-const { selectCopilotOpenAIModels } = require("../lib/codex-model-catalog");
-const { normalizeCodexRequest, retryCodexRequest } = require("../lib/codex-request-compat");
-const { createResponsesSseNormalizer } = require("../lib/responses-sse-normalizer");
-const { createUsageObserver } = require("../lib/ai-credit-usage");
+const { selectCopilotOpenAIModels } = require("../src/codex-model-catalog");
+const { normalizeCodexRequest, retryCodexRequest } = require("../src/codex-request-compat");
+const { createResponsesSseNormalizer } = require("../src/responses-sse-normalizer");
+const { createUsageObserver } = require("../src/ai-credit-usage");
 
-const { CodexModelCapabilities } = require("../lib/codex-model-capabilities");
+const { CodexModelCapabilities } = require("../src/codex-model-capabilities");
 
 const source = fs.readFileSync(path.join(__dirname, "../index.js"), "utf8");
 const proxySource = source.slice(source.indexOf("function isAuthFailureBody(body)"),

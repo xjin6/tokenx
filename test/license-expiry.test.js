@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { LicenseClient } = require('../lib/license-client');
+const { LicenseClient } = require('../src/license-client');
 
 function fixture() {
   let clock = 1000;

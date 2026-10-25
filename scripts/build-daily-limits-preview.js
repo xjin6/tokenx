@@ -15,7 +15,11 @@ swap('<button id="logout"', '<nav class="review-nav"><span>Daily limits · Previ
 fs.writeFileSync(path.join(out,'admin-daily-limits-preview.html'),admin);
 
 let client=fs.readFileSync(path.join(root,'assets/ui.html'),'utf8');
-client=client.replace(/<script>[\s\S]*?<\/script>/g,'').replace(/<link rel="manifest"[^>]*>/g,'');
+client=client.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<link rel="manifest"[^>]*>/g,'');
+// This historical preview covers time limits only. Newer communication
+// controls and their live Support link do not belong in its offline adapter.
+client=client.replace(/<nav class="client-tools"[^>]*>[\s\S]*?<\/nav>/g,'');
+client=client.replace(/<dialog id="(?:inbox|update)-dialog"[^>]*>[\s\S]*?<\/dialog>/g,'');
 client=client.replace(/\s+on(?:click|input|submit)="[^"]*"/g,'');
 client=client.replace('/codex-logo.png','data:image/png;base64,'+fs.readFileSync(path.join(root,'assets/codex.png')).toString('base64'));
 client=client.replace('/tokenx.svg?v=1','data:image/svg+xml;base64,'+fs.readFileSync(path.join(root,'assets/tokenx.svg')).toString('base64'));

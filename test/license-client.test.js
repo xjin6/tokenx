@@ -1,8 +1,8 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
-const {LicenseClient}=require('../lib/license-client');
-const {derToRaw}=require('../lib/device-identity');
+const {LicenseClient}=require('../src/license-client');
+const {derToRaw}=require('../src/device-identity');
 
 function fixture() {
   let clock=1000,stored=null,error=null,block=null,calls=0;const invalid=[];

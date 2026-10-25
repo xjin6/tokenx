@@ -8,22 +8,22 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import {relay} from '../edgeone/src/relay.mjs';
+import {relay} from '../services/edgeone/src/relay.mjs';
 const require=createRequire(import.meta.url),root=fileURLToPath(new URL('../',import.meta.url));
 const {ensureToolDependencies}=require('./tool-dependencies');
 const toolDir=process.env.TOKENX_LOCAL_TOOL_CACHE||(await ensureToolDependencies('cloudflare')).directory;
 const tools=createRequire(path.join(toolDir,'package.json')),{Miniflare,convertV4MiniflareOptions}=tools('miniflare'),esbuild=tools('esbuild');
-const {ClientInbox}=require('../lib/client-inbox'),{AppUpdater}=require('../lib/app-updater');
+const {ClientInbox}=require('../src/client-inbox'),{AppUpdater}=require('../src/app-updater');
 const signing=crypto.generateKeyPairSync('ed25519'),releaseKeys={local:signing.publicKey.export({type:'spki',format:'pem'})};
-const built=await esbuild.build({entryPoints:[path.join(root,'cloudflare/src/worker.js')],bundle:true,write:false,format:'esm',platform:'browser',plugins:[{name:'test-only-release-key',setup(b){b.onLoad({filter:/update-config\.json$/},()=>({contents:JSON.stringify({schema:1,keys:releaseKeys}),loader:'json'}));}}]});
+const built=await esbuild.build({entryPoints:[path.join(root,'services/cloudflare/src/worker.js')],bundle:true,write:false,format:'esm',platform:'browser',plugins:[{name:'test-only-release-key',setup(b){b.onLoad({filter:/update-config\.json$/},()=>({contents:JSON.stringify({schema:1,keys:releaseKeys}),loader:'json'}));}}]});
 const secrets={ADMIN_SECRET:'local-admin-'.repeat(5),LICENSE_SECRET:'local-license-'.repeat(5),SESSION_SECRET:'local-session-'.repeat(5),COPILOT_GITHUB_TOKEN:'synthetic-never-used'};
 const mf=new Miniflare(convertV4MiniflareOptions({workers:[{name:'client-comms-local',script:built.outputFiles[0].text,modules:true,compatibilityDate:'2026-09-28',bindings:secrets,d1Databases:{DB:'isolated-client-comms'},outboundService:()=>{throw Error('No external network is allowed in this check');}}]}));
 const temp=mkdtempSync(path.join(os.tmpdir(),'tokenx-comms-check-')),checks=[];
 const pass=name=>{checks.push(name);console.log('PASS '+name);};
 try{
  const db=await mf.getD1Database('DB');
- for(const file of readdirSync(path.join(root,'cloudflare/migrations')).filter(n=>n.endsWith('.sql')).sort()){
-  const sql=readFileSync(path.join(root,'cloudflare/migrations',file),'utf8');
+ for(const file of readdirSync(path.join(root,'services/cloudflare/migrations')).filter(n=>n.endsWith('.sql')).sort()){
+  const sql=readFileSync(path.join(root,'services/cloudflare/migrations',file),'utf8');
   const statements=JSON.parse(execFileSync('python3',['-c',"import sqlite3,json,sys\nbuf='';out=[]\nfor ch in sys.stdin.read():\n buf+=ch\n if ch==';' and sqlite3.complete_statement(buf):out.append(buf);buf=''\nprint(json.dumps(out))"],{input:sql,encoding:'utf8'}));
   for(const statement of statements)await db.prepare(statement).run();
  }

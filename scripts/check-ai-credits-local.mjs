@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import {relay} from '../edgeone/src/relay.mjs';
+import {relay} from '../services/edgeone/src/relay.mjs';
 
 const require=createRequire(import.meta.url),root=fileURLToPath(new URL('../',import.meta.url));
 const {ensureToolDependencies}=require('./tool-dependencies.js');
@@ -16,11 +16,11 @@ const toolDir=process.env.TOKENX_LOCAL_TOOL_CACHE||(await ensureToolDependencies
 const tools=createRequire(path.join(toolDir,'package.json'));
 assert.equal(tools('wrangler/package.json').version,'4.142.0');
 const {Miniflare,convertV4MiniflareOptions}=tools('miniflare'),esbuild=tools('esbuild');
-const {LicenseClient}=require('../lib/license-client');
-const {AiCreditReporter}=require('../lib/ai-credit-reporter');
-const {createUsageObserver}=require('../lib/ai-credit-usage');
+const {LicenseClient}=require('../src/license-client');
+const {AiCreditReporter}=require('../src/ai-credit-reporter');
+const {createUsageObserver}=require('../src/ai-credit-usage');
 const keys={ADMIN_SECRET:'credit-local-admin-'.repeat(4),LICENSE_SECRET:'credit-local-license-'.repeat(4),SESSION_SECRET:'credit-local-session-'.repeat(4),COPILOT_GITHUB_TOKEN:'local-not-real'};
-const bundle=await esbuild.build({entryPoints:[path.join(root,'cloudflare/src/worker.js')],bundle:true,write:false,format:'esm',platform:'browser'});
+const bundle=await esbuild.build({entryPoints:[path.join(root,'services/cloudflare/src/worker.js')],bundle:true,write:false,format:'esm',platform:'browser'});
 let upstreamCalls=0;
 const mf=new Miniflare(convertV4MiniflareOptions({workers:[{
   name:'ai-credits-local',script:bundle.outputFiles[0].text,modules:true,compatibilityDate:'2026-09-28',
@@ -43,7 +43,7 @@ try{
   const db=await mf.getD1Database('DB');
   async function migrate(names){
     for(const name of names){
-      const sql=readFileSync(path.join(root,'cloudflare/migrations',name),'utf8');
+      const sql=readFileSync(path.join(root,'services/cloudflare/migrations',name),'utf8');
       const statements=JSON.parse(execFileSync('python3',['-c',`import sqlite3,json,sys\nbuf='';out=[]\nfor ch in sys.stdin.read():\n buf+=ch\n if ch==';' and sqlite3.complete_statement(buf):out.append(buf);buf=''\nprint(json.dumps(out))`],{input:sql,encoding:'utf8'}));
       for(const statement of statements)await db.prepare(statement).run();
     }
@@ -53,7 +53,7 @@ try{
     const response=await relay(request,{fetchImpl:(url,options)=>mf.dispatchFetch(url,options),retryDelayMs:0});
     return {status:response.status,body:await response.json()};
   }
-  const names=readdirSync(path.join(root,'cloudflare/migrations')).filter(name=>name.endsWith('.sql')).sort();
+  const names=readdirSync(path.join(root,'services/cloudflare/migrations')).filter(name=>name.endsWith('.sql')).sort();
   await migrate(names.filter(name=>name<'0015'));
   // Seed an actual pre-quota record before applying the new policy migration.
   const legacyId=crypto.randomUUID(),legacyTime=Math.floor(Date.now()/1000);

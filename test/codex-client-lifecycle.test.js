@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { readCodexClients, selectCodexClients, CodexClientLifecycle } = require("../lib/codex-client-lifecycle");
+const { readCodexClients, selectCodexClients, CodexClientLifecycle } = require("../src/codex-client-lifecycle");
 
 function process(pid, executable, args = "", ppid = 1, startedAt = "start-1") {
   return { pid, ppid, startedAt, executable, commandLine: `"${executable}" ${args}`.trim() };

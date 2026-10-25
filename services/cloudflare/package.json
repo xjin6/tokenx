@@ -1,0 +1,15 @@
+{
+  "name": "tokenx-license-service",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node ../../scripts/run-tool.js cloudflare wrangler/bin/wrangler.js dev",
+    "tools:prepare": "node ../../scripts/tool-dependencies.js prepare cloudflare",
+    "tools:path": "node ../../scripts/tool-dependencies.js path cloudflare",
+    "test": "node --test test/*.test.mjs",
+    "deploy": "node ../../scripts/run-tool.js cloudflare wrangler/bin/wrangler.js deploy",
+    "migrate:local": "node ../../scripts/run-tool.js cloudflare wrangler/bin/wrangler.js d1 migrations apply tokenx-licenses --local",
+    "migrate:remote": "node ../../scripts/run-tool.js cloudflare wrangler/bin/wrangler.js d1 migrations apply tokenx-licenses --remote"
+  },
+  "devDependencies": {"wrangler": "4.142.0"}
+}

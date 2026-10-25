@@ -44,9 +44,9 @@ function auditClientSource(root = path.resolve(__dirname, '..')) {
   }
   const files = [
     'index.js', 'package.json', ...CLIENT_ASSETS, 'assets/tokenx-icon.icns',
-    'macos/main.swift', 'macos/device-key.swift', 'windows/device-key.cs',
+    'native/macos/main.swift', 'native/macos/device-key.swift', 'native/windows/device-key.cs',
   ].map(relative => path.join(root, relative));
-  files.push(...filesIn(path.join(root, 'lib')));
+  files.push(...filesIn(path.join(root, 'src')));
   files.forEach(assertCleanFile);
   return { ok: true, files: files.length };
 }

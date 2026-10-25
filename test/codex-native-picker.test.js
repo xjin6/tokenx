@@ -4,8 +4,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const test = require("node:test");
-const { CodexModelCapabilities } = require("../lib/codex-model-capabilities");
-const { buildTokenXModelCatalog, writeModelCatalogAtomic } = require("../lib/codex-model-catalog");
+const { CodexModelCapabilities } = require("../src/codex-model-capabilities");
+const { buildTokenXModelCatalog, writeModelCatalogAtomic } = require("../src/codex-model-catalog");
 
 // Opt-in native integration: no real account, inference, or live client config.
 // TOKENX_TEST_CODEX must point to the installed native CLI being checked.

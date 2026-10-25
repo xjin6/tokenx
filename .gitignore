@@ -11,5 +11,5 @@ output/
 # Tencent Cloud EdgeOne
 .env
 .edgeone/*
+**/.edgeone/auth.json
 .tef_dist/*
-  

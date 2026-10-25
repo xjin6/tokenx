@@ -5,7 +5,7 @@ const {
   restoreCodexConfigContents,
   isTokenXManagedConfig,
   isTokenXManagedAuth,
-} = require("../lib/codex-config");
+} = require("../src/codex-config");
 
 test("injects the TokenX catalog without unsafe global context overrides", () => {
   const result = injectCodexConfig("[desktop]\nshow-context-window-usage = true\n", 18921, {

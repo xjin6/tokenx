@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { AiCreditReporter, REPORT_INTERVAL, RETENTION_SECONDS } = require('../lib/ai-credit-reporter');
+const { AiCreditReporter, REPORT_INTERVAL, RETENTION_SECONDS } = require('../src/ai-credit-reporter');
 
 const licenseA = '11111111-1111-4111-8111-111111111111';
 const licenseB = '22222222-2222-4222-8222-222222222222';

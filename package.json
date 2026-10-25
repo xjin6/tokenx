@@ -7,14 +7,18 @@
   "scripts": {
     "tools:prepare": "node scripts/tool-dependencies.js prepare build",
     "tools:path": "node scripts/tool-dependencies.js path build",
-    "test": "node --test test/*.test.js cloudflare/test/*.test.mjs",
+    "test": "node --test test/*.test.js services/cloudflare/test/*.test.mjs",
     "test:mac": "node scripts/macos-lifecycle-check.js",
     "test:mac:smoke": "node scripts/macos-lifecycle-check.js --smoke",
     "start": "node index.js",
     "build:mac": "bash scripts/build-mac-app.sh",
     "build:win": "node scripts/build-win.js",
     "test:device": "node scripts/device-key-check.js",
-    "build:device": "node scripts/build-device-helper.js"
+    "build:device": "node scripts/build-device-helper.js",
+    "service:dev": "npm --prefix services/cloudflare run dev",
+    "service:deploy": "npm --prefix services/cloudflare run deploy",
+    "service:test": "npm --prefix services/cloudflare test",
+    "entry:stage": "node scripts/stage-edgeone-release.js"
   },
   "pkg": {
     "assets": [

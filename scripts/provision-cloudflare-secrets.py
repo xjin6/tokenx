@@ -26,7 +26,7 @@ if not node:
     raise SystemExit('Node.js is required.')
 result = subprocess.run(
     [node, str(root / 'scripts/run-tool.js'), 'cloudflare', 'wrangler/bin/wrangler.js',
-     'secret', 'bulk', '--config', str(root / 'cloudflare/wrangler.jsonc')],
+     'secret', 'bulk', '--config', str(root / 'services/cloudflare/wrangler.jsonc')],
     input=json.dumps(values), text=True, cwd=root,
 )
 if result.returncode:

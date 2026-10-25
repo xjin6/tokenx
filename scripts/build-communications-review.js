@@ -17,10 +17,10 @@ client=client.replace(/async function previewRequest\(route\)\{[\s\S]*?\n\}/,()=
 client=client.replace('href="https://auth.tokenx.dns.army/support" target="_blank" rel="noopener noreferrer"','href="#" onclick="window.parent.postMessage({channel:\'tokenx-communications-preview\',type:\'focus-support\'},location.origin);return false"');
 if(/\bfetch\s*\(|sendBeacon|XMLHttpRequest|WebSocket|EventSource/.test(client))throw Error('Client review contains live transport');
 fs.writeFileSync(path.join(out,'tokenx-communications-screen.html'),client);
-let support=fs.readFileSync(path.join(root,'cloudflare/public/support.html'),'utf8');
-for(const name of ['support.css','support-embed.css'])support=support.replace('<link rel="stylesheet" href="/'+name+'">',()=>'<style>'+fs.readFileSync(path.join(root,'cloudflare/public',name),'utf8')+'</style>');
+let support=fs.readFileSync(path.join(root,'services/cloudflare/public/support.html'),'utf8');
+for(const name of ['support.css','support-embed.css'])support=support.replace('<link rel="stylesheet" href="/'+name+'">',()=>'<style>'+fs.readFileSync(path.join(root,'services/cloudflare/public',name),'utf8')+'</style>');
 support=support.replace('<script src="/support.js" defer></script>','');
-let script=fs.readFileSync(path.join(root,'cloudflare/public/support.js'),'utf8');
+let script=fs.readFileSync(path.join(root,'services/cloudflare/public/support.js'),'utf8');
 // The reviewed admin frame communicates only with this in-memory parent broker.
 script=script.replace(/\bfetch\(/g,'blockedPreviewNetwork(');
 script='function blockedPreviewNetwork(){throw Error("No live service requests in this preview");}\n'+script;

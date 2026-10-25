@@ -17,13 +17,13 @@ function fixture(t) {
     sha256: crypto.createHash('sha256').update(Buffer.concat(parts)).digest('hex'),
     parts: parts.map((bytes, i) => ({ path: '/releases/2.3.0/mac/abcdefabcdef-part-00' + (i + 1) + '.bin', size: bytes.length })) };
   const write = (relative, contents) => { const target = path.join(root, relative); fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, contents); };
-  for (const relative of ['edgeone/index.html', 'edgeone/edgeone.json', 'edgeone/package.json',
-    'edgeone/src/relay.mjs', 'edgeone/src/downloads.mjs', 'edgeone/edge-functions/[[path]].js']) write(relative, 'preserve:' + relative);
+  for (const relative of ['services/edgeone/index.html', 'services/edgeone/edgeone.json', 'services/edgeone/package.json',
+    'services/edgeone/src/relay.mjs', 'services/edgeone/src/downloads.mjs', 'services/edgeone/edge-functions/[[path]].js']) write(relative, 'preserve:' + relative);
   const catalogue = { 'TokenX-2.3.0-mac.zip': item };
-  write('edgeone/src/releases.json', JSON.stringify(catalogue));
+  write('services/edgeone/src/releases.json', JSON.stringify(catalogue));
   write('assets/service-config.json', JSON.stringify({ licenseServiceUrl: 'https://auth.tokenx.dns.army' }));
-  write('edgeone/.edgeone/project.json', 'PRIVATE PROJECT ASSOCIATION');
-  write('edgeone/README.md', 'not a deployment input');
+  write('services/edgeone/.edgeone/project.json', 'PRIVATE PROJECT ASSOCIATION');
+  write('services/edgeone/README.md', 'not a deployment input');
   fs.writeFileSync(path.join(tempRoot, 'unrelated.txt'), 'keep me');
   function cachePart(i, bytes = parts[i]) { const file = path.join(cache, item.parts[i].path.slice(1)); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes); return file; }
   const options = { root, tempRoot, fetchImpl: () => assert.fail('No real network or unexpected download') };
@@ -43,13 +43,13 @@ test('complete cached parts produce an isolated deployment with approved source 
   assert.equal(path.dirname(result.stagePath), f.tempRoot);
   assert.equal(result.releaseCount, 1); assert.equal(result.partCount, 2); assert.equal(result.totalBytes, f.item.size);
   for (const relative of ['index.html', 'edgeone.json', 'package.json', 'src/relay.mjs', 'src/downloads.mjs', 'src/releases.json', 'edge-functions/[[path]].js']) {
-    assert.deepEqual(await fsp.readFile(path.join(result.stagePath, relative)), await fsp.readFile(path.join(f.root, 'edgeone', relative)));
+    assert.deepEqual(await fsp.readFile(path.join(result.stagePath, relative)), await fsp.readFile(path.join(f.root, 'services', 'edgeone', relative)));
   }
   assert.equal(fs.existsSync(path.join(result.stagePath, '.edgeone')), false);
   assert.equal(fs.existsSync(path.join(result.stagePath, 'README.md')), false);
   const combined = Buffer.concat(f.item.parts.map(part => fs.readFileSync(path.join(result.stagePath, part.path.slice(1)))));
   assert.equal(crypto.createHash('sha256').update(combined).digest('hex'), f.item.sha256);
-  assert.equal(fs.existsSync(path.join(f.root, 'edgeone/releases')), false);
+  assert.equal(fs.existsSync(path.join(f.root, 'services/edgeone/releases')), false);
 });
 
 test('missing cache parts are fetched only from the configured origin with no credentials or redirects', async t => {
@@ -78,7 +78,7 @@ test('invalid part paths, duplicate paths and over-limit metadata fail before an
     { parts: [f.item.parts[0], f.item.parts[0]], size: f.item.parts[0].size * 2 },
     { parts: [{ ...f.item.parts[0], size: 20 * 1024 * 1024 + 1 }], size: 20 * 1024 * 1024 + 1 },
   ]) {
-    f.write('edgeone/src/releases.json', JSON.stringify({ 'TokenX-2.3.0-mac.zip': { ...f.item, ...changed } }));
+    f.write('services/edgeone/src/releases.json', JSON.stringify({ 'TokenX-2.3.0-mac.zip': { ...f.item, ...changed } }));
     await rejectsCleanly(f, {}, /invalid_release_asset/);
   }
 });
@@ -95,7 +95,7 @@ test('short, excessive, redirected or encoded responses never return a stage', a
 });
 
 test('source and cached parent symlinks are rejected without following them', async t => {
-  const f = fixture(t); const original = path.join(f.root, 'edgeone/src/relay.mjs');
+  const f = fixture(t); const original = path.join(f.root, 'services/edgeone/src/relay.mjs');
   fs.renameSync(original, original + '.saved'); fs.symlinkSync(original + '.saved', original);
   await rejectsCleanly(f, {}, /linked/);
   fs.unlinkSync(original); fs.renameSync(original + '.saved', original);

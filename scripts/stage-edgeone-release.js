@@ -167,7 +167,7 @@ async function stageEdgeOneRelease(options = {}) {
   const temporary = await fsp.realpath(options.tempRoot || os.tmpdir());
   outsideSync(temporary, root);
   await regular(temporary, true);
-  const source = path.join(root, 'edgeone');
+  const source = path.join(root, 'services', 'edgeone');
   await regular(source, true);
   const configuration = path.join(root, 'assets', 'service-config.json');
   await regular(path.dirname(configuration), true);
@@ -180,7 +180,7 @@ async function stageEdgeOneRelease(options = {}) {
     outsideSync(cache, root);
     if (path.dirname(cache) === cache) throw new Error('The part cache cannot be a filesystem root.');
   }
-  const { validateRelease } = await import('../edgeone/src/downloads.mjs');
+  const { validateRelease } = await import('../services/edgeone/src/downloads.mjs');
   const fetchImpl = options.fetchImpl || globalThis.fetch.bind(globalThis);
   const timeoutMs = options.timeoutMs ?? 300000;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 900000) throw new Error('Invalid release transfer timeout.');

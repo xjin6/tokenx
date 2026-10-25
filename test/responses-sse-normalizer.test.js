@@ -1,7 +1,7 @@
 const assert = require("assert/strict");
 const { once } = require("events");
 const test = require("node:test");
-const { createResponsesSseNormalizer } = require("../lib/responses-sse-normalizer");
+const { createResponsesSseNormalizer } = require("../src/responses-sse-normalizer");
 
 async function normalize(chunks) {
   const stream = createResponsesSseNormalizer();

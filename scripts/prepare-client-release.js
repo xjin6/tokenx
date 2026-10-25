@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { verifyRelease, safeDownloadUrl, inspectMacZip, validateWindowsExe, verifyMacBundle, MAX_ARTIFACT } = require('../lib/app-updater');
+const { verifyRelease, safeDownloadUrl, inspectMacZip, validateWindowsExe, verifyMacBundle, MAX_ARTIFACT } = require('../src/app-updater');
 
 function hashFile(filename) {
   const hash = crypto.createHash('sha256'), fd = fs.openSync(filename, 'r'), buffer = Buffer.alloc(256 * 1024);

@@ -4,8 +4,8 @@ const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
-const { EMPTY_CATALOG_MODEL_ID, buildTokenXModelCatalog, writeModelCatalogAtomic } = require("../lib/codex-model-catalog");
-const { CodexModelCapabilities } = require("../lib/codex-model-capabilities");
+const { EMPTY_CATALOG_MODEL_ID, buildTokenXModelCatalog, writeModelCatalogAtomic } = require("../src/codex-model-catalog");
+const { CodexModelCapabilities } = require("../src/codex-model-capabilities");
 
 // Exercise the actual refresh path without starting the app, binding its ports,
 // loading credentials, or touching the user's Codex configuration.
@@ -138,7 +138,7 @@ test("repeated list reads and turns share a startup check; restart explicitly by
 });
 
 test("the first-request fallback and the initial process snapshot are one refresh", async () => {
-  const { CodexClientLifecycle } = require("../lib/codex-client-lifecycle");
+  const { CodexClientLifecycle } = require("../src/codex-client-lifecycle");
   await fixture(async ({ context, ensureSession, finish, counts }) => {
     context.CodexClientLifecycle = class extends CodexClientLifecycle {
       constructor(options) { super({ ...options, readClients: async () => [{ key: "10:start" }] }); }
@@ -187,7 +187,7 @@ test("same-code reactivation cannot publish a previous activation's discovery", 
 });
 
 test("a first request racing the watcher after an idle snapshot starts only one validation round", async () => {
-  const { CodexClientLifecycle } = require("../lib/codex-client-lifecycle");
+  const { CodexClientLifecycle } = require("../src/codex-client-lifecycle");
   await fixture(async ({ context, ensureSession, finish, counts }) => {
     let clients = [];
     context.CodexClientLifecycle = class extends CodexClientLifecycle {

@@ -8,7 +8,7 @@ vault = Path.home() / '.tokenx-admin'
 vault.mkdir(mode=0o700, exist_ok=True)
 vault.chmod(0o700)
 secret = json.loads((vault / 'cloudflare-secrets.json').read_text())['ADMIN_SECRET']
-template = (root / 'docs/cloudflare-operations.md').read_text()
+template = (root / 'docs/guides/cloudflare-operations.md').read_text()
 assert template.count('{{ADMIN_PASSWORD}}') == 1
 content = template.replace('{{ADMIN_PASSWORD}}', secret)
 content = content.replace('> 本文件是无口令参考模板。完整的本机管理员指南位于仓库 `docs/TokenX-Admin-Guide.md`，包含登录口令；该本机副本请勿分享或提交到 Git。', '> 本机管理员专用：本文件包含登录口令，请勿分享给普通用户。')

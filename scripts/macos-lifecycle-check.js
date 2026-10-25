@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, "..");
 const smoke = process.argv.includes("--smoke");
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "appkit-lifecycle-"));
 try {
-  const source = fs.readFileSync(path.join(root, "macos/main.swift"), "utf8");
+  const source = fs.readFileSync(path.join(root, "native/macos/main.swift"), "utf8");
   const entryPoint = "\nlet app = NSApplication.shared\n";
   assert.equal(source.split(entryPoint).length, 2, "Expected one standalone app entry point");
   // Replace only the launch entry point: exercise the real delegate without

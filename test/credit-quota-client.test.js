@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { LicenseClient } = require('../lib/license-client');
-const { UsageReporter } = require('../lib/usage-reporter');
-const { AiCreditReporter } = require('../lib/ai-credit-reporter');
-const { validQuota, olderQuota } = require('../lib/credit-quota');
+const { LicenseClient } = require('../src/license-client');
+const { UsageReporter } = require('../src/usage-reporter');
+const { AiCreditReporter } = require('../src/ai-credit-reporter');
+const { validQuota, olderQuota } = require('../src/credit-quota');
 
 const CODE = 'TX-' + 'A'.repeat(40);
 function fixture(t) {

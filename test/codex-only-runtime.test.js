@@ -42,7 +42,7 @@ function runtime(t, session, options = {}) {
   probe.end = () => {};
   const blocked = () => { throw new Error("Unexpected external operation in isolated test"); };
   const network = new Proxy({}, { get: () => blocked });
-  const catalog = require("../lib/codex-model-catalog");
+  const catalog = require("../src/codex-model-catalog");
   const context = vm.createContext({
     Buffer, URL, console: { log() {} }, __dirname: root,
     process: {
@@ -67,25 +67,25 @@ function runtime(t, session, options = {}) {
         get: () => probe, request: blocked,
       };
       if (["https", "net", "tls"].includes(name)) return network;
-      if (name === "./lib/license-client") return { LicenseClient: MockLicenseClient };
-      if (name === "./lib/codex-model-capabilities") {
-        const { CodexModelCapabilities } = require("../lib/codex-model-capabilities");
+      if (name === "./src/license-client") return { LicenseClient: MockLicenseClient };
+      if (name === "./src/codex-model-capabilities") {
+        const { CodexModelCapabilities } = require("../src/codex-model-capabilities");
         return { CodexModelCapabilities: class extends CodexModelCapabilities {
           constructor(options) { super({ ...options, probe: async () => ({state:'verified',constraints:{}}) }); }
         } };
       }
-      if (name === "./lib/codex-client-lifecycle") return { CodexClientLifecycle: class {
+      if (name === "./src/codex-client-lifecycle") return { CodexClientLifecycle: class {
         constructor(options) { Object.assign(this,options); }
         async start() {}
         stop() {}
       } };
-      if (name === "./lib/device-identity") return { createDeviceIdentity: () => ({sign:()=>'test-signature'}) };
+      if (name === "./src/device-identity") return { createDeviceIdentity: () => ({sign:()=>'test-signature'}) };
       if (name === "child_process") return {
         execSync(command, settings) { commands.push({ command, settings }); return Buffer.from(options.commandOutput?.(command) || ""); },
         execFileSync(command, args, settings) { commands.push({ command, args, settings }); return Buffer.from(""); },
         spawn: blocked,
       };
-      if (name === "./lib/windows-environment") return {
+      if (name === "./src/windows-environment") return {
         createWindowsEnvironment: settings => {
           assert.equal(settings.manageCredentials, false, 'Windows credentials must not depend on or modify process environment');
           return {
@@ -99,13 +99,13 @@ function runtime(t, session, options = {}) {
         powershellExecutable: () => "test-powershell.exe",
       };
       if (name === "node:sea") return { isSea: () => false };
-      if (name === "./lib/codex-model-catalog") return {
+      if (name === "./src/codex-model-catalog") return {
         ...catalog,
         getTokenXModelCatalogPath: () => path.join(home, ".tokenx/codex-models.json"),
         loadBundledCodexModelCatalog: () => ({models:[]}),
         ensureTokenXModelCatalog: blocked,
       };
-      if (name.startsWith("./lib/")) return require(path.join(root, name));
+      if (name.startsWith("./src/")) return require(path.join(root, name));
       return require(name);
     },
     async mockHttps(options) {
@@ -218,7 +218,7 @@ test("Windows activation, pause, resume and disconnect use managed environment r
 for (const platform of ['darwin', 'win32']) {
   test(`${platform} cold upgrade repairs saved provider IDs without old config or backup`, async t => {
     // 2.3.0 already removed the old provider; only a saved selector carries it.
-    const { injectCodexConfig } = require('../lib/codex-config');
+    const { injectCodexConfig } = require('../src/codex-config');
     const baseline = 'model = "gpt-user-choice"\n\n[mcp_servers.example]\ncommand = "example"\n';
     const app = runtime(t, {codexEnabled:true}, {
       platform, configSource: injectCodexConfig(baseline, 18921, {platform}),

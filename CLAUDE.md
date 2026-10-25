@@ -40,11 +40,20 @@ The Codex provider is written at startup and restored on exit. A port showing as
 
 ## Session state
 
-TokenX stores only non-sensitive preferences in `~/.tokenx/session.json`. Device keys and activation sessions use macOS secure storage through `macos/device-key.swift`, or Windows CNG/TPM and DPAPI through `windows/device-key.cs`. Windows encrypted session files live under the current user's `%LOCALAPPDATA%/TokenX/identity/`; do not read or clean the production `v1` identity during tests. Native checks use random `test-*` namespaces and preserve all live identities. Long-lived GitHub tokens belong only in Cloudflare Secrets, never client files, source code, logs, or test artifacts.
+TokenX stores only non-sensitive preferences in `~/.tokenx/session.json`. Device keys and activation sessions use macOS secure storage through `native/macos/device-key.swift`, or Windows CNG/TPM and DPAPI through `native/windows/device-key.cs`. Windows encrypted session files live under the current user's `%LOCALAPPDATA%/TokenX/identity/`; do not read or clean the production `v1` identity during tests. Native checks use random `test-*` namespaces and preserve all live identities. Long-lived GitHub tokens belong only in Cloudflare Secrets, never client files, source code, logs, or test artifacts.
 
 Do not read, migrate, or upload the live Kobashi `~/.kobashi/session.json` as part of TokenX activation. That legacy credential belongs to the user's running bridge. Model catalogs remain under `~/.tokenx/`. New Codex configuration uses the `tokenx` provider; older TokenX-owned entries migrate by their complete loopback/display-name signature. Do not reintroduce historical names or reference artwork into client packages.
 
 The local administrator's service-secret backup is under `~/.tokenx-admin/`, outside this cloud-synced workspace. Do not print it or commit it. The user will configure their GitHub Token directly in the Cloudflare dashboard.
+
+## Repository layout
+
+- `index.js` remains the real application entry and uses client modules in `src/`.
+- `assets/` keeps client UI, original artwork and public configuration at their existing paths.
+- Native sources are grouped under `native/macos/` and `native/windows/`.
+- Hosted code is grouped under `services/cloudflare/` and `services/edgeone/`; server pricing data is under `services/shared/`.
+- Public documentation is indexed by `docs/README.md`. The ignored private administrator guide remains at `docs/TokenX-Admin-Guide.md`.
+- Existing npm entry commands, `scripts/` filenames, `dist/` artifacts and `output/` provenance paths remain stable. Folder organization alone does not authorize an application restart, deployment or credential migration.
 
 ## Build
 

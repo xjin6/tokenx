@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
-const { injectCodexConfig } = require('../lib/codex-config');
+const { injectCodexConfig } = require('../src/codex-config');
 
 // Explicit opt-in: start only a new diagnostic CLI against a random loopback
 // fixture. Never load the live Codex home, any live application session, or upstream.

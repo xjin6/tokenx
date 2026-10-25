@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { normalizeCodexRequest, retryCodexRequest, isModelUnavailable } = require("../lib/codex-request-compat");
+const { normalizeCodexRequest, retryCodexRequest, isModelUnavailable } = require("../src/codex-request-compat");
 
 function error(value, supported, param) {
   return { error: { message: `Unsupported value: '${value}' is not supported with the 'brand-new-model' model. Supported values are: ${supported.map(value => `'${value}'`).join(' and ')}.`, param } };

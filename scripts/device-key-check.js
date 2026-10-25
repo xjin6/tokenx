@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { createDeviceIdentity } = require('../lib/device-identity');
+const { createDeviceIdentity } = require('../src/device-identity');
 
 if (!['darwin', 'win32'].includes(process.platform)) {
   throw Error('Native device checks require Windows or macOS.');

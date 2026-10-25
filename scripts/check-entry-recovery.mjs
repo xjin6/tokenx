@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
-const {LicenseClient}=require('../lib/license-client');
+const {LicenseClient}=require('../src/license-client');
 const root=path.resolve(import.meta.dirname,'..');
 const origin=process.argv[2];
 const preview='https://tokenx-access-entry-dpmokob1otzb.edgeone.dev';
