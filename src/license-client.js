@@ -2,14 +2,16 @@ const { performance } = require('node:perf_hooks');
 const { randomUUID } = require('node:crypto');
 const { validQuota, olderQuota } = require('./credit-quota');
 const TERMINAL = new Set(['invalid_code', 'license_disabled', 'license_expired', 'device_mismatch', 'authorization_changed', 'invalid_session', 'invalid_device_proof']);
+const TRANSIENT = new Set(['verification_unavailable', 'verification_timeout', 'entry_upstream_unavailable', 'entry_upstream_timeout', 'entry_upstream_invalid_response', 'retry_later', 'source_switch_pending', 'upstream_busy', 'github_token_timeout', 'github_token_network_error']);
 const REQUEST_STARTED = Symbol('requestStarted');
 const REQUEST_USAGE_REVISION = Symbol('requestUsageRevision');
 class LicenseError extends Error { constructor(code) { super(code); this.code = code; } }
 class LicenseClient {
-  constructor({ serviceUrl, previousServiceUrls = [], device, transport, onInvalid = () => {}, clock, monotonicClock }) {
+  constructor({ serviceUrl, previousServiceUrls = [], device, transport, onInvalid = () => {}, clock, monotonicClock, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
     this.serviceUrl = serviceUrl; this.device = device; this.transport = transport; this.onInvalid = onInvalid;
     this.clock = clock || (() => Date.now() / 1000);
     this.monotonic = monotonicClock || clock || (() => performance.now() / 1000);
+    this.wait = wait;
     // Only explicitly trusted, release-bundled former entry URLs may migrate.
     this.previousServiceUrls = new Set(Array.isArray(previousServiceUrls) ? previousServiceUrls.filter(url => typeof url === 'string') : []);
     this.session = null; this.grant = null; this.pending = null; this.generation = 0;
@@ -76,13 +78,31 @@ class LicenseClient {
     return response.body;
   }
   async proof(purpose, { code, force = false } = {}) {
+    const generation = this.generation;
+    for (let attempt = 0; ; attempt++) {
+      if (generation !== this.generation) throw new LicenseError('operation_cancelled');
+      try { return await this.proofOnce(purpose, { code, force, generation }); }
+      catch (error) {
+        if (generation !== this.generation) throw new LicenseError('operation_cancelled');
+        if (attempt || !TRANSIENT.has(error.code) && error.code !== 'challenge_expired') throw error;
+        // A proof may already have been consumed when its response was lost.
+        // Obtain a NEW challenge, respecting the server's 3-second throttle.
+        // The authority caches upstream transport failures for 15 seconds.
+        const delay = error.code.startsWith('github_token_') ? 15500 : 3200;
+        await this.wait(delay + Math.floor(Math.random() * 300));
+      }
+    }
+  }
+  async proofOnce(purpose, { code, force, generation }) {
     const identity = this.device.identity(purpose === 'activate');
     const challenge = await this.request('/v1/challenge', { purpose, publicKey: identity.publicKey, ...(purpose === 'activate' ? { code } : { session: this.session.session }), force, usageProtocol: 2, creditQuotaProtocol: 2 });
+    if (generation !== this.generation) throw new LicenseError('operation_cancelled');
     if (typeof challenge.message !== 'string' || challenge.message.length > 4096) throw new LicenseError('invalid_service_response');
     let message; try { message = JSON.parse(challenge.message); } catch { throw new LicenseError('invalid_service_response'); }
     if (message.domain !== 'tokenx-device-proof-v1' || message.purpose !== purpose || message.id !== challenge.challengeId || message.publicKey?.x !== identity.publicKey.x || message.publicKey?.y !== identity.publicKey.y) throw new LicenseError('invalid_service_response');
     const signature = this.device.sign(challenge.message);
     const grant = await this.request('/v1/' + purpose, { challengeId: challenge.challengeId, signature });
+    if (generation !== this.generation) throw new LicenseError('operation_cancelled');
     const serverNow = grant.usageProtocol === 2 ? grant.serverTime : this.clock();
     if (typeof grant.session !== 'string' || typeof grant.copilotToken !== 'string' || typeof grant.licenseId !== 'string' || ![serverNow, grant.tokenExpiresAt, grant.leaseExpiresAt, grant.renewAfter].every(Number.isFinite) || Math.min(grant.tokenExpiresAt, grant.leaseExpiresAt) <= serverNow + 5) throw new LicenseError('invalid_service_response');
     return grant;
@@ -189,7 +209,10 @@ class LicenseClient {
   }
   usageFailed(code) {
     this.usageError = code || 'usage_unavailable';
-    if (this.isCreditLimited()) this.creditFailed(code);
+    // A background network hiccup cannot revoke an already confirmed balance
+    // before its existing deadline. Preflight and unsettled credit reports
+    // remain fail-closed; this never extends the server's authorization.
+    if (this.isCreditLimited() && !TRANSIENT.has(code)) this.creditFailed(code);
     if (TERMINAL.has(code)) this.invalidate(code);
   }
   invalidate(code) {
@@ -251,7 +274,7 @@ class LicenseClient {
         if (generation !== this.generation) throw new LicenseError('operation_cancelled');
         this.lastError = error.code || 'verification_unavailable';
         if (TERMINAL.has(this.lastError)) this.invalidate(this.lastError);
-        else { this.failures++; this.nextRetry = this.monotonic() + Math.min(300, 30 * 2 ** Math.min(this.failures - 1, 4)); }
+        else { this.failures++; this.nextRetry = this.monotonic() + Math.min(60, 5 * 2 ** Math.min(this.failures - 1, 4)); }
         throw error;
       }
     })();

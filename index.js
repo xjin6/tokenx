@@ -27,6 +27,7 @@ const { probeCodexModel } = require("./src/codex-model-probe");
 const { createCodexProbeTransport } = require("./src/codex-probe-transport");
 
 const { LicenseClient } = require("./src/license-client");
+const { createServiceTransport } = require("./src/service-transport");
 const { createDeviceIdentity } = require("./src/device-identity");
 const { UsageReporter } = require("./src/usage-reporter");
 const { AiCreditReporter } = require("./src/ai-credit-reporter");
@@ -902,26 +903,19 @@ async function loadSession() {
   }
 }
 
+const serviceTransport = createServiceTransport({
+  directConnect: directTlsConnect,
+  proxyConnect: async (hostname, timeoutMs) => {
+    const proxy = detectSystemProxy() || await discoverLocalProxy();
+    if (!proxy) return null;
+    return proxy.protocol.startsWith('socks')
+      ? connectViaSocks5(proxy, hostname, 443, timeoutMs)
+      : connectViaProxy(proxy, hostname, 443, timeoutMs);
+  },
+  request: (options, receive) => https.request(options, receive),
+});
 function httpsRequest(options, body, maxResponseBytes = 32768) {
-  return new Promise(async (resolve, reject) => {
-    let req;
-    const deadline = setTimeout(() => { req?.destroy(); reject(new Error("verification_timeout")); }, 15000);
-    try {
-      req = await upstreamHttpsRequest(options, res => {
-        const chunks = []; let size = 0;
-        res.on("data", chunk => { size += chunk.length; if (size > maxResponseBytes) res.destroy(new Error("response_too_large")); else chunks.push(chunk); });
-        res.on("error", error => { clearTimeout(deadline); reject(error); });
-        res.on("end", () => {
-          clearTimeout(deadline);
-          try { resolve({ status: res.statusCode, body: JSON.parse(Buffer.concat(chunks).toString()) }); }
-          catch { reject(new Error("invalid_service_response")); }
-        });
-      });
-      req.on("error", error => { clearTimeout(deadline); reject(error); });
-      if (body) req.write(body);
-      req.end();
-    } catch (error) { clearTimeout(deadline); reject(error); }
-  });
+  return serviceTransport(options, body, maxResponseBytes);
 }
 
 async function ensureCopilotToken() {

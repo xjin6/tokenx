@@ -37,6 +37,7 @@ class UsageReporter {
       if (protocol === 2 && event !== 'status') run.pending = message;
       const actualEvent = JSON.parse(message).event;
       this.lastEvent = actualEvent;
+      const requestStarted = this.clock();
       const result = await this.client.request('/v1/usage', { message, signature: this.device.sign(message) });
       if (result.ok !== true) throw Object.assign(Error('invalid_usage_response'), { code: 'invalid_usage_response' });
       run.pending = null;
@@ -52,7 +53,14 @@ class UsageReporter {
         if (this.client.quotaBlocked?.() && !this.client.isCreditLimited?.()) this.nextReport = Math.min(this.nextReport, Math.max(this.clock() + 1, this.client.usageResetDeadline));
         if (actualEvent !== 'status' && actualEvent !== 'stop') {
           const interval = Number.isFinite(result.reportAfter) ? Math.max(1, Math.min(300, result.reportAfter)) : 50;
-          this.nextReport = this.clock() + interval;
+          // reportAfter starts at the server snapshot, not response receipt.
+          // Subtract latency and leave enough headroom for the next round trip.
+          // Never extend a lease locally to conceal a network outage.
+          const received = this.clock(), latency = Math.max(0, received - requestStarted);
+          const deadline = this.client.isCreditLimited?.() ? this.client.creditDeadline : this.client.usageDeadline;
+          const margin = Math.max(10, latency + 5);
+          this.nextReport = Math.max(received + 1, Math.min(requestStarted + interval,
+            Number.isFinite(deadline) && deadline > 0 ? deadline - margin : Infinity));
           // A recovered ACK may describe a reservation that expired while the
           // network was down. The deduplicated report grants no new time; ask
           // for the next sequence promptly once remaining allowance is known.

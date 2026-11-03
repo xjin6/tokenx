@@ -107,3 +107,50 @@ test('missing local device credentials return to activation instead of an endles
   const restarted=f.make();await assert.rejects(restarted.restore(),/device_key_missing/);
   assert.equal(restarted.hasSession(),false);assert.equal(restarted.lastError,'device_key_missing');
 });
+
+test('a lost activation response retries with a fresh challenge and the same device',async()=>{
+  const f=fixture(), original=f.client.transport, challenges=[], proofs=[], waits=[];
+  f.client.wait=async ms=>{waits.push(ms);f.clock+=ms/1000;};
+  f.client.transport=async(url,body)=>{
+    if(url.endsWith('/challenge')){
+      const response=await original(url,body);const id='proof-'+(challenges.length+1);
+      challenges.push(body.publicKey);response.body.challengeId=id;
+      const message=JSON.parse(response.body.message);message.id=id;response.body.message=JSON.stringify(message);return response;
+    }
+    proofs.push(body.challengeId);
+    if(proofs.length===1)throw Error('response lost after server accepted proof');
+    return original(url,body);
+  };
+  await f.client.activate(CODE);
+  assert.deepEqual(proofs,['proof-1','proof-2']);assert.deepEqual(challenges[0],challenges[1]);
+  assert.equal(waits.length,1);assert.ok(waits[0]>=3200);assert.ok(waits[0]<3500);
+  assert.equal(f.client.hasSession(),true);assert.equal(f.client.isAuthorized(),true);
+});
+
+test('activation retry is bounded and disconnect during backoff cannot resurrect a session',async()=>{
+  const f=fixture();let calls=0;
+  f.client.wait=async()=>{};f.client.transport=async()=>{calls++;throw Error('offline');};
+  await assert.rejects(f.client.activate(CODE),/verification_unavailable/);assert.equal(calls,2);
+  calls=0;f.client.wait=async()=>f.client.disconnect();
+  await assert.rejects(f.client.activate(CODE),/operation_cancelled/);assert.equal(calls,1);
+  assert.equal(f.client.hasSession(),false);
+});
+
+test('revocation errors are never retried, while a transient renewal can recover',async()=>{
+  const f=fixture();await f.client.activate(CODE);
+  const original=f.client.transport;let failed=false,waits=0;
+  f.client.wait=async()=>{waits++;f.clock+=4;};
+  f.client.transport=async(url,body)=>{if(!failed){failed=true;return {status:503,body:{error:'entry_upstream_timeout'}};}return original(url,body);};
+  await f.client.renew();assert.equal(waits,1);assert.equal(f.client.isAuthorized(),true);
+  f.error='license_disabled';await assert.rejects(f.client.renew(),/license_disabled/);
+  assert.equal(waits,1);assert.equal(f.client.hasSession(),false);
+});
+
+test('upstream transport errors wait out the server cooldown, while confirmed revocation remains terminal',async()=>{
+  const f=fixture(),original=f.client.transport;let first=true,delay=0;
+  f.client.wait=async ms=>{delay=ms;f.clock+=ms/1000;};
+  f.client.transport=async(url,body)=>{if(first){first=false;return {status:503,body:{error:'github_token_timeout'}};}return original(url,body);};
+  await f.client.activate(CODE);assert.ok(delay>=15500&&delay<15800);
+  f.error='authorization_changed';await assert.rejects(f.client.renew(),/authorization_changed/);
+  assert.equal(f.client.hasSession(),false);
+});

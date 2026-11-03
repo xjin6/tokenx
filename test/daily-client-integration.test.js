@@ -39,10 +39,30 @@ async function fixture(t,{limit=1,reset='00:00'}={}){
     const errors=[];const reporter=new UsageReporter({client,device,onError:e=>errors.push(e)});return {client,reporter,errors,reports};
   };
   return {...make(),make,license,request,advance:s=>{server+=s;mono+=s;},now:()=>server,
+    boundDevices:()=>db.prepare('SELECT COUNT(*) AS n FROM license_devices WHERE license_id=?').get(license.id).n,
     setSkew:s=>{wallSkew=s;},history:async()=>{
       const result=await request('/admin/api/upstream-check',{action:'license-usage-history',id:license.id,days:7},true);assert.equal(result.status,200);return result.body;
     }};
 }
+
+test('a lost activation response recovers through a new real proof without duplicating device bindings',async t=>{
+  const f=await fixture(t,{limit:10}),transport=f.client.transport;
+  const proofs=[];let waits=0;
+  f.client.wait=async ms=>{waits++;f.advance(ms/1000);};
+  f.client.transport=async(url,body)=>{
+    const response=await transport(url,body);
+    if(url.endsWith('/activate')){
+      assert.equal(response.status,200);proofs.push(body.challengeId);
+      if(proofs.length===1)throw Error('fixture: accepted response lost');
+    }
+    return response;
+  };
+  await f.client.activate(f.license.code);
+  assert.equal(waits,1);assert.equal(proofs.length,2);assert.notEqual(proofs[0],proofs[1]);
+  assert.equal(f.boundDevices(),1);assert.equal(f.client.hasSession(),true);
+  await f.reporter.update(true);assert.equal(f.client.isAuthorized(),true);
+  assert.equal((await f.history()).usage.usedSeconds,0);
+});
 
 async function exhaust(f){
   await f.client.activate(f.license.code);await f.reporter.update(true);

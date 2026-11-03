@@ -11,6 +11,8 @@ const errors={
   source_not_configured:'Add COPILOT_GITHUB_TOKEN to your Cloudflare Secrets first.',
   source_token_format:'Enter only the GitHub token, without a Bearer prefix, quotes, or embedded whitespace.',
   source_unavailable:'The upstream account is unavailable. Check its configuration.',
+  source_assignment_changed:'This code’s source changed elsewhere. Refresh the user list and try again.',
+  source_switch_pending:'The token source changed during authorization. Please try again shortly.',
   github_token_unauthorized:'GitHub rejected the token (401). Check that the token is complete and valid.',
   github_token_forbidden:'GitHub refused to issue a Copilot credential (403). Check the token type, subscription, and access restrictions.',
   github_token_network_error:'Cloudflare could not reach the GitHub credential endpoint. Try again later.',
@@ -451,6 +453,68 @@ $('edit-source-form').onsubmit=e=>{e.preventDefault();action(async()=>{
 
 // Daily periods and quota are authoritative server values, in Beijing (UTC+8).
 let dailyRow=null,dailyRange=7,dailyHistory=[],selectedDay=null,dailyGeneration=0,dailySaving=false,dailyMode='time',dailyCredits=null;
+let dailySourceSaving=false,dailySourceGeneration=0;
+function dailySourceStatus(text,error=false){const status=$('daily-source-status');status.textContent=text;status.hidden=!text;status.classList.toggle('error',error);}
+function closeDailySource(focus=false){$('daily-source-menu').hidden=true;$('daily-source-trigger').setAttribute('aria-expanded','false');if(focus)$('daily-source-trigger').focus();}
+function resetDailySource(){dailySourceGeneration++;dailySourceSaving=false;closeDailySource();dailySourceStatus('');}
+function renderDailySource(){
+  if(!dailyRow)return;
+  const source=sources.find(s=>s.id===dailyRow.source_id),label=source?.key||'?';
+  $('daily-source-value').textContent=label;
+  const title='Source '+label+': '+(source?.name||dailyRow.source_id||'Unavailable');
+  const trigger=$('daily-source-trigger');trigger.title=title;trigger.setAttribute('aria-label',title+'. Change token source');
+  trigger.disabled=dailySourceSaving||dailyRow.status==='replaced'||!sources.length;
+  trigger.setAttribute('aria-busy',String(dailySourceSaving));
+}
+function renderDailySourceMenu(){
+  const menu=$('daily-source-menu');menu.replaceChildren();
+  for(const source of sources){
+    const selected=source.id===dailyRow?.source_id,item=button('',()=>{closeDailySource(true);void changeDailySource(source.id);});
+    item.setAttribute('role','option');item.setAttribute('aria-selected',String(selected));item.dataset.sourceId=source.id;
+    const key=document.createElement('span');key.className='source-key';key.textContent=source.key;
+    const name=document.createElement('span');name.className='source-option-name';name.textContent=source.name;
+    if(!source.available){const hint=document.createElement('small');hint.textContent='Unavailable';name.append(hint);item.disabled=true;}
+    item.append(key,name);if(selected){const check=document.createElement('span');check.className='source-option-check';check.textContent='✓';check.setAttribute('aria-hidden','true');item.append(check);}
+    menu.append(item);
+  }
+}
+function openDailySource(last=false){
+  if(!dailyRow||$('daily-source-trigger').disabled)return;
+  renderDailySourceMenu();$('daily-source-menu').hidden=false;$('daily-source-trigger').setAttribute('aria-expanded','true');
+  const enabled=[...$('daily-source-menu').querySelectorAll('button:not(:disabled)')];
+  (last?enabled.at(-1):enabled.find(item=>item.getAttribute('aria-selected')==='true')||enabled[0])?.focus();
+}
+async function changeDailySource(sourceId){
+  if(!dailyRow||dailySourceSaving||dailyRow.status==='replaced'||sourceId===dailyRow.source_id)return;
+  if(!sources.some(s=>s.id===sourceId&&s.available)){dailySourceStatus(errors.source_unavailable,true);return;}
+  const row=dailyRow,generation=sourceGeneration,operation=++dailySourceGeneration;
+  const current=()=>!!secret&&sourceGeneration===generation&&operation===dailySourceGeneration&&dailyRow?.id===row.id;
+  dailySourceSaving=true;closeDailySource();dailySourceStatus('Checking and updating source…');renderDailySource();
+  let saved=false;
+  try{
+    const result=await api('licenses',{action:'set-source',id:row.id,sourceId,expectedSourceId:row.source_id});
+    if(!secret||sourceGeneration!==generation)return;
+    if(result.sourceId!==sourceId)throw Error('The source update could not be confirmed. Refresh the page to check.');
+    saved=true;row.source_id=result.sourceId;if(current())dailyRow.source_id=result.sourceId;
+    // Refresh source card counts and the source badge in the user list.
+    await refresh();
+    if(current())dailySourceStatus('Source updated. Connected devices switch on their next authorization refresh; reconnect TokenX to apply sooner.');
+  }catch(error){
+    if(!secret||sourceGeneration!==generation)return;
+    if(!saved){try{await refresh();}catch{}}
+    if(current())dailySourceStatus(saved?'Source saved. Refresh the page to update the user list.':error.message,!saved);
+  }finally{if(current()){dailySourceSaving=false;renderDailySource();}}
+}
+$('daily-source-trigger').onclick=()=>{$('daily-source-menu').hidden?openDailySource():closeDailySource();};
+$('daily-source-trigger').onkeydown=e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();openDailySource(e.key==='ArrowUp');}};
+$('daily-source-menu').onkeydown=e=>{
+  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeDailySource(true);return;}
+  if(e.key==='Tab'){closeDailySource();return;}
+  const items=[...$('daily-source-menu').querySelectorAll('button:not(:disabled)')],index=items.indexOf(document.activeElement);
+  if(!items.length||!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+  e.preventDefault();items[e.key==='Home'?0:e.key==='End'?items.length-1:(index+(e.key==='ArrowDown'?1:items.length-1))%items.length].focus();
+};
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('.daily-source-picker'))closeDailySource();});
 const beijingFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 function beijingDate(seconds){
   if(!Number.isFinite(seconds))return '—';
@@ -526,11 +590,12 @@ function dailyUsageButton(row){
   return b;
 }
 function openDaily(row,mode='time'){
+  resetDailySource();
   dailyRow=row;dailyRange=7;selectedDay=null;dailyHistory=[];dailyCredits=null;dailyMode=mode==='credits'?'credits':'time';
   $('daily-settings').hidden=true;$('daily-error').hidden=true;$('daily-edit-error').textContent='';
   renderDaily();$('daily-dialog').showModal();$(dailyMode==='credits'?'usage-credits-tab':'usage-time-tab').focus();void loadDailyHistory();
 }
-function closeDaily(){dailyGeneration++;dailyRow=null;dailyHistory=[];dailyCredits=null;dailySaving=false;$('daily-settings').hidden=true;$('daily-dialog').close();}
+function closeDaily(){resetDailySource();dailyGeneration++;dailyRow=null;dailyHistory=[];dailyCredits=null;dailySaving=false;$('daily-settings').hidden=true;$('daily-dialog').close();}
 async function loadDailyHistory(){
   if(!dailyRow)return;
   const id=dailyRow.id,generation=++dailyGeneration,days=dailyRange,mode=dailyMode;
@@ -572,6 +637,7 @@ const historyKey=day=>String(day.periodStart??day.date);
 const historyLabel=day=>Number.isFinite(day.periodStart)?beijingDate(day.periodStart):day.date;
 function renderDaily(){
   if(!dailyRow)return;
+  renderDailySource();
   const row=dailyRow,usage=dailyValues(row),quota=quotaValues(row),tracked=usage.tracked===true||usage.tracked===1;
   $('daily-user').textContent=row.note||row.prefix||'Unnamed user';
   $('daily-period').textContent=Number.isFinite(usage.periodStart)&&Number.isFinite(usage.periodEnd)?'Today: '+beijingDate(usage.periodStart)+' → '+beijingDate(usage.periodEnd)+' · Beijing (UTC+8)':'Daily periods use Beijing time (UTC+8).';
@@ -673,7 +739,7 @@ function renderCreditHistory(){
 }
 document.querySelector('.history-ranges').onclick=e=>{const b=e.target.closest('[data-days]');if(b&&dailyRow&&!dailySaving&&Number(b.dataset.days)!==dailyRange){dailyRange=Number(b.dataset.days);selectedDay=null;dailyHistory=[];dailyCredits=null;renderDaily();void loadDailyHistory();}};
 $('close-daily').onclick=closeDaily;
-$('daily-dialog').addEventListener('cancel',()=>{dailyGeneration++;dailyRow=null;dailyHistory=[];dailyCredits=null;});
+$('daily-dialog').addEventListener('cancel',()=>{resetDailySource();dailyGeneration++;dailyRow=null;dailyHistory=[];dailyCredits=null;});
 $('edit-daily').onclick=()=>{
   if(!dailyRow)return;
   const usage=dailyValues(dailyRow),minutes=(usage.limitSeconds??7200)/60;

@@ -27,7 +27,7 @@ function harness(){
   const el=id=>{if(!elements.has(id))elements.set(id,create());return elements.get(id);};
   const tabs=['time','credits'].map(mode=>{const t=el('usage-'+mode+'-tab');t.dataset.usageMode=mode;return t;});
   const ranges=[7,30].map(days=>{const t=create('button');t.dataset.days=String(days);return t;});
-  Object.assign(doc,{body:el('body'),documentElement:el('html'),createElement:create,getElementById:el,
+  Object.assign(doc,{body:el('body'),documentElement:el('html'),createElement:create,getElementById:el,addEventListener(){},
     querySelector:selector=>el(selector),querySelectorAll:selector=>selector==='[data-days]'?ranges:selector==='[data-usage-mode]'?tabs:[]});
   const context=vm.createContext({document:doc,window:{scrollX:0,scrollY:321,scrollTo:(...args)=>scrolls.push(args)},
     $:el,Intl,Date,errors:{invalid_daily_limit:'Invalid limit',invalid_reset_time:'Invalid reset',invalid_device_limit:'Invalid devices',invalid_credit_limit:'Invalid credit limit',invalid_quota_mode:'Invalid mode'},
@@ -37,7 +37,7 @@ function harness(){
     button:(text,onclick)=>Object.assign(create('button'),{textContent:text,onclick}),
   });
   const run=code=>vm.runInContext(code,context);
-  run("let secret='fixture-admin';"+formatter+daily+wrappers);
+  run("let secret='fixture-admin',sourceGeneration=0,sources=[{id:'default',key:'A',name:'Account A',available:true}];"+formatter+daily+wrappers);
   const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
   return {run,el,calls,tabs,ranges,mutations,scrolls,flush,setMutation(fn){mutation=fn;},open(row,mode='time'){context.fixtureRow=row;run('openDaily(fixtureRow,'+JSON.stringify(mode)+')');}};
 }

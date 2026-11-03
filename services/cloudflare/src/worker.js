@@ -128,7 +128,7 @@ async function usageReport(request,env) {
     if(report.model!==undefined&&!creditModelPriced(report.model))fail('model_pricing_unavailable',403);
   }
   // A signed stop only releases unused time; it never grants model access.
-  if(report.event!=='stop')await clientUpstream(env,row.source_id);
+  if(report.event!=='stop')await licenseUpstream(env,row);
   const t=now();
   if(v2)return json(await dailyReport(env,{...row,device_hash:s.device},report,t));
   if(row.daily_limit_seconds!==null||row.device_limit>1||quotaMode(row)==='credits')fail('client_update_required',426);
@@ -219,6 +219,16 @@ async function clientUpstream(env,sourceId){
     throw error;
   }
 }
+async function licenseUpstream(env,row){
+  try{return await clientUpstream(env,row.source_id);}catch(error){
+    // An old source can be rejected while an administrator switches this code
+    // to a working source. Do not turn that race into a permanent device logout.
+    const current=await license(env,row.id);
+    if(current?.status==='active'&&current.binding_version===row.binding_version&&current.source_id!==row.source_id)
+      fail('source_switch_pending',503);
+    throw error;
+  }
+}
 async function prove(request,env,purpose) {
   const b=await body(request);
   if(typeof b.challengeId!=='string'||b.challengeId.length>80||typeof b.signature!=='string'||b.signature.length>100)fail('invalid_request');
@@ -245,11 +255,12 @@ async function prove(request,env,purpose) {
     env.DB.prepare('DELETE FROM challenges WHERE id = ?').bind(b.challengeId)
   ]);
   if(results[0].meta.changes!==1||results[2].meta.changes!==1)fail('authorization_changed',403);
-  const token=await clientUpstream(env,row.source_id);
+  const token=await licenseUpstream(env,row);
   const current=await license(env,p.licenseId);allowed(current);
   if(quotaMode(current)==='credits'&&(p.creditQuotaProtocol!==2||p.usageProtocol!==2))fail('authorization_changed',403);
   if((current.daily_limit_seconds!==null||current.device_limit>1)&&p.usageProtocol!==2)fail('client_update_required',426);
   if(current.binding_version!==p.version||!await env.DB.prepare('SELECT device_hash FROM license_devices WHERE license_id=? AND device_hash=?').bind(current.id,p.deviceHash).first())fail('authorization_changed',403);
+  if(current.source_id!==row.source_id)fail('source_switch_pending',503);
   const leaseExpires=Math.min(now()+1200,token.expires_at,current.expires_at||Infinity);
   const usage=p.usageProtocol===2?await dailySnapshot(env,current,now(),p.deviceHash):{serverTime:now(),quota:await quotaSnapshot(env,current,now())};
   return json({...usage,ok:true,usageReporting:true,aiCreditsReporting:1,creditQuotaProtocol:2,codexProviderIds:CODEX_COMPATIBILITY_PROVIDER_IDS,licenseExpiresAt:current.expires_at,licenseId:current.id,session:await session(env,current,p.deviceHash),copilotToken:token.token,
@@ -347,6 +358,27 @@ async function admin(request,env,url) {
   if(request.method!=='POST')fail('not_found',404);
   const b=await body(request);
   if(url.pathname==='/admin/api/licenses') {
+    if(b.action==='set-source'){
+      if(typeof b.id!=='string'||!/^[a-f0-9-]{36}$/.test(b.id)||typeof b.sourceId!=='string'||!b.sourceId||b.sourceId.length>100
+        ||typeof b.expectedSourceId!=='string'||!b.expectedSourceId||b.expectedSourceId.length>100)fail('invalid_request');
+      const row=await license(env,b.id);if(!row)fail('not_found',404);
+      if(row.status==='replaced')fail('already_replaced',409);
+      // A lost acknowledgement can be retried without reapplying the change.
+      if(row.source_id===b.sourceId)return json({ok:true,id:row.id,sourceId:row.source_id,changed:false});
+      if(row.source_id!==b.expectedSourceId)fail('source_assignment_changed',409);
+      // Verify configuration, enabled state and Copilot access before changing
+      // the association. Reuse the existing bounded source validation window.
+      await getUpstream(env,b.sourceId);
+      const results=await env.DB.batch([
+        env.DB.prepare(`UPDATE licenses SET source_id=? WHERE id=? AND source_id=? AND binding_version=? AND status!='replaced'
+          AND EXISTS(SELECT 1 FROM sources WHERE id=? AND enabled=1)`)
+          .bind(b.sourceId,row.id,b.expectedSourceId,row.binding_version,b.sourceId),
+        env.DB.prepare('INSERT INTO admin_events(action,license_id,created_at) SELECT ?,?,? WHERE changes()=1')
+          .bind('set-source',row.id,now())
+      ]);
+      if(results[0].meta.changes!==1)fail('source_assignment_changed',409);
+      return json({ok:true,id:row.id,sourceId:b.sourceId,changed:true});
+    }
     if(b.action==='set-device-limit'){
       const limit=deviceLimit(b.deviceLimit);if(typeof b.id!=='string')fail('invalid_request');
       const result=await env.DB.prepare(`UPDATE licenses SET device_limit=?,daily_settings_version=daily_settings_version+1

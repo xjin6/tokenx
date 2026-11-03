@@ -20,6 +20,8 @@ status.
 
 ## Feature contracts
 
+- [Changing a code's source](features/source-switching.md): Admin's source
+  dropdown, preserved code/history, and when connected devices adopt a change.
 - [Usage modes](features/quota-modes.md): no limit, daily time, or total credits.
 - [AI-credit accounting](features/ai-credit-accounting.md): reported token
   counters, pricing estimates, queueing and Admin display.

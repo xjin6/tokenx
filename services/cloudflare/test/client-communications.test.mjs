@@ -167,7 +167,7 @@ function signing(){
   return {keys,manifest,envelope};
 }
 
-test('release publication verifies signatures, freezes versions and never downgrades the public feed',async t=>{
+test('release publication verifies signatures, freezes published fields and never downgrades the public feed',async t=>{
   const app=setup(t),{keys,manifest,envelope}=signing(),first=envelope(manifest());
   assert.deepEqual(await latestRelease(app.env,keys),{release:null});
   assert.equal((await app.call('/v1/releases/latest')).status,200);assert.equal((await app.call('/v1/releases/latest')).body.release,null);
@@ -179,6 +179,44 @@ test('release publication verifies signatures, freezes versions and never downgr
   const newer=envelope(manifest({version:'2.10.0'}));await publishRelease(app.env,newer,keys);
   assert.deepEqual((await latestRelease(app.env,keys)).release,newer);
   assert.deepEqual((await publishRelease(app.env,first,keys)).release,newer);
+});
+
+test('a later platform can extend the latest signed release without changing the existing artifact',async t=>{
+  const app=setup(t),{keys,manifest,envelope}=signing(),original=manifest(),first=envelope(original);
+  await publishRelease(app.env,first,keys);
+  const extended=structuredClone(original);extended.artifacts['darwin-universal']={url:'https://downloads.example.test/tokenx-mac.zip',sha256:'b'.repeat(64),size:2048,format:'zip'};
+  const signed=envelope(extended),published=await publishRelease(app.env,signed,keys);
+  assert.equal(published.platformAdded,true);assert.equal(published.duplicate,false);
+  assert.deepEqual((await verifyRelease((await latestRelease(app.env,keys)).release,keys)).manifest.artifacts['win32-x64'],original.artifacts['win32-x64']);
+  assert.equal((await publishRelease(app.env,signed,keys)).duplicate,true);
+  await assert.rejects(publishRelease(app.env,first,keys),e=>e.code==='release_version_conflict','an older manifest must not remove the added platform');
+});
+
+test('adding a platform cannot alter release notes, time, key identity or any published artifact field',async t=>{
+  const app=setup(t),{keys,manifest,envelope}=signing(),original=manifest(),first=envelope(original);
+  await publishRelease(app.env,first,keys);
+  const extended=()=>({...structuredClone(original),artifacts:{...structuredClone(original.artifacts),'darwin-universal':{url:'https://downloads.example.test/mac.zip',sha256:'b'.repeat(64),size:2048,format:'zip'}}});
+  for(const field of ['url','sha256','size']){const value=extended();value.artifacts['win32-x64'][field]={url:'https://downloads.example.test/other.exe',sha256:'c'.repeat(64),size:2049}[field];await assert.rejects(publishRelease(app.env,envelope(value),keys),e=>e.code==='release_version_conflict');}
+  for(const fields of [{notes:'replacement notes'},{publishedAt:original.publishedAt-1}])await assert.rejects(publishRelease(app.env,envelope({...extended(),...fields}),keys),e=>e.code==='release_version_conflict');
+  const pair=generateKeyPairSync('ed25519'),value=extended(),payload=Buffer.from(JSON.stringify(value));
+  const other={keyId:'other',payload:payload.toString('base64url'),signature:sign(null,payload,pair.privateKey).toString('base64url')};
+  await assert.rejects(publishRelease(app.env,other,{...keys,other:pair.publicKey.export({type:'spki',format:'pem'})}),e=>e.code==='release_version_conflict');
+  assert.deepEqual((await latestRelease(app.env,keys)).release,first);
+});
+
+test('platform supplements cannot rewrite older releases after a newer version is published',async t=>{
+  const app=setup(t),{keys,manifest,envelope}=signing(),old=manifest();await publishRelease(app.env,envelope(old),keys);
+  const newer=envelope(manifest({version:'2.3.1'}));await publishRelease(app.env,newer,keys);
+  old.artifacts['darwin-universal']={url:'https://downloads.example.test/mac.zip',sha256:'b'.repeat(64),size:2048,format:'zip'};
+  await assert.rejects(publishRelease(app.env,envelope(old),keys),e=>e.code==='release_version_conflict');
+  assert.deepEqual((await latestRelease(app.env,keys)).release,newer);
+});
+
+test('simultaneous identical platform supplements are idempotent',async t=>{
+  const app=setup(t),{keys,manifest,envelope}=signing(),value=manifest();await publishRelease(app.env,envelope(value),keys);
+  value.artifacts['darwin-universal']={url:'https://downloads.example.test/mac.zip',sha256:'b'.repeat(64),size:2048,format:'zip'};
+  const signed=envelope(value),results=await Promise.all([publishRelease(app.env,signed,keys),publishRelease(app.env,signed,keys)]);
+  assert.equal(results.filter(r=>!r.duplicate).length,1);assert.deepEqual((await latestRelease(app.env,keys)).release,signed);
 });
 
 test('release verification rejects tampering, private targets, unknown platforms and invalid sizes',async t=>{

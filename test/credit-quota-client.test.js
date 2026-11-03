@@ -88,6 +88,31 @@ test('credit access uses fresh server counters and never interpolates credits fr
   assert.equal(f.client.quotaStatus().usedCredits, 20);
 });
 
+test('a transient background heartbeat failure retains only the existing credit lease and recovers automatically', async t => {
+  const f = fixture(t); await f.client.activate(CODE); await f.usage.update(true);
+  const deadline = f.client.creditDeadline;
+  f.advance(50); f.fail = 'entry_upstream_timeout'; await f.usage.update(true);
+  assert.equal(f.client.isAuthorized(), true); assert.equal(f.client.creditDeadline, deadline);
+  f.advance(5); await f.usage.update(true);
+  assert.equal(f.client.isAuthorized(), true); assert.ok(f.client.creditDeadline > deadline);
+  const recovered = f.client.creditDeadline;
+  f.client.usageFailed('verification_unavailable'); f.advance(61);
+  assert.equal(f.client.creditDeadline, recovered); assert.equal(f.client.isAuthorized(), false);
+  assert.equal(f.client.hasSession(), true, 'outages do not discard activation');
+});
+
+test('slow credit heartbeats schedule against the credit deadline', async t => {
+  const f = fixture(t); await f.client.activate(CODE);
+  const transport=f.client.transport;
+  f.client.transport=async(url,body)=>{const response=await transport(url,body);if(url.endsWith('/usage'))f.advance(14);return response;};
+  await f.usage.update(true);
+  for(let i=0;i<3;i++){
+    assert.ok(f.usage.nextReport+14<f.client.creditDeadline);
+    f.advance(f.usage.nextReport-f.client.monotonic());await f.usage.update(true);
+    assert.equal(f.client.isAuthorized(),true);
+  }
+});
+
 test('older quota ACKs and grants cannot revive credit balance or switch policy back', async t => {
   const f = fixture(t); await f.client.activate(CODE); const oldGrant = { ...f.client.grant };
   f.state.used = 100; f.state.revision++;

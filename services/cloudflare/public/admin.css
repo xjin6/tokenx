@@ -363,9 +363,22 @@ html.admin-modal-open{overflow:hidden;overscroll-behavior:none;scrollbar-gutter:
 .ai-credit-link{gap:3px;max-width:100%}
 .badge.credit-limit{background:transparent;color:#b8b4c4;border-color:#494354;font-size:9px}
 /* One usage dialog, with the same layout for connected time and AI credits. */
-.usage-topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+.usage-topbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
 .usage-topbar .eyebrow{margin:0;white-space:nowrap}
 .usage-mode-controls{display:flex;align-items:center;gap:10px}
+.daily-source-picker{position:relative;flex:none}
+.daily-source-trigger{display:flex;align-items:center;justify-content:center;gap:7px;min-width:53px;height:36px;padding:6px 8px;border:1px solid var(--line);border-radius:9px;background:#10131c;color:#c5b1f6}
+.daily-source-trigger:hover,.daily-source-trigger[aria-expanded=true]{border-color:#674f89;background:#a371f718}
+.daily-source-trigger .source-key{width:20px;height:20px;border-radius:5px;font-size:11px}
+.daily-source-trigger svg{width:13px;height:13px;flex:none}
+.daily-source-trigger:focus-visible,.daily-source-menu button:focus-visible{outline:2px solid #a98bf5;outline-offset:2px}
+.daily-source-trigger:disabled{opacity:.5;cursor:default}
+.daily-source-menu{left:auto;right:0;min-width:220px;width:max-content;max-width:min(290px,calc(100vw - 64px));max-height:220px;overflow-y:auto}
+.daily-source-menu button{display:flex;align-items:center;gap:9px;white-space:normal;overflow-wrap:anywhere;line-height:1.5}
+.daily-source-menu .source-option-name{min-width:0;flex:1}
+.daily-source-menu .source-option-check{flex:none;color:#c5b1f6}
+.daily-source-status{font-size:11px;color:var(--muted);line-height:1.6;margin:-6px 0 16px}
+.daily-source-status.error{color:var(--danger)}
 .usage-tabs{display:flex;align-items:center;gap:3px;padding:3px;background:#10131c;border:1px solid var(--line);border-radius:9px}
 .usage-tabs [role=tab]{padding:5px 12px;border:1px solid transparent;border-radius:6px;font-size:11px;background:transparent;color:var(--muted)}
 .usage-tabs [role=tab][aria-selected=true]{color:#ddcdf7;border-color:#674f89;background:#a371f718}
@@ -378,6 +391,7 @@ html.admin-modal-open{overflow:hidden;overscroll-behavior:none;scrollbar-gutter:
 #usage-statistics{min-width:0}
 @media(max-width:480px){
   .usage-topbar{gap:8px;margin-bottom:16px}.usage-mode-controls{gap:6px}
+  .usage-mode-controls{margin-left:auto}.daily-source-menu{left:0;right:auto}
   .usage-tabs [role=tab]{padding:5px 9px}.usage-topbar .eyebrow{font-size:9px}
   #daily-dialog .daily-dialog-heading{grid-template-columns:minmax(0,1fr) minmax(0,1.45fr)}
 }

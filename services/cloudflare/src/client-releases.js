@@ -64,6 +64,14 @@ export async function latestRelease(env,keys=updateConfig.keys){
   let release;try{release=JSON.parse(row.envelope);await verifyRelease(release,keys);}catch{fail('release_unavailable',503);}
   return {release};
 }
+function addsPlatform(previous,next){
+  if(previous.envelope.keyId!==next.envelope.keyId)return false;
+  const a=previous.manifest,b=next.manifest;
+  if(!['schema','channel','version','publishedAt','notes'].every(key=>a[key]===b[key]))return false;
+  const before=Object.keys(a.artifacts),after=Object.keys(b.artifacts);
+  return after.length>before.length&&before.every(target=>b.artifacts[target]
+    &&['url','sha256','size','format'].every(key=>a.artifacts[target][key]===b.artifacts[target][key]));
+}
 export async function publishRelease(env,envelope,keys=updateConfig.keys,t=Math.floor(Date.now()/1000)){
   const checked=await verifyRelease(envelope,keys,t),serialized=JSON.stringify(checked.envelope);
   const [major,minor,patch]=checked.parts;
@@ -74,6 +82,21 @@ export async function publishRelease(env,envelope,keys=updateConfig.keys,t=Math.
   if(result.meta.changes!==1){
     const prior=await env.DB.prepare('SELECT envelope FROM client_releases WHERE version=?').bind(checked.manifest.version).first();
     if(prior?.envelope===serialized)return {ok:true,duplicate:true,...await latestRelease(env,keys)};
+    if(prior){
+      let previous;try{previous=await verifyRelease(JSON.parse(prior.envelope),keys,t);}catch{fail('release_unavailable',503);}
+      // The signed format already supports both platforms. Permit an absent
+      // platform to arrive later while freezing every published artifact,
+      // release field and signing-key identity. Older clients need no changes.
+      if(addsPlatform(previous,checked)){
+        const updated=await env.DB.prepare(`UPDATE client_releases SET envelope=? WHERE version=? AND envelope=?
+          AND NOT EXISTS(SELECT 1 FROM client_releases WHERE major>? OR (major=? AND minor>?) OR (major=? AND minor=? AND patch>?))`)
+          .bind(serialized,checked.manifest.version,prior.envelope,major,major,minor,major,minor,patch).run();
+        if(updated.meta.changes===1)return {ok:true,duplicate:false,platformAdded:true,release:checked.envelope};
+        const current=await env.DB.prepare('SELECT envelope FROM client_releases WHERE version=?').bind(checked.manifest.version).first();
+        if(current?.envelope===serialized)return {ok:true,duplicate:true,...await latestRelease(env,keys)};
+        fail('release_version_conflict',409);
+      }
+    }
     fail(prior?'release_version_conflict':'release_downgrade',409);
   }
   return {ok:true,duplicate:false,release:checked.envelope};

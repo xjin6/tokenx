@@ -86,6 +86,20 @@ test('response latency never extends a usage deadline and offline time beyond th
   assert.equal(JSON.stringify(f.reporter.diagnostics()).includes('bound-session'), false);
 });
 
+test('slow successful heartbeats renew before the existing deadline instead of adding latency each cycle', async () => {
+  const f = fixture({ limit: 600 }); await f.client.activate(CODE);
+  f.delay = 12; await f.reporter.update(true);
+  for (let cycle = 0; cycle < 4; cycle++) {
+    const deadline = f.client.usageDeadline;
+    const wait = f.reporter.nextReport - f.client.monotonic();
+    assert.ok(wait > 0);
+    assert.ok(f.reporter.nextReport + 12 < deadline, 'next slow response must fit within the current lease');
+    f.advance(wait); f.delay = 12; await f.reporter.update(true);
+    assert.equal(f.client.isAuthorized(), true); assert.ok(f.client.usageDeadline > deadline);
+  }
+  assert.equal(f.reports.length, 5);
+});
+
 test('pause reports stop, immediately revokes the local lease, and resume/restart preserve server allowance', async () => {
   const f = fixture(); await f.client.activate(CODE); await f.reporter.update(true); f.advance(12);
   const stopping = f.reporter.update(false); assert.equal(f.client.isAuthorized(), false); await stopping;
