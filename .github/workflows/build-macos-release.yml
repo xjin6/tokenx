@@ -36,6 +36,38 @@ jobs:
           PKG_CACHE_PATH: ${{ runner.temp }}/tokenx-pkg-cache
           npm_config_cache: ${{ runner.temp }}/tokenx-npm-cache
         run: |
+          # pkg-fetch 3.6 lists these Node 20 hashes, but the official binaries
+          # are still published under v3.5. Preserve its normal hash validation.
+          node <<'NODE'
+          (async () => {
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const { createHash } = require('node:crypto');
+            const { assertLocal } = require('./scripts/build-local');
+            const tools = await require('./scripts/tool-dependencies').ensureToolDependencies('build');
+            const fetchPackage = require(tools.resolve('@yao-pkg/pkg-fetch/package.json'));
+            const expected = require(tools.resolve('@yao-pkg/pkg-fetch/lib-es5/expected-shas.json'));
+            const { localPlace } = require(tools.resolve('@yao-pkg/pkg-fetch/lib-es5/places.js'));
+            for (const arch of ['arm64', 'x64']) {
+              const nodeVersion = 'v20.20.2';
+              const name = `node-${nodeVersion}-macos-${arch}`;
+              if (!expected[name]) throw new Error('Missing approved runtime hash: ' + name);
+              const response = await fetch('https://github.com/yao-pkg/pkg-fetch/releases/download/v3.5/' + name,
+                { signal: AbortSignal.timeout(120000) });
+              if (!response.ok) throw new Error('Runtime download failed: ' + response.status);
+              const bytes = Buffer.from(await response.arrayBuffer());
+              if (createHash('sha256').update(bytes).digest('hex') !== expected[name]) {
+                throw new Error('Runtime checksum mismatch: ' + name);
+              }
+              const destination = localPlace({ from: 'fetched', version: fetchPackage.version,
+                nodeVersion, platform: 'macos', arch });
+              assertLocal(destination, process.cwd());
+              fs.mkdirSync(path.dirname(destination), { recursive: true });
+              fs.writeFileSync(destination, bytes, { mode: 0o755 });
+              console.log('Verified official runtime: ' + name);
+            }
+          })().catch(error => { console.error(error); process.exitCode = 1; });
+          NODE
           node <<'NODE'
           const fs = require('node:fs');
           const path = require('node:path');
