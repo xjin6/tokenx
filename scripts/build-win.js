@@ -165,6 +165,8 @@ if (process.argv.includes('--self-test')) {
   const { ClientInbox } = require('./src/client-inbox');
   const { AppUpdater, windowsInstaller } = require('./src/app-updater');
   const { injectCodexConfig } = require('./src/codex-config');
+  const { migrateNativeAuth } = require('./src/codex-native-auth');
+  const { createCodexDesktopLauncher } = require('./src/codex-desktop-launcher');
   const { planEnvironmentChanges } = require('./src/windows-environment');
   const testNamespace = 'test-' + crypto.randomUUID();
   const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'tokenx-windows-self-test-'));
@@ -194,11 +196,19 @@ if (process.argv.includes('--self-test')) {
     const usage = new UsageReporter({ client: { grant: { usageProtocol: 2 }, monotonic: () => 0 }, device: {} });
     assert.equal(usage.protocol(), 2);
     assert.equal(usage.diagnostics().reporting, false);
-    const provider = injectCodexConfig('', 18921, { platform: 'win32' });
-    assert.ok(!provider.includes('env_key =') && provider.includes('experimental_bearer_token = "PROXY_MANAGED"'));
+    const provider = injectCodexConfig('', 18921, { platform: 'win32', chatgptAuth: true });
+    assert.ok(provider.includes('requires_openai_auth = true') && !/env_key|experimental_bearer_token/.test(provider));
     assert.ok(provider.includes('model_provider = "tokenx"') && provider.includes('[model_providers.tokenx]'));
-    const macProvider = injectCodexConfig('', 18921, { platform: 'darwin' });
-    assert.ok(macProvider.includes('env_key = "OPENAI_API_KEY"') && !macProvider.includes('experimental_bearer_token'));
+    const legacyProvider = injectCodexConfig('', 18921, { platform: 'win32', chatgptAuth: false });
+    assert.ok(legacyProvider.includes('experimental_bearer_token = "PROXY_MANAGED"'));
+    const native = JSON.stringify({ tokens: { access_token: 'fixture-access', id_token: 'fixture-id', refresh_token: 'fixture-refresh' } });
+    const authPath = 'fixture-auth.json';
+    const authFiles = new Map([[authPath, JSON.stringify({ OPENAI_API_KEY: 'PROXY_MANAGED' })], [authPath + '.bak', native]]);
+    assert.equal(migrateNativeAuth({ authPath, fs: { readFileSync: p => authFiles.get(p) },
+      writeTextAtomic: (p, value, mode) => { assert.equal(mode, 0o600); authFiles.set(p, value); } }), 'restore');
+    assert.equal(authFiles.get(authPath), native);
+    assert.equal(authFiles.get(authPath + '.bak'), native);
+    assert.equal(createCodexDesktopLauncher().supported, true);
     const emptyEnvironment = Object.fromEntries(['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'NO_PROXY']
       .map(name => [name, { user: { exists: false }, machine: { exists: false } }]));
     const environmentChanges = planEnvironmentChanges(emptyEnvironment, 18921, { manageCredentials: false });
@@ -224,7 +234,8 @@ if (process.argv.includes('--self-test')) {
     info = { ok: true, version: ${JSON.stringify(version)}, releaseDate: ${JSON.stringify(releaseDate)},
       platform: process.platform, architecture: process.arch, node: process.version,
       deviceHelper: true, deviceHelperBundled: true, singleExecutable: true,
-      deviceProof: true, secureSession: true, windowsDirectBearerAuth: true, protection: identity.protection,
+      deviceProof: true, secureSession: true, windowsNativeAccountAuth: true, legacyAuthMigration: true,
+      desktopLaunchSupported: true, protection: identity.protection,
       bundledAssetsVerified: true, bundledAssetCount: Object.keys(assets).length, dailyUsageModule: true,
       clientInboxModule: true, signedUpdaterModule: true, codexProvider: 'tokenx' };
   } catch (error) {
@@ -279,7 +290,8 @@ if (process.argv.includes('--self-test')) {
   try { info = JSON.parse(check.stdout); } catch { throw new Error('Packaged self-test returned invalid output'); }
   if (!info.ok || info.version !== version || info.platform !== 'win32' || info.architecture !== 'x64'
       || !info.singleExecutable || !info.deviceHelperBundled || !info.deviceProof || !info.secureSession
-      || !info.windowsDirectBearerAuth || !info.bundledAssetsVerified || !info.dailyUsageModule
+      || !info.windowsNativeAccountAuth || !info.legacyAuthMigration || !info.desktopLaunchSupported
+      || !info.bundledAssetsVerified || !info.dailyUsageModule
       || !info.clientInboxModule || !info.signedUpdaterModule || info.codexProvider !== 'tokenx'
       || info.bundledAssetCount !== Object.keys(assetHashes).length
       || fs.readdirSync(verification).length !== 1) {

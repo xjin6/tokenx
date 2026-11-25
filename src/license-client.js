@@ -71,7 +71,13 @@ class LicenseClient {
   async request(route, body) {
     if (!this.configured()) throw new LicenseError('service_not_configured');
     const started = this.monotonic(), usageRevision = this.usageRevision;
-    let response; try { response = await this.transport(this.serviceUrl.replace(/\/$/, '') + route, body); } catch { throw new LicenseError('verification_unavailable'); }
+    let response;
+    try { response = await this.transport(this.serviceUrl.replace(/\/$/, '') + route, body); }
+    catch (error) {
+      // Keep the known timeout code for status diagnostics, never raw network
+      // errors or response bodies. Existing retry/lease rules stay unchanged.
+      throw new LicenseError(error?.code === 'verification_timeout' ? 'verification_timeout' : 'verification_unavailable');
+    }
     if (response.status !== 200 || !response.body?.ok && route !== '/v1/challenge') throw new LicenseError(response.body?.error || 'verification_unavailable');
     Object.defineProperty(response.body, REQUEST_STARTED, { value: started });
     Object.defineProperty(response.body, REQUEST_USAGE_REVISION, { value: usageRevision });

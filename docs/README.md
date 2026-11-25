@@ -20,6 +20,12 @@ status.
 
 ## Feature contracts
 
+- [Codex icon launch](features/codex-icon-launch.md): existing-icon desktop launch,
+  per-app macOS proxy settings, Windows activation and preserved authorization.
+- [Native account and stable switch](features/native-account-and-switch.md):
+  native ChatGPT login, gateway credentials, stable requested state and pauses.
+- [Large request recovery](features/payload-size-recovery.md): bounded lossless
+  HTTP 413 recovery, local diagnostics and the comparison with the original bridge.
 - [Changing a code's source](features/source-switching.md): Admin's source
   dropdown, preserved code/history, and when connected devices adopt a change.
 - [Usage modes](features/quota-modes.md): no limit, daily time, or total credits.

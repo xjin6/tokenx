@@ -4,6 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
 const { EventEmitter } = require("node:events");
+const { Readable } = require("node:stream");
 const test = require("node:test");
 
 // Exercise the real entry point with disposable client files. All network,
@@ -21,6 +22,13 @@ function runtime(t, session, options = {}) {
   fs.mkdirSync(path.dirname(otherSettings), { recursive: true });
   fs.writeFileSync(otherSettings, '{"userOwned":true}\n');
   const sessionPath = path.join(home, ".tokenx/session.json");
+  if (options.nativeAuth !== undefined) {
+    fs.mkdirSync(path.dirname(sessionPath), { recursive: true });
+    fs.writeFileSync(path.join(home, ".tokenx/codex-native-auth.json"), JSON.stringify({ enabled: options.nativeAuth }));
+  }
+  const authPath = path.join(home, ".codex/auth.json");
+  if (options.authSource !== undefined) fs.writeFileSync(authPath, options.authSource);
+  if (options.authBackupSource !== undefined) fs.writeFileSync(authPath + ".bak", options.authBackupSource);
   if (session) {
     fs.mkdirSync(path.dirname(sessionPath), { recursive: true });
     fs.writeFileSync(sessionPath, JSON.stringify({version:1,codexEnabled:session.codexEnabled}));
@@ -80,6 +88,17 @@ function runtime(t, session, options = {}) {
         stop() {}
       } };
       if (name === "./src/device-identity") return { createDeviceIdentity: () => ({sign:()=>'test-signature'}) };
+      if (name === "./src/codex-desktop-launcher") return {
+        createCodexOpenHandler: require("../src/codex-desktop-launcher").createCodexOpenHandler,
+        createCodexDesktopLauncher: settings => {
+          assert.equal(settings.codexHome, path.dirname(configPath));
+          return { supported: true, async open() {
+            assert.equal(settings.nativeAccount(), options.nativeAuth ?? true);
+            calls.push('desktop:open');
+            return { state: 'opened' };
+          } };
+        },
+      };
       if (name === "child_process") return {
         execSync(command, settings) { commands.push({ command, settings }); return Buffer.from(options.commandOutput?.(command) || ""); },
         execFileSync(command, args, settings) { commands.push({ command, args, settings }); return Buffer.from(""); },
@@ -122,7 +141,7 @@ function runtime(t, session, options = {}) {
   vm.runInContext("httpsRequest = mockHttps; getCopilotModelsRaw = mockModels;", context);
   if (options.noOpen === false) vm.runInContext("openBrowser = () => {};", context);
   return {
-    servers, calls, commands, timers, exits, configPath, baseline, sessionPath,
+    servers, calls, commands, timers, exits, configPath, authPath, baseline, sessionPath,
     evaluate(source) { return vm.runInContext(source, context); },
     async fireTimers(delay) {
       for (const timer of timers.slice()) {
@@ -131,11 +150,12 @@ function runtime(t, session, options = {}) {
       await new Promise(setImmediate);
     },
     async start() { probe.emit("error", new Error("No existing instance")); await Promise.all(startup); },
-    async request(url, body, port = 18922) {
-      const request = {
+    async request(url, body, port = 18922, headers = {}) {
+      const request = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]), {
         url, method: body === undefined ? "GET" : "POST",
-        async *[Symbol.asyncIterator]() { if (body !== undefined) yield Buffer.from(JSON.stringify(body)); },
-      };
+        headers: { host: `127.0.0.1:${port}`, 'content-type': 'application/json', ...headers },
+        socket: { remoteAddress: '127.0.0.1' },
+      });
       const result = {};
       await servers.find(s => s.port === port).handler(request, {
         writeHead(status) { result.status = status; },
@@ -146,6 +166,50 @@ function runtime(t, session, options = {}) {
     checkOtherSettings() { assert.equal(fs.readFileSync(otherSettings, "utf8"), '{"userOwned":true}\n'); },
   };
 }
+
+test("explicit enabled requests are idempotent and a verification pause does not prevent user disable", async t => {
+  const app = runtime(t, {codexEnabled:true});
+  await app.start();
+  app.evaluate('licenseClient.grant = null');
+  const paused = await app.request('/api/status');
+  assert.equal(paused.body.codexEnabled,true);
+  assert.equal(paused.body.verified,false);
+  assert.equal(paused.body.effectiveActive,false);
+  const first = await app.request('/api/codex/enabled',{enabled:false});
+  assert.equal(first.status,200);
+  assert.equal(first.body.codexEnabled,false);
+  const count = app.calls.filter(call=>call==='/v1/usage:stop').length;
+  assert.equal((await app.request('/api/codex/enabled',{enabled:false})).status,200);
+  assert.equal(app.calls.filter(call=>call==='/v1/usage:stop').length,count);
+  assert.equal(JSON.parse(fs.readFileSync(app.sessionPath,'utf8')).codexEnabled,false);
+  assert.equal(fs.readFileSync(app.configPath,'utf8'),app.baseline);
+  assert.equal((await app.request('/api/toggle-codex',{},18922,{host:'other.invalid'})).status,403);
+});
+
+test("desktop launch uses the configured route and stays separate from verification, quota and user preference", async t => {
+  const app=runtime(t,{codexEnabled:true});
+  await app.start();
+  assert.equal((await app.request('/api/status')).body.desktopLaunchSupported,true);
+  const config=fs.readFileSync(app.configPath,'utf8'),session=fs.readFileSync(app.sessionPath,'utf8');
+  assert.deepEqual(await app.request('/api/codex/open',{}),{status:200,body:{ok:true,state:'opened'}});
+  app.evaluate('licenseClient.grant=null');
+  const paused=await app.request('/api/status');
+  assert.equal(paused.body.verified,false);assert.equal(paused.body.codexEnabled,true);
+  assert.equal((await app.request('/api/codex/open',{})).status,200);
+  assert.equal((await app.request('/api/status')).body.verified,false);
+  assert.equal(fs.readFileSync(app.configPath,'utf8'),config);
+  assert.equal(fs.readFileSync(app.sessionPath,'utf8'),session);
+  assert.equal(app.calls.filter(x=>x==='desktop:open').length,2);
+});
+
+test("desktop launch blocks unconfigured, disabled, disconnected and shutting-down states", async t => {
+  for(const state of ['activationConfigured=false','codexEnabled=false','licenseClient.disconnect()','shuttingDown=true']) {
+    const app=runtime(t,{codexEnabled:true});await app.start();app.evaluate(state);
+    const response=await app.request('/api/codex/open',{});
+    assert.equal(response.status,503,state);assert.equal(response.body.error,'bridge_not_ready');
+    assert.equal(app.calls.includes('desktop:open'),false);
+  }
+});
 
 test("activated sessions restore only Codex and expose no account identity in status", async t => {
   const app = runtime(t, {codexEnabled:true});
@@ -203,8 +267,8 @@ test("Windows activation, pause, resume and disconnect use managed environment r
   await app.start();
   await app.request("/api/token-login", { token: "TX-test" });
   const windowsConfig = fs.readFileSync(app.configPath, 'utf8');
-  assert.match(windowsConfig, /^experimental_bearer_token = "PROXY_MANAGED"$/m);
-  assert.doesNotMatch(windowsConfig, /^env_key\s*=/m);
+  assert.match(windowsConfig, /^requires_openai_auth = true$/m);
+  assert.doesNotMatch(windowsConfig, /^(?:env_key|experimental_bearer_token)\s*=/m);
   await app.request("/api/toggle-codex", {});
   await app.request("/api/toggle-codex", {});
   await app.request("/api/disconnect", {});
@@ -242,7 +306,8 @@ for (const platform of ['darwin', 'win32']) {
         assert.ok(block, `saved provider ${id} remains resolvable`);
         assert.match(block, /^name = "TokenX"$/m);
         assert.match(block, /^base_url = "http:\/\/127\.0\.0\.1:18921\/v1"$/m);
-        assert.match(block, platform === 'win32' ? /^experimental_bearer_token = "PROXY_MANAGED"$/m : /^env_key = "OPENAI_API_KEY"$/m);
+        assert.match(block, /^requires_openai_auth = true$/m);
+        assert.doesNotMatch(block, /env_key|experimental_bearer_token/);
       }
       assert.match(text, /\[mcp_servers\.example\]\ncommand = "example"/);
       assert.match(text, /model = "gpt-user-choice"/);
@@ -307,7 +372,45 @@ test("Windows resume failure answers the UI, stops usage, and allows a later ret
   assert.equal(retried.status, 200);
   assert.equal(retried.body.codexEnabled, true);
   assert.equal((await app.request('/api/status')).body.authError, null);
-  assert.match(fs.readFileSync(app.configPath, 'utf8'), /^experimental_bearer_token = "PROXY_MANAGED"$/m);
+  assert.match(fs.readFileSync(app.configPath, 'utf8'), /^requires_openai_auth = true$/m);
+});
+
+test("a packaged-style clean profile opens the desktop in native mode without a manually provisioned preference", async t => {
+  const app = runtime(t, { codexEnabled: true });
+  await app.start();
+  assert.equal(fs.existsSync(path.join(path.dirname(app.sessionPath), 'codex-native-auth.json')), false);
+  assert.equal(fs.existsSync(app.authPath), false, 'activation does not invent account credentials');
+  assert.match(fs.readFileSync(app.configPath, 'utf8'), /^requires_openai_auth = true$/m);
+  assert.equal((await app.request('/api/codex/open', {})).body.state, 'opened');
+  assert.equal(app.commands.some(({command}) => /OPENAI_(API_KEY|BASE_URL)/.test(command)), false);
+  await app.request('/api/disconnect', {});
+  assert.equal(fs.readFileSync(app.configPath, 'utf8'), app.baseline);
+  assert.equal(fs.existsSync(app.authPath), false);
+});
+
+test("an upgraded runtime restores the native backup before opening and keeps later account changes on disconnect", async t => {
+  const native = JSON.stringify({ auth_mode: 'chatgpt', OPENAI_API_KEY: null,
+    tokens: { access_token: 'FAKE-ACCESS', id_token: 'FAKE-ID', refresh_token: 'FAKE-REFRESH' } });
+  const app = runtime(t, { codexEnabled: true }, {
+    authSource: '{"OPENAI_API_KEY":"PROXY_MANAGED"}', authBackupSource: native,
+  });
+  await app.start();
+  assert.equal(fs.readFileSync(app.authPath, 'utf8'), native);
+  assert.equal(fs.readFileSync(app.authPath + '.bak', 'utf8'), native);
+  assert.equal((await app.request('/api/codex/open', {})).body.state, 'opened');
+  const refreshed = native.replace('FAKE-ACCESS', 'FAKE-REFRESHED-ACCESS');
+  fs.writeFileSync(app.authPath, refreshed);
+  await app.request('/api/disconnect', {});
+  assert.equal(fs.readFileSync(app.authPath, 'utf8'), refreshed);
+  assert.equal(fs.readFileSync(app.authPath + '.bak', 'utf8'), native);
+});
+
+test("an explicit legacy preference still configures and opens the API-key route", async t => {
+  const app = runtime(t, { codexEnabled: true }, { nativeAuth: false });
+  await app.start();
+  assert.match(fs.readFileSync(app.configPath, 'utf8'), /^env_key = "OPENAI_API_KEY"$/m);
+  assert.equal(JSON.parse(fs.readFileSync(app.authPath, 'utf8')).OPENAI_API_KEY, 'PROXY_MANAGED');
+  assert.equal((await app.request('/api/codex/open', {})).body.state, 'opened');
 });
 
 test("a resume error after partial configuration rolls back and returns a safe configuration error", async t => {

@@ -4,7 +4,7 @@ Unlimited tokens. The latest OpenAI models. All in Codex.
 
 TokenX connects the Codex desktop app or CLI to models available through the configured GitHub Copilot source. Users connect with a TokenX activation code. The local client manages the Codex connection; the hosted service manages codes, devices, expiration, usage limits and customer support.
 
-The current source version is **2.3.1**. This repository organization keeps the existing application behavior, activation identities, asset locations, build commands and distribution paths.
+The current source version is **2.4.3**. Native ChatGPT login alongside the model gateway now works by default on clean installs and upgrades, including recovery from the old bridge placeholder authentication. The existing Codex icon opens the official desktop and the bridge switch retains its saved state during verification pauses. macOS packages are built outside OneDrive. Windows package checks verify native-account configuration and legacy-auth migration as well as the bundled device helper. It has not been published to the hosted update feed.
 
 ## What the product includes
 
@@ -14,6 +14,9 @@ The current source version is **2.3.1**. This repository organization keeps the 
 - AI-credit estimates derived from returned model usage and the versioned price table. Estimates are not the provider's invoice, and older activity cannot be reconstructed.
 - Admin and customer Support pages, administrator messages in the client, and signed application-update metadata.
 - Verified model discovery, native reasoning capability matching and streaming compatibility. Version 2.3.1 preserves supported old provider IDs so existing Codex conversations can reconnect after an upgrade.
+- Native ChatGPT account/workspace authentication by default while model requests remain on the TokenX gateway. Exiting restores the prior provider without rolling back the native account.
+- A stable enabled-preference switch: temporary verification or quota pauses update status and activity indicators without flipping the user's saved choice.
+- Click the existing Codex icon to open or activate the official desktop; its size and the existing layout remain unchanged.
 
 ## Repository map
 
@@ -27,7 +30,7 @@ The current source version is **2.3.1**. This repository organization keeps the 
 | [scripts/](scripts/README.md) | Build, verification, preview, release and maintenance commands |
 | [test/](test/) | Client and integration regression tests; service tests stay with the service |
 | [docs/](docs/README.md) | Operator guidance, feature contracts, releases, design records and research |
-| `dist/` | Current Mac App and Windows distribution files; not source control |
+| `dist/` | Verified Mac ZIP and Windows distribution files; not source control |
 | `output/` | Build provenance, verification reports, preview outputs and retained historical evidence |
 
 See [repository structure and conventions](docs/repository-structure.md) for where new files belong. Entry-point and script filenames remain compatible with existing commands; original client assets and published artifacts remain at their established paths.
@@ -45,7 +48,7 @@ npm run build:win
 
 `npm start` runs the client and still requires a valid activation. The proxy listens on `127.0.0.1:18921`; the client interface uses `127.0.0.1:18922`.
 
-Use `npm run build:mac` on macOS to produce `dist/TokenX.app`. Use `npm run build:win` on Windows x64 to produce `dist/tokenx.exe` and the matching `dist/TokenX_Windows.zip`. The Windows native helper is embedded in the EXE. Build records remain in `output/last-macos-build.json` and `output/last-windows-build.json`.
+Use `npm run build:mac` on macOS to produce `dist/TokenX_Mac.zip` and its SHA-256 sidecar. Source stamping, compiler output, the unpacked app, and ZIP extraction checks stay in a disposable local directory outside OneDrive. Use `npm run build:win` on Windows x64 to produce `dist/tokenx.exe` and the matching `dist/TokenX_Windows.zip`. The Windows native helper is embedded in the EXE. Existing historical build records remain in `output/`; they do not describe a new build automatically.
 
 Build tools are installed and reused in a per-machine temporary cache outside OneDrive. Do not run a separate `npm ci` in this checkout. `npm run tools:prepare` prepares the build-tool cache, and `npm run tools:path` prints its location. Source manifests and lockfiles stay in the repository.
 
@@ -67,6 +70,43 @@ Deployment commands are documented in [service operations](docs/guides/cloudflar
 Building a client does not publish an update. Release publication additionally uploads verified installer files and signs the version metadata. Clients check at startup, periodically, and on demand; installation is an explicit user action. The first client version with updater support needs manual installation. See [client messages and updates](docs/features/client-messages-and-updates.md).
 
 ## Runtime and operator notes
+
+Native account mode is the default on new installations and upgrades. Activate
+TokenX, enable the bridge, and click the existing Codex icon. Sign into the
+official desktop if it does not already have an account. No preference file is
+needed. An optional local override in `~/.tokenx/codex-native-auth.json` can retain
+legacy API-key mode:
+
+```json
+{"enabled": false}
+```
+
+Native mode sets `requires_openai_auth=true` for TokenX and its verified
+compatibility providers, while preserving the existing credential store and
+native login. On upgrade, an exact legacy `PROXY_MANAGED` placeholder file is
+replaced with its native ChatGPT backup if available, otherwise removed so the
+official app can sign in. Backups and unrelated credentials remain intact;
+a missing auth file never restores a logged-out account. Model inference still
+requires a valid TokenX activation and available quota; the gateway uses its
+licensed upstream credential and omits incoming ChatGPT credentials from the
+upstream request. No account credentials are imported from another bridge.
+An explicit `{"enabled":true}` remains supported. See
+[native account and switch behavior](docs/features/native-account-and-switch.md).
+
+The existing 32 × 32 Codex icon is now an accessible launch button, separate from
+the bridge enable switch. It adds no row or menu. On macOS it reads the current
+system HTTP/HTTPS/SOCKS proxy and passes it only to the official desktop's launch
+environment. It does not set global HTTP/HTTPS/ALL_PROXY variables, install a CLI
+adapter, or modify the official app. An already running desktop is activated
+without restarting it; quit it yourself and use the icon again to adopt changed
+proxy settings. Native Remote remains managed by the official desktop.
+
+On Windows the same icon supports the registered Store desktop and standalone
+desktop installations. Store activation retains package identity and its normal
+Windows application environment; it is not the same proxy-injection mechanism
+as macOS. The native-mode default is part of the executable; official login and
+any explicit legacy override remain local to each device. See
+[the icon launch contract](docs/features/codex-icon-launch.md).
 
 Device identity and activation data remain outside the repository. macOS uses its native secure storage; Windows uses CNG keys and per-user DPAPI-protected sessions. Non-sensitive client preferences and model caches live under `~/.tokenx/`. The migration keeps the current `tokenx` provider and the TokenX display name while preserving verified compatibility definitions.
 

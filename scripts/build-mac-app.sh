@@ -1,5 +1,8 @@
 #!/bin/bash
 set -e
+if [ "${TOKENX_BUILD_STAGED:-}" != "1" ]; then
+  exec node "$(dirname "$0")/build-local.js"
+fi
 cd "$(dirname "$0")/.."   # always run from repo root
 
 APP_NAME="TokenX"
@@ -17,12 +20,8 @@ node scripts/check-client-branding.js
 TMP="${TMPDIR:-/tmp}"
 TMP="${TMP%/}"
 
-# Stamp version + date into index.js (pkg has no package.json at runtime, so the
-# UI footer would otherwise show "0.0.0"). Restored on exit, incl. on failure.
-STAMP_BAK="$(mktemp "${TMP}/tokenx-stamp.XXXXXX")"
-cp index.js "$STAMP_BAK"
-restore_stamp() { cp "$STAMP_BAK" index.js; rm -f "$STAMP_BAK"; }
-trap restore_stamp EXIT
+# Stamp only this disposable source copy. The synced checkout is never written
+# and cannot be rolled back over an edit made while a compiler was running.
 node -e "
 const fs=require('fs');let s=fs.readFileSync('index.js','utf8');
 const before=s;
@@ -76,6 +75,10 @@ rm "dist/${BINARY}-node-arm64" "dist/${BINARY}-node-x64"
 
 cp "dist/tokenx-device-key" "${APP}/Contents/Resources/bin/tokenx-device-key"
 rm "dist/tokenx-device-key"
+chmod 755 "${APP}/Contents/MacOS/${BINARY}" \
+  "${APP}/Contents/Resources/bin/${BINARY}-arm64" \
+  "${APP}/Contents/Resources/bin/${BINARY}-x64" \
+  "${APP}/Contents/Resources/bin/tokenx-device-key"
 
 cp "assets/tokenx-icon.icns" "${APP}/Contents/Resources/AppIcon.icns"
 
@@ -120,5 +123,10 @@ codesign --force --sign - "${APP}"
 codesign --verify --deep --strict "${APP}"
 node scripts/check-client-branding.js --artifact "${APP}"
 
+# Use the updater's existing ZIP format and validate an actual extracted copy.
+# --norsrc keeps the archive within its audited TokenX.app-only entry rules.
+node scripts/prepare-client-release.js --archive-mac "$APP" "dist/TokenX_Mac.zip" "$VERSION"
+node scripts/verify-mac-package.js "dist/TokenX_Mac.zip" "$VERSION"
+
 echo ""
-echo "Done! ${APP}  ($(du -sh "${APP}" | cut -f1))"
+echo "Done! dist/TokenX_Mac.zip  ($(du -sh "dist/TokenX_Mac.zip" | cut -f1))"

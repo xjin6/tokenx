@@ -9,6 +9,9 @@ const { selectCopilotOpenAIModels } = require("../src/codex-model-catalog");
 const { normalizeCodexRequest, retryCodexRequest } = require("../src/codex-request-compat");
 const { createResponsesSseNormalizer } = require("../src/responses-sse-normalizer");
 const { createUsageObserver } = require("../src/ai-credit-usage");
+const payload = require("../src/proxy-payload");
+const { createProxyDiagnostics } = require("../src/proxy-diagnostics");
+const { gunzipSync, gzipSync } = require("node:zlib");
 
 const { CodexModelCapabilities } = require("../src/codex-model-capabilities");
 
@@ -29,6 +32,7 @@ function model(id, overrides = {}) {
 
 async function setup(t, options = {}) {
   const requests = [], creditRecords = [], creditChecks = [];
+  const diagnostics = createProxyDiagnostics({ version: '2.3.2' });
   let tokenRequests = 0;
   let refreshes = 0;
   const models = options.models || [model("gpt-5-mini")];
@@ -43,20 +47,24 @@ async function setup(t, options = {}) {
       get quota(){return {settingsVersion:options.policyVersion??1};},clock:()=>Date.now()/1000,serverNow:()=>Date.now()/1000}, codexEnabled: true, activeCodexRequests: new Set(),
     copilotToken: null, copilotTokenExpiry: 0, COPILOT_API: "mock.invalid",
     log() {}, dbg() {}, normalizeCodexRequest, retryCodexRequest, selectCopilotOpenAIModels,
+    ...payload, proxyDiagnostics: diagnostics,
+    readProxyBody: req => payload.readProxyBody(req, options.maxRequestBytes),
     createResponsesSseNormalizer, createUsageObserver,
     aiCreditReporter: { capture: () => ({ licenseId: "test-license", deviceHash: "test-device-hash" }), record: (identity, usage) => creditRecords.push({ identity, usage }), beforeInference: async model => { creditChecks.push(model); await options.preflight?.(model); } },
     getCopilotModelsRaw: async () => models,
     ensureCodexModelSession: async () => { refreshes++; },
     readCodexModelCatalog: () => null,
     ensureCopilotToken: async () => { tokenRequests++; await options.onToken?.(tokenRequests); return "test-only"; },
-    upstreamHttpsRequest: async (request, receive) => {
+    upstreamHttpsRequest: options.upstreamRequest || (async (request, receive) => {
       options.beforeUpstream?.();
       const chunks = [];
       return new Writable({
         write(chunk, encoding, done) { chunks.push(chunk); done(); },
         final(done) {
           const bytes = Buffer.concat(chunks);
-          requests.push({ ...request, body: JSON.parse(bytes), bytes });
+          const decoded = request.headers['Content-Encoding'] === 'gzip' ? gunzipSync(bytes) : bytes;
+          requests.push({ ...request, body: JSON.parse(decoded), bytes, decoded });
+          if (options.networkError) { done(options.networkError); return; }
           const response = options.respond?.(requests.at(-1), requests.length) || {
             status: 200, body: { status: "completed", output: [] },
           };
@@ -64,10 +72,10 @@ async function setup(t, options = {}) {
           upstream.statusCode = response.status;
           upstream.headers = { "content-type": "application/json", ...response.headers };
           receive(upstream);
-          done();
+          done(options.errorAfterResponse?.(requests.length));
         },
       });
-    },
+    }),
   });
   // Run only the real Codex HTTP handler, with a mock upstream and a random
   // loopback port. Never start the app or load its session/config files.
@@ -76,14 +84,33 @@ async function setup(t, options = {}) {
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
   const base = `http://127.0.0.1:${server.address().port}`;
   return {
-    requests, creditRecords, creditChecks, codexCapabilities,
+    requests, creditRecords, creditChecks, codexCapabilities, diagnostics,
     counts: () => ({ tokenRequests, refreshes }),
     getModels: () => fetch(`${base}/v1/models`),
     post: (body, route = '/v1/responses') => fetch(base + route, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
     }),
+    postBytes: (bytes, headers = {}) => fetch(base + '/v1/responses', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: bytes,
+    }),
   };
 }
+
+test("native ChatGPT credentials remain local while the upstream uses the licensed provider token", async t => {
+  const bridge = await setup(t);
+  const response = await bridge.postBytes(JSON.stringify({model:'gpt-5-mini',input:'fixture'}),{
+    Authorization:'Bearer fixture-native-account', 'ChatGPT-Account-Id':'fixture-account-id',
+    'OpenAI-Organization':'fixture-org', 'OpenAI-Project':'fixture-project',
+  });
+  assert.equal(response.status,200);await response.json();
+  assert.equal(bridge.requests.length,1);
+  assert.equal(bridge.requests[0].headers.Authorization,'Bearer test-only');
+  assert.equal(Object.keys(bridge.requests[0].headers).some(key=>key.toLowerCase()==='chatgpt-account-id'),false);
+  for (const header of ['openai-organization', 'openai-project']) {
+    assert.equal(Object.keys(bridge.requests[0].headers).some(key=>key.toLowerCase()===header),false);
+  }
+  assert.equal(JSON.stringify(bridge.diagnostics.snapshot()).includes('fixture-native-account'),false);
+});
 
 test("proxy applies verified context support and forwards correct bytes without retrying", async t => {
   const bridge = await setup(t, { constraints: { "reasoning.context": ["auto", "current_turn"] } });
@@ -300,4 +327,217 @@ test("a quota lease expiring during upstream connection setup prevents sending m
   const response = await bridge.post({ model: 'gpt-5-mini', input: 'test', stream: false });
   assert.equal(response.status, 500);
   assert.equal(bridge.requests.length, 0);
+});
+
+const largeTextRequest = () => ({ model: 'gpt-5-mini', input: 'private conversation '.repeat(4000), stream: false });
+
+test('413 recovery losslessly forwards a 28 MiB image/tool conversation and counts only the successful request', async t => {
+  const image = 'data:image/png;base64,' + require('node:crypto').randomBytes(12 * 1024 * 1024).toString('base64');
+  const body = { model: 'gpt-5-mini', stream: false, instructions: 'Keep every instruction.', tools: [{ type: 'function', name: 'read_file', parameters: { type: 'object' } }],
+    input: [{ role: 'user', content: [{ type: 'input_text', text: '逐字保留图片与工具内容。' }, { type: 'input_image', image_url: image, detail: 'high' }] },
+      { type: 'function_call', call_id: 'call-test', name: 'read_file', arguments: '{}' },
+      { type: 'function_call_output', call_id: 'call-test', output: 'tool output '.repeat(1024 * 1024) }] };
+  const bridge = await setup(t, { respond: request => request.bytes.length > 20 * 1024 * 1024
+    ? { status: 413, raw: '<h1>Payload Too Large</h1>', headers: { server: 'nginx' } }
+    : { status: 200, body: { output: [], usage: { input_tokens: 300, output_tokens: 20 } } } });
+  const response = await bridge.post(body);
+  assert.equal(response.status, 200); await response.json();
+  assert.equal(bridge.requests.length, 2);
+  const [first, retry] = bridge.requests;
+  assert.ok(first.bytes.length > 27 * 1024 * 1024 && first.bytes.length < 29 * 1024 * 1024);
+  assert.equal(first.headers['Content-Encoding'], undefined);
+  assert.equal(retry.headers['Content-Encoding'], 'gzip');
+  assert.equal(retry.headers['Content-Length'], retry.bytes.length);
+  assert.ok(retry.bytes.length < 20 * 1024 * 1024);
+  assert.ok(first.bytes.equals(retry.decoded), 'all image, text, history, tools and instructions survive byte-for-byte');
+  assert.equal(bridge.creditRecords.length, 1);
+  const records = bridge.diagnostics.snapshot().records;
+  assert.deepEqual(records.filter(r => r.kind === 'upstream_response').map(r => r.status), [413, 200]);
+  assert.equal(records[0].inlineImageBytes, Buffer.byteLength(image));
+  assert.equal(records[0].inlineImages, 1);
+  assert.equal(records[0].toolOutputBytes, 12 * 1024 * 1024);
+  assert.ok(!JSON.stringify(records).includes('逐字') && !JSON.stringify(records).includes('tool output'));
+});
+
+test('a late write failure from an upload rejected with 413 cannot overwrite its recovery response', async t => {
+  const bridge = await setup(t, {
+    respond: (_, attempt) => attempt === 1 ? { status: 413, raw: 'too large' } : undefined,
+    errorAfterResponse: attempt => attempt === 1 ? Object.assign(Error('write EPIPE'), { code: 'EPIPE' }) : undefined,
+  });
+  const response = await bridge.post(largeTextRequest());
+  assert.equal(response.status, 200); await response.json();
+  assert.equal(bridge.requests.length, 2);
+});
+
+test('a real HTTP gateway can reject an unfinished upload and accept the recovered request', async t => {
+  let attempts = 0, recoveredBytes;
+  const gateway = http.createServer((req, res) => {
+    if (++attempts === 1) {
+      // Deliver a complete HTTP rejection before closing the transport. If a
+      // gateway resets TCP before its headers arrive, no definite 413 exists
+      // at the client and the separate network-failure test forbids a replay.
+      req.resume();
+      res.writeHead(413, { 'Content-Type': 'text/html' });
+      res.end('Payload Too Large');
+      return;
+    }
+    const chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => {
+      const wire = Buffer.concat(chunks);
+      assert.equal(req.headers['content-encoding'], 'gzip');
+      assert.equal(Number(req.headers['content-length']), wire.length);
+      recoveredBytes = gunzipSync(wire);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ output: [], usage: { input_tokens: 10, output_tokens: 1 } }));
+    });
+  });
+  await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { gateway.closeAllConnections(); gateway.close(resolve); }));
+  const bridge = await setup(t, { upstreamRequest: async (request, receive) => http.request({
+    hostname: '127.0.0.1', port: gateway.address().port, path: request.path,
+    method: request.method, headers: request.headers,
+  }, receive) });
+  const body = { model: 'gpt-5-mini', input: 'early rejection '.repeat(500000) };
+  const response = await bridge.post(body);
+  const reply = await response.text();
+  assert.equal(response.status, 200, JSON.stringify({ reply, attempts, diagnostics: bridge.diagnostics.snapshot() }));
+  assert.equal(attempts, 2);
+  assert.ok(recoveredBytes.equals(Buffer.from(JSON.stringify(body))));
+  assert.equal(bridge.creditRecords.length, 1);
+});
+
+test('gzip retry keeps streaming response bytes unchanged', async t => {
+  const raw = 'data: {"type":"response.output_text.delta","delta":"hello"}\n\n' +
+    'data: {"type":"response.completed","response":{"usage":{"input_tokens":20,"output_tokens":2}}}\n\n';
+  const bridge = await setup(t, { respond: (_, attempt) => attempt === 1 ? { status: 413, raw: 'too large' }
+    : { status: 200, raw, headers: { 'content-type': 'text/event-stream' } } });
+  const response = await bridge.post({ ...largeTextRequest(), stream: true });
+  assert.equal(response.status, 200); assert.equal(await response.text(), raw);
+  assert.equal(bridge.creditRecords.length, 1);
+});
+
+test('Chat Completions uses the same lossless recovery without changing image messages', async t => {
+  const body = { model: 'gpt-5-mini', messages: [{ role: 'user', content: [
+    { type: 'text', text: 'Read this picture.' },
+    { type: 'image_url', image_url: { url: 'data:image/png;base64,' + 'AAAA'.repeat(20000), detail: 'high' } },
+  ] }] };
+  const bridge = await setup(t, { respond: (_, attempt) => attempt === 1 ? { status: 413, raw: 'too large' } : undefined });
+  const response = await bridge.post(body, '/v1/chat/completions');
+  assert.equal(response.status, 200); await response.json();
+  assert.equal(bridge.requests.length, 2);
+  assert.ok(bridge.requests[0].bytes.equals(bridge.requests[1].decoded));
+});
+
+test('413 for a tiny request that cannot be reduced is returned once without gzip overhead', async t => {
+  const bridge = await setup(t, { respond: () => ({ status: 413, raw: 'too large' }) });
+  const response = await bridge.post({});
+  assert.equal(response.status, 413); assert.equal((await response.json()).error.recovery, 'not_smaller');
+  assert.equal(bridge.requests.length, 1);
+});
+
+test('a provider decoded-size limit produces a useful 413 after exactly one gzip retry', async t => {
+  const bridge = await setup(t, { respond: () => ({ status: 413, raw: 'PRIVATE UPSTREAM HTML', headers: { 'cf-ray': '0123456789abcdef-HKG' } }) });
+  const response = await bridge.post(largeTextRequest());
+  assert.equal(response.status, 413);
+  assert.equal(response.headers.get('x-tokenx-error-source'), 'upstream');
+  const data = await response.json();
+  assert.equal(data.error.code, 'request_body_too_large');
+  assert.equal(data.error.limitBytes, null, 'the upstream limit is unknown');
+  assert.equal(data.error.recovery, 'rejected');
+  assert.ok(data.error.wireBytes < data.error.requestBytes);
+  assert.equal(bridge.requests.length, 2); assert.equal(bridge.creditRecords.length, 0);
+  assert.equal(bridge.codexCapabilities.models().length, 1, 'payload size does not revoke model access');
+  assert.ok(!JSON.stringify(data).includes('PRIVATE') && !JSON.stringify(bridge.diagnostics.snapshot()).includes('PRIVATE'));
+  assert.equal(bridge.diagnostics.snapshot().records[0].cfRay, '0123456789abcdef-HKG');
+});
+
+test('a provider refusing gzip returns the original payload problem without replaying the rejected body again', async t => {
+  for (const rejection of [{ status: 415, raw: 'Unsupported Media Type' },
+    { status: 400, body: { error: { message: 'Unsupported Content-Encoding: gzip' } } }]) {
+    const bridge = await setup(t, { respond: (_, attempt) => attempt === 1 ? { status: 413, raw: 'large' } : rejection });
+    const response = await bridge.post(largeTextRequest());
+    assert.equal(response.status, 413); assert.equal((await response.json()).error.recovery, 'unsupported');
+    assert.equal(bridge.requests.length, 2); assert.equal(bridge.creditRecords.length, 0);
+  }
+});
+
+test('gzip recovery rechecks a credit limit changed after the first rejection', async t => {
+  let preflights = 0;
+  const bridge = await setup(t, { creditMode: true,
+    preflight() { if (++preflights > 1) throw Object.assign(Error('credit_limit_reached'), { code: 'credit_limit_reached' }); },
+    respond: () => ({ status: 413, raw: 'too large' }) });
+  const response = await bridge.post(largeTextRequest());
+  assert.equal(response.status, 429); assert.equal((await response.json()).error, 'credit_limit_reached');
+  assert.equal(bridge.requests.length, 1); assert.equal(bridge.creditRecords.length, 0);
+});
+
+test('authentication, optional-parameter and payload retries stay bounded and preserve corrected bytes', async t => {
+  const bridge = await setup(t, { models: [model('gpt-future')], respond: (_, attempt) => {
+    if (attempt === 1) return { status: 401, body: { error: 'unauthorized' } };
+    if (attempt === 2) return { status: 400, body: contextError };
+    if (attempt === 3) return { status: 413, raw: 'too large' };
+    return { status: 200, body: { output: [] } };
+  } });
+  const response = await bridge.post({ ...largeTextRequest(), model: 'gpt-future', reasoning: { context: 'all_turns' } });
+  assert.equal(response.status, 200); await response.json();
+  assert.equal(bridge.requests.length, 4);
+  assert.ok(bridge.requests[2].bytes.equals(bridge.requests[3].decoded));
+  assert.equal(bridge.requests[3].body.reasoning.context, 'current_turn');
+});
+
+test('a compatibility correction after gzip recovery recalculates both the compressed body and its length', async t => {
+  const bridge = await setup(t, { models: [model('gpt-future')], respond: (_, attempt) =>
+    attempt === 1 ? { status: 413, raw: 'too large' } : attempt === 2 ? { status: 400, body: contextError } : undefined });
+  const response = await bridge.post({ ...largeTextRequest(), model: 'gpt-future', reasoning: { context: 'all_turns' } });
+  assert.equal(response.status, 200); await response.json();
+  assert.equal(bridge.requests.length, 3);
+  const last = bridge.requests[2];
+  assert.equal(last.headers['Content-Encoding'], 'gzip');
+  assert.equal(last.headers['Content-Length'], last.bytes.length);
+  assert.equal(last.body.reasoning.context, 'current_turn');
+});
+
+test('network failures and 500 responses never trigger a compressed inference replay', async t => {
+  for (const options of [{ networkError: Object.assign(Error('timeout'), { code: 'ETIMEDOUT' }) },
+    { respond: () => ({ status: 500, body: { error: 'temporary problem' } }) }]) {
+    const bridge = await setup(t, options), response = await bridge.post(largeTextRequest());
+    assert.ok(response.status >= 500); await response.text();
+    assert.equal(bridge.requests.length, 1);
+    assert.equal(bridge.requests[0].headers['Content-Encoding'], undefined);
+  }
+});
+
+test('incoming gzip is bounded and decoded before normal JSON forwarding', async t => {
+  const bridge = await setup(t), body = { model: 'gpt-5-mini', input: '你好🙂'.repeat(50) };
+  const bytes = gzipSync(Buffer.from(JSON.stringify(body)));
+  const response = await bridge.postBytes(bytes, { 'content-encoding': 'gzip' });
+  assert.equal(response.status, 200); await response.json();
+  assert.deepEqual(bridge.requests[0].body, body);
+  assert.equal(bridge.requests[0].headers['Content-Encoding'], undefined);
+  assert.equal(bridge.requests[0].headers['Content-Length'], bridge.requests[0].bytes.length);
+  assert.equal(bridge.diagnostics.snapshot().records[0].receivedBytes, bytes.length);
+});
+
+test('local memory limit and gzip expansion limit report local 413 without forwarding', async t => {
+  const bridge = await setup(t, { maxRequestBytes: 4096 });
+  for (const response of [await bridge.post(largeTextRequest()),
+    await bridge.postBytes(gzipSync(Buffer.from(JSON.stringify(largeTextRequest()))), { 'content-encoding': 'gzip' })]) {
+    assert.equal(response.status, 413);
+    assert.equal(response.headers.get('x-tokenx-error-source'), 'local');
+    assert.equal((await response.json()).error.limitBytes, 4096);
+  }
+  assert.equal(bridge.requests.length, 0);
+});
+
+test('unreadable compression and oversized upstream error bodies are bounded and do not replay', async t => {
+  const bridge = await setup(t, { respond: () => ({ status: 400, raw: 'x'.repeat(payload.MAX_ERROR_BYTES + 1) }) });
+  const invalid = await bridge.postBytes(Buffer.from('not gzip'), { 'content-encoding': 'gzip' });
+  assert.equal(invalid.status, 400); assert.equal((await invalid.json()).error.code, 'invalid_compressed_request');
+  const unsupported = await bridge.postBytes(Buffer.from('{}'), { 'content-encoding': 'unknown' });
+  assert.equal(unsupported.status, 415); await unsupported.json();
+  assert.equal(bridge.requests.length, 0);
+  const response = await bridge.post(largeTextRequest());
+  assert.equal(response.status, 502); assert.equal((await response.json()).error.code, 'upstream_error_too_large');
+  assert.equal(bridge.requests.length, 1);
 });

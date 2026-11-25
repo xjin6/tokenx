@@ -1,6 +1,6 @@
 'use strict';
 
-const ROUTES = new Set(['/api/inbox','/api/inbox/refresh','/api/inbox/read','/api/update/check','/api/update/download','/api/update/install']);
+const ROUTES = new Set(['/api/inbox','/api/inbox/refresh','/api/inbox/read','/api/update/check','/api/update/download','/api/update/install','/api/diagnostics','/api/codex/enabled']);
 function reply(res, status, body) {
   res.writeHead(status, { 'Content-Type':'application/json', 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff' });
   res.end(JSON.stringify(body));
@@ -20,7 +20,35 @@ async function jsonBody(req) {
   } catch { throw Object.assign(new Error('invalid_request'), {code:'invalid_request'}); }
 }
 
-function createClientControl({ inbox, updater, port, onInstallReady }) {
+// Serialize both the explicit state API and the compatibility toggle endpoint.
+// This controls user intent only. The application callbacks retain all device,
+// license and quota checks and own configuration rollback on a failed change.
+function createCodexPreferenceController({ getEnabled, applyEnabled, validate = () => {}, captureContext = () => undefined }) {
+  let pending = Promise.resolve();
+  const snapshot = () => ({ codexEnabled: !!getEnabled() });
+  function enqueue(desired) {
+    const context = captureContext();
+    const operation = pending.then(async () => {
+      await validate(context);
+      const enabled = typeof desired === 'function' ? desired() : desired;
+      if (enabled !== !!getEnabled()) await applyEnabled(enabled);
+      return snapshot();
+    });
+    // A failed enable must not strand a later user-requested disable.
+    pending = operation.catch(() => {});
+    return operation;
+  }
+  return {
+    snapshot,
+    setEnabled(enabled) {
+      if (typeof enabled !== 'boolean') return Promise.reject(Object.assign(new Error('invalid_request'), {code:'invalid_request'}));
+      return enqueue(enabled);
+    },
+    toggle() { return enqueue(() => !getEnabled()); },
+  };
+}
+
+function createClientControl({ inbox, updater, diagnostics, codexControl, port, onInstallReady }) {
   let installing = false;
   return async function handle(req, res) {
     if (!ROUTES.has(req.url)) return false;
@@ -31,9 +59,18 @@ function createClientControl({ inbox, updater, port, onInstallReady }) {
       reply(res,403,{ok:false,error:'invalid_origin'}); return true;
     }
     if (req.url === '/api/inbox' && req.method === 'GET') { reply(res,200,{ok:true,...inbox.snapshot()}); return true; }
+    if (req.url === '/api/diagnostics') {
+      if (req.method !== 'GET') { reply(res,405,{ok:false,error:'method_not_allowed'}); return true; }
+      reply(res,200,{ok:true,...(diagnostics?.snapshot() || {schema:1,records:[]})}); return true;
+    }
     if (req.method !== 'POST' || req.url === '/api/inbox') { reply(res,405,{ok:false,error:'method_not_allowed'}); return true; }
     try {
       const body = await jsonBody(req);
+      if (req.url === '/api/codex/enabled') {
+        if (Object.keys(body).length !== 1 || typeof body.enabled !== 'boolean') throw Object.assign(new Error('invalid_request'), {code:'invalid_request'});
+        if (!codexControl) throw Object.assign(new Error('codex_control_unavailable'), {code:'codex_control_unavailable'});
+        reply(res,200,{ok:true,...await codexControl.setEnabled(body.enabled)}); return true;
+      }
       if (req.url === '/api/inbox/refresh') { reply(res,200,{ok:true,...await inbox.refresh({before:body.before??null})}); return true; }
       if (req.url === '/api/inbox/read') { reply(res,200,{ok:true,...await inbox.read(body.ids)}); return true; }
       if (req.url === '/api/update/check') { await updater.check(); reply(res,200,{ok:true,update:updater.status()}); return true; }
@@ -55,10 +92,13 @@ function createClientControl({ inbox, updater, port, onInstallReady }) {
       } catch (error) { installing = false; throw error; }
     } catch (error) {
       const code = typeof error.code === 'string' && /^[a-z_]{1,80}$/.test(error.code) ? error.code : 'operation_failed';
-      reply(res,400,{ok:false,error:code,...(req.url.startsWith('/api/update/')?{update:updater.status()}:{})});
+      const status = req.url === '/api/codex/enabled' && !['invalid_request','not_connected','not_activated'].includes(code) ? 503 : 400;
+      reply(res,status,{ok:false,error:code,
+        ...(req.url === '/api/codex/enabled' ? codexControl?.snapshot() : {}),
+        ...(req.url.startsWith('/api/update/')?{update:updater.status()}:{})});
     }
     return true;
   };
 }
 
-module.exports = { createClientControl };
+module.exports = { createClientControl, createCodexPreferenceController };

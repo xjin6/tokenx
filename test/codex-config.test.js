@@ -5,7 +5,46 @@ const {
   restoreCodexConfigContents,
   isTokenXManagedConfig,
   isTokenXManagedAuth,
+  parseCodexNativeAuthPreference,
 } = require("../src/codex-config");
+
+test("native ChatGPT authentication applies to every owned provider alias", () => {
+  for (const platform of ["darwin", "win32"]) {
+    const options = { platform, chatgptAuth: true, compatibilityProviderIds: ["PreviousClient"] };
+    const result = injectCodexConfig('model_provider="openai"\n', 18921, options);
+    for (const name of ["tokenx", "PreviousClient"]) {
+      const block = providerBlock(result, name);
+      assert.match(block, /^name = "TokenX"$/m);
+      assert.match(block, /^base_url = "http:\/\/127\.0\.0\.1:18921\/v1"$/m);
+      assert.match(block, /^requires_openai_auth = true$/m);
+      assert.doesNotMatch(block, /^(?:env_key|experimental_bearer_token)\s*=/m);
+    }
+    assert.equal(injectCodexConfig(result, 18921, { platform, chatgptAuth: true }), result,
+      "native aliases remain owned and survive reinjection even without repeated grant IDs");
+    const restored = restoreCodexConfigContents(result, 'model_provider="openai"\n');
+    assert.match(restored, /^model_provider="openai"$/m);
+    assert.doesNotMatch(restored, /model_providers\.(?:tokenx|PreviousClient)/);
+  }
+  assert.match(injectCodexConfig("", 18921, { platform: "darwin", chatgptAuth: "true" }), /env_key/);
+});
+
+test("native alias recognition preserves unrelated provider definitions", () => {
+  for (const extra of ['requires_openai_auth="true"', 'requires_openai_auth=false',
+    'requires_openai_auth=true\nenv_key="PERSONAL_KEY"']) {
+    const source = `[model_providers.Personal]\nname="TokenX"\nbase_url="http://127.0.0.1:18921/v1"\nwire_api="responses"\n${extra}\n`;
+    const result = injectCodexConfig(source, 18921, { chatgptAuth: true, compatibilityProviderIds: ["Personal"] });
+    assert.ok(result.includes(source), "an ambiguous native-looking definition must not be replaced");
+    assert.equal((result.match(/\[model_providers\.Personal\]/g) || []).length, 1);
+  }
+});
+
+test("native auth preference requires an explicit boolean", () => {
+  assert.equal(parseCodexNativeAuthPreference('{"enabled":true}'), true);
+  assert.equal(parseCodexNativeAuthPreference('{"enabled":false}'), false);
+  for (const value of ['', '{}', 'null', 'true', '[]', '{"enabled":"true"}', '{"enabled":1}']) {
+    assert.throws(() => parseCodexNativeAuthPreference(value));
+  }
+});
 
 test("injects the TokenX catalog without unsafe global context overrides", () => {
   const result = injectCodexConfig("[desktop]\nshow-context-window-usage = true\n", 18921, {

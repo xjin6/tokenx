@@ -262,6 +262,12 @@ function assignmentStringValue(source, assignment) {
   }
 }
 
+function assignmentBooleanValue(source, assignment) {
+  const text = source.slice(assignment.valueStart, assignment.end).trim();
+  const match = text.match(/^(true|false)\s*(?:#.*)?$/s);
+  return match ? match[1] === "true" : null;
+}
+
 function providerName(table) {
   return !table.arrayTable && table.keyPath.length === 2 && table.keyPath[0] === "model_providers"
     ? table.keyPath[1] : null;
@@ -286,8 +292,12 @@ function isManagedProviderTable(table, scan, source, proxyPort) {
   // Previous TokenX releases used a different provider identifier. Recognize
   // that same-product profile by its full configuration, never by guessing
   // another application's name or claiming every local model provider.
+  const nativeAuth = scan.assignments.find(item => item.table === table &&
+    item.keyPath.length === 1 && item.keyPath[0] === "requires_openai_auth");
   return field("name") === "TokenX" && field("wire_api") === "responses" &&
-    (field("env_key") === "OPENAI_API_KEY" || field("experimental_bearer_token") === "PROXY_MANAGED");
+    (field("env_key") === "OPENAI_API_KEY" || field("experimental_bearer_token") === "PROXY_MANAGED" ||
+      nativeAuth && assignmentBooleanValue(source, nativeAuth) === true &&
+      field("env_key") === null && field("experimental_bearer_token") === null);
 }
 
 function managedProviderNames(scan, source, proxyPort) {
@@ -404,6 +414,7 @@ function tomlString(value) {
 function normalizeOptions(options = {}) {
   return {
     platform: options.platform || process.platform,
+    chatgptAuth: options.chatgptAuth === true,
     modelCatalogPath: options.modelCatalogPath || "",
     legacyModelCatalogPaths: Array.isArray(options.legacyModelCatalogPaths)
       ? options.legacyModelCatalogPaths.filter(value => typeof value === "string" && value) : [],
@@ -495,9 +506,11 @@ function injectCodexConfig(source, proxyPort, options = {}) {
     // The bridge uses the same public placeholder on both platforms. Windows
     // desktop launchers may retain a pre-setx environment after Codex reopens,
     // so supply it directly for this loopback provider. It is not a real key.
-    ...(opts.platform === "win32"
-      ? [`experimental_bearer_token = "PROXY_MANAGED"`, `requires_openai_auth = false`]
-      : [`env_key = "OPENAI_API_KEY"`]),
+    ...(opts.chatgptAuth
+      ? [`requires_openai_auth = true`]
+      : opts.platform === "win32"
+        ? [`experimental_bearer_token = "PROXY_MANAGED"`, `requires_openai_auth = false`]
+        : [`env_key = "OPENAI_API_KEY"`]),
     `wire_api = "responses"`,
   ].join(newline);
   result += ["tokenx", ...aliases].map(provider).join(`${newline}${newline}`);
@@ -610,6 +623,16 @@ function isTokenXManagedAuth(source) {
   }
 }
 
+// A non-secret legacy-mode override. Malformed preferences fail before native account
+// authentication can accidentally be replaced with the placeholder API key.
+function parseCodexNativeAuthPreference(source) {
+  const value = JSON.parse(sourceText(source));
+  if (!value || Array.isArray(value) || typeof value !== "object" || typeof value.enabled !== "boolean") {
+    throw new Error("codex-native-auth.json must contain a boolean enabled field");
+  }
+  return value.enabled;
+}
+
 module.exports = {
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_AUTO_COMPACT_TOKEN_LIMIT,
@@ -617,4 +640,5 @@ module.exports = {
   restoreCodexConfigContents,
   isTokenXManagedConfig,
   isTokenXManagedAuth,
+  parseCodexNativeAuthPreference,
 };

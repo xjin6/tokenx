@@ -7,7 +7,7 @@ const test = require('node:test');
 // Exercise the shipped UI's handlers without a browser or a live bridge.
 const html = fs.readFileSync(path.join(__dirname, '../assets/ui.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-const handlers = script.slice(0, script.indexOf("\nfetch('/api/status')"));
+const handlers = script.slice(0, script.indexOf("\n// Status polling starts here."));
 
 function ui(fetch) {
   const elements = new Map();
@@ -37,7 +37,7 @@ function ui(fetch) {
 test('a failed Windows resume uses the existing status row and successful retry clears its detail', async () => {
   let failing = true;
   const page = ui(async url => {
-    if (url === '/api/toggle-codex') return {
+    if (url === '/api/codex/enabled') return {
       ok: !failing, json: async () => failing
         ? { error: 'codex_environment_unavailable', codexEnabled: false }
         : { codexEnabled: true },
@@ -73,7 +73,7 @@ test('a toggle transport failure remains visible without an expanding notice', a
   const page = ui(async () => { throw new Error('fixture-only connection failure'); });
   await page.evaluate('toggleCodex()');
   assert.equal(page.element('codex-text').textContent, 'Connection error');
-  assert.match(page.element('codex-text').title, /Couldn't reach the verification service/);
+  assert.match(page.element('codex-text').title, /Couldn't reach TokenX/);
 });
 
 test('the client shows plan expiry in Beijing 24-hour time and distinguishes unknown from unlimited', () => {
@@ -94,7 +94,7 @@ test('a time-policy update awaiting its matching usage report never displays unl
     usage:{tracked:true,policyPending:true,usedSeconds:120,limitSeconds:null,remainingSeconds:null,syncError:'usage_unavailable'} })`);
   assert.equal(page.element('today-limit').textContent, '/ Syncing time allowance');
   assert.equal(page.element('today-remaining').textContent, 'Verifying time allowance');
-  assert.equal(page.element('codex-toggle').getAttribute('aria-checked'), 'false');
+  assert.equal(page.element('codex-toggle').getAttribute('aria-checked'), 'true');
 });
 
 test('credit mode replaces elapsed-time values with the server credit allowance while retaining plan expiry', () => {
@@ -150,6 +150,76 @@ test('stale credit values never masquerade as current remaining allowance', () =
   assert.equal(page.element('codex-text').textContent,'Verification paused');
   assert.equal(page.element('today-remaining').textContent,'—');
   assert.equal(page.element('today-sync').textContent,'Sync unavailable');
+  assert.equal(page.element('codex-toggle').getAttribute('aria-checked'),'true');
+});
+
+test('verification changes never move the enabled switch, while status and animation stop honestly', () => {
+  const page=ui(()=>{throw Error('Unexpected request');});
+  page.evaluate('window.activity=[];window.tokenxAnimState=value=>window.activity.push(value)');
+  for(const verified of [true,false,true,false]){
+    page.evaluate('applyStatus('+JSON.stringify({connected:true,verified,codexEnabled:true,
+      pauseReason:verified?null:'credit_verification_unavailable'})+')');
+    assert.equal(page.element('codex-toggle').getAttribute('aria-checked'),'true');
+    assert.equal(page.element('codex-toggle').getAttribute('aria-disabled'),'false');
+    assert.equal(page.element('codex-text').textContent,verified?'Active':'Verification paused');
+    assert.equal(page.element('codex-dot').className,verified?'dot dot-green dot-pulse':'dot dot-gray');
+    if(!verified)assert.match(page.element('codex-text').title,/confirm your AI credit allowance/);
+  }
+  assert.deepEqual(Array.from(page.evaluate('window.activity')),[true,false,true,false]);
+});
+
+test('an enabled but unverified user can turn off with an explicit desired state', async () => {
+  const calls=[];
+  const page=ui(async(route,options)=>{
+    calls.push({route,options});
+    if(route==='/api/codex/enabled')return{ok:true,json:async()=>({ok:true,codexEnabled:false})};
+    return{ok:true,json:async()=>({connected:true,codexEnabled:false,verified:false})};
+  });
+  page.evaluate('applyStatus({connected:true,codexEnabled:true,verified:false,pauseReason:"verification_unavailable"})');
+  await page.evaluate('toggleCodex()');
+  assert.equal(calls[0].route,'/api/codex/enabled');
+  assert.deepEqual(JSON.parse(calls[0].options.body),{enabled:false});
   assert.equal(page.element('codex-toggle').getAttribute('aria-checked'),'false');
+  assert.equal(page.element('codex-text').textContent,'Paused');
+});
+
+test('duplicate clicks cannot dispatch overlapping state changes', async () => {
+  let resolveAction;const calls=[];
+  const page=ui((route,options)=>{
+    calls.push({route,options});
+    if(route==='/api/codex/enabled')return new Promise(resolve=>{resolveAction=resolve;});
+    return Promise.resolve({ok:true,json:async()=>({connected:true,verified:true,codexEnabled:true})});
+  });
+  page.evaluate('applyStatus({connected:true,verified:true,codexEnabled:false})');
+  const first=page.evaluate('toggleCodex()');
+  await page.evaluate('toggleCodex()');
+  assert.equal(calls.length,1);
+  assert.equal(page.element('codex-toggle').getAttribute('aria-busy'),'true');
+  resolveAction({ok:true,json:async()=>({codexEnabled:true})});
+  await first;
+  assert.equal(calls.filter(call=>call.route==='/api/codex/enabled').length,1);
+  assert.equal(page.element('codex-toggle').getAttribute('aria-busy'),'false');
+});
+
+test('polling is single-flight and a pre-toggle response cannot overwrite newer state', async () => {
+  let resolveOld;let polls=0;
+  const page=ui((route)=>{
+    if(route==='/api/codex/enabled')return Promise.resolve({ok:true,json:async()=>({codexEnabled:true})});
+    polls++;
+    if(polls===1)return new Promise(resolve=>{resolveOld=resolve;});
+    return Promise.resolve({ok:true,json:async()=>({connected:true,codexEnabled:true,verified:true})});
+  });
+  page.evaluate('applyStatus({connected:true,codexEnabled:false,verified:true})');
+  const old=page.evaluate('refreshStatus()');
+  const same=page.evaluate('refreshStatus()');
+  assert.equal(old,same);
+  assert.equal(polls,1);
+  await page.evaluate('toggleCodex()');
+  assert.equal(polls,2);
+  assert.equal(page.element('codex-toggle').getAttribute('aria-checked'),'true');
+  resolveOld({ok:true,json:async()=>({connected:true,codexEnabled:false,verified:false})});
+  await old;
+  assert.equal(page.element('codex-toggle').getAttribute('aria-checked'),'true');
+  assert.equal(page.element('codex-text').textContent,'Active');
 });
 

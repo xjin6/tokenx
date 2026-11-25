@@ -24,6 +24,7 @@ function fixture(t, cached = false) {
     CODEX_DIR: dir, CODEX_AUTH: path.join(dir, "auth.json"), CODEX_CONFIG: file,
     CODEX_MODEL_CATALOG: path.join(dir, "catalog.json"), PROXY_PORT: 18921,
     process: { platform: "test" }, dbg() {}, log() {},
+    readCodexNativeAuthPreference: () => false,
     writeTextAtomic: (file, text) => fs.writeFileSync(file, text),
     codexCapabilities: { setAccount() {}, idle: () => pending },
     publishCodexModelCatalog: () => ({ catalogPath: path.join(dir, "catalog.json"),

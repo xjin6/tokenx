@@ -35,6 +35,7 @@
   .toggle.on{background:var(--toggle-on-bg);border-color:var(--toggle-on-border);box-shadow:0 0 12px var(--toggle-on-shadow)}
   .toggle .knob{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:all .3s;box-shadow:0 1px 3px rgba(0,0,0,.3)}
   .toggle.on .knob{left:22px}
+  .toggle[aria-busy="true"]{opacity:.65;cursor:wait}
   .section-title{font-size:11px;color:var(--muted);margin-top:20px;margin-bottom:8px}
   .fade-in{animation:fadeIn .4s ease}
   @keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
@@ -62,6 +63,13 @@
   .bridge-logo{width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:var(--tile-bg);border:1px solid var(--tile-border);overflow:hidden}
   .bridge-logo svg{width:20px;height:20px}
   .bridge-logo img{width:24px;height:24px;object-fit:contain}
+  button.bridge-logo{padding:0;appearance:none;-webkit-appearance:none;color:inherit;font:inherit;cursor:pointer;transition:border-color .2s,box-shadow .2s,opacity .2s}
+  button.bridge-logo:hover:not(:disabled){border-color:var(--btn-hover-border);box-shadow:var(--btn-hover-glow)}
+  button.bridge-logo:focus-visible{outline:2px solid var(--accent1);outline-offset:3px}
+  button.bridge-logo:disabled{cursor:default}
+  button.bridge-logo[aria-busy="true"]{cursor:wait;opacity:.65}
+  button.bridge-logo.launch-error{border-color:var(--disconnect-color)}
+  .launch-feedback{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
   .panel-row-left{display:flex;align-items:center;gap:12px}
   /* ── Ambient footer animation ("Dither Crossing") ────────────────────────
      A Bayer ordered-dither field whose dissolve edge sweeps left→right: sparse
@@ -166,9 +174,10 @@
     <div class="panel">
       <div class="panel-row">
         <div class="panel-row-left">
-          <div class="bridge-logo codex" title="OpenAI Codex">
-            <img src="/codex-logo.png" alt="Codex"/>
-          </div>
+          <button class="bridge-logo codex" id="codex-launch" type="button" onclick="openCodexDesktop()" aria-label="Open Codex" title="OpenAI Codex" aria-busy="false" disabled>
+            <img src="/codex-logo.png" alt="" aria-hidden="true"/>
+          </button>
+          <span class="launch-feedback" id="codex-launch-feedback" role="status" aria-live="polite"></span>
           <div>
             <span class="panel-label">Codex</span>
             <div style="margin-top:4px;display:flex;align-items:center;gap:8px">
@@ -197,7 +206,8 @@
 <dialog id="update-dialog" class="client-dialog" aria-labelledby="update-title"><div class="client-dialog-head"><h2 id="update-title">App updates</h2><button id="update-close" type="button" class="close-dialog" aria-label="Close updates">×</button></div><div class="client-dialog-body"><p id="update-current"></p><p id="update-version" class="update-version">TokenX</p><p id="update-status" role="status">Check for a newer version.</p><div id="update-notes" class="update-notes" hidden></div><div id="update-progress" class="update-progress" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" hidden><div id="update-progress-fill"></div></div><p id="update-error" class="dialog-error" role="alert" hidden></p><div id="update-actions" class="client-dialog-actions"><button id="update-check" class="dialog-button" type="button">Check for updates</button><button id="update-download" class="dialog-button primary" type="button" hidden>Download update</button><button id="update-install" class="dialog-button primary" type="button" hidden>Restart and install</button></div><div id="update-confirm" hidden><p>TokenX will disconnect briefly and restart. Your activation and settings will be kept.</p><div class="client-dialog-actions"><button id="update-cancel-install" class="dialog-button" type="button">Not now</button><button id="update-confirm-install" class="dialog-button primary" type="button">Restart now</button></div></div></div></dialog>
 
 <script>
-let activeView=null,bridgeActionError=null;
+let activeView=null,bridgeActionError=null,bridgeActionBusy=false,bridgeEffectiveActive=false;
+let statusEpoch=0,statusRequest=null;
 function show(v){
   activeView=v;
   ['idle','connected'].forEach(x=>document.getElementById('view-'+x).style.display='none');
@@ -210,18 +220,42 @@ function show(v){
     action.disabled=document.getElementById('token-input').value.trim().length===0;
   }
 }
-function setToggle(prefix,on){
+function setToggle(prefix,on,active=on){
   const t=document.getElementById(prefix+'-toggle'),d=document.getElementById(prefix+'-dot'),s=document.getElementById(prefix+'-text');
-  if(on){t.classList.add('on');d.className='dot dot-green dot-pulse';s.textContent='Active'}
-  else{t.classList.remove('on');d.className='dot dot-gray';s.textContent='Paused'}
+  if(on)t.classList.add('on');else t.classList.remove('on');
+  d.className=active?'dot dot-green dot-pulse':'dot dot-gray';
+  s.textContent=active?'Active':on?'Verification paused':'Paused';
   t.setAttribute('aria-checked',String(on));
+  if(prefix==='codex')bridgeEffectiveActive=active;
   syncAnim();
 }
-// The animation follows the Codex bridge state.
+// The knob records the user's choice; activity indicators require verified access.
 function syncAnim(){
   if(!window.tokenxAnimState)return;
-  const on=document.getElementById('codex-toggle').classList.contains('on');
-  window.tokenxAnimState(on);
+  window.tokenxAnimState(bridgeEffectiveActive);
+}
+function setBridgeBusy(busy){
+  bridgeActionBusy=busy;
+  const toggle=document.getElementById('codex-toggle');
+  toggle.setAttribute('aria-disabled',String(busy));
+  toggle.setAttribute('aria-busy',String(busy));
+}
+function beginBridgeMutation(){statusEpoch++;setBridgeBusy(true);}
+// Reuse a pending poll and discard responses issued before a user mutation.
+// No poll result is allowed to roll the display back across a toggle/reconnect.
+function refreshStatus(){
+  const epoch=statusEpoch;
+  if(statusRequest&&statusRequest.epoch===epoch)return statusRequest.promise;
+  const request={epoch,promise:null};
+  request.promise=(async()=>{
+    const response=await fetch('/api/status');
+    if(response.ok===false)throw Error('local_service_unavailable');
+    const data=await response.json();
+    if(epoch===statusEpoch)applyStatus(data);
+    return data;
+  })().finally(()=>{if(statusRequest===request)statusRequest=null;});
+  statusRequest=request;
+  return request.promise;
 }
 function resetTokenForm(){
   const i=document.getElementById('token-input');
@@ -249,6 +283,7 @@ const TOKEN_ERRS={
   invalid_session:"Please enter your activation code again.",
   authorization_changed:"Your activation has changed. Please enter your current code again.",
   verification_unavailable:"Couldn't reach the verification service. Please try again.",
+  local_service_unavailable:"Couldn't reach TokenX. Reopen the control window and try again.",
   service_not_configured:"The verification service hasn't been configured yet.",
   source_not_configured:"The service is awaiting setup. Please contact the administrator.",
   source_unavailable:"The model service is temporarily unavailable. Please try again later.",
@@ -279,7 +314,8 @@ function tokenFail(reason){
 async function submitToken(){
   const i=document.getElementById('token-input'),b=document.getElementById('token-submit');
   const token=i.value.trim();
-  if(!token||b.disabled) return;
+  if(!token||b.disabled||bridgeActionBusy) return;
+  beginBridgeMutation();
   i.disabled=true;b.disabled=true;
   b.innerHTML='<span class="spinner"></span> Verifying\u2026';
   document.getElementById('token-err').classList.remove('show');
@@ -287,26 +323,78 @@ async function submitToken(){
   try{
     const r=await fetch('/api/token-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});
     d=await r.json();
-  }catch(_){ tokenFail('verification_unavailable'); return; }
-  if(!d||!d.ok){ tokenFail(d&&d.reason); return; }
+  }catch(_){ setBridgeBusy(false);tokenFail('verification_unavailable'); return; }
+  if(!d||!d.ok){ setBridgeBusy(false);tokenFail(d&&d.reason); return; }
 
   resetTokenForm();
   bridgeActionError=null;
   show('connected');
-  await fetch('/api/status').then(r=>r.json()).then(applyStatus).catch(()=>{});
+  await refreshStatus().catch(()=>{});
+  setBridgeBusy(false);
+}
+let desktopLaunchSupported=false,desktopLaunchPending=false,desktopLaunchMessage='',desktopLaunchError=false,desktopLaunchFeedbackTimer=null;
+const DESKTOP_LAUNCH_ERRORS={
+  desktop_not_found:'Install the official Codex desktop app, then try again.',
+  launch_failed:'Could not open Codex. Please try again.',
+  launch_pending:'Codex has not finished opening. Check for a system prompt before trying again.',
+  shared_backend_running:'An older shared backend is still running. Stop it before opening the native desktop.',
+  proxy_settings_unavailable:'Could not read the current system proxy. Please try again.',
+  unsupported_platform:'Opening Codex from this icon is available on macOS and Windows.',
+  bridge_not_ready:'Connect TokenX and enable the Codex bridge before opening Codex.'
+};
+function renderDesktopLaunch(){
+  const button=document.getElementById('codex-launch');
+  button.disabled=!desktopLaunchSupported||desktopLaunchPending;
+  button.setAttribute('aria-busy',String(desktopLaunchPending));
+  button.setAttribute('aria-label',desktopLaunchSupported?'Open Codex':'Codex');
+  button.title=desktopLaunchPending?'Opening Codex…':desktopLaunchMessage||(desktopLaunchSupported?'Open Codex':'OpenAI Codex');
+  button.classList.toggle('launch-error',desktopLaunchError);
+}
+function setDesktopLaunchSupport(supported){
+  desktopLaunchSupported=supported===true;
+  renderDesktopLaunch();
+}
+function desktopLaunchFeedback(message,error=false){
+  if(desktopLaunchFeedbackTimer!==null)clearTimeout(desktopLaunchFeedbackTimer);
+  desktopLaunchMessage=message;desktopLaunchError=error;
+  document.getElementById('codex-launch-feedback').textContent=message;
+  renderDesktopLaunch();
+  desktopLaunchFeedbackTimer=setTimeout(()=>{
+    desktopLaunchFeedbackTimer=null;desktopLaunchMessage='';desktopLaunchError=false;
+    document.getElementById('codex-launch-feedback').textContent='';
+    renderDesktopLaunch();
+  },6000);
+}
+async function openCodexDesktop(){
+  if(!desktopLaunchSupported||desktopLaunchPending)return;
+  desktopLaunchPending=true;desktopLaunchError=false;renderDesktopLaunch();
+  try{
+    const response=await fetch('/api/codex/open',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const result=await response.json();
+    if(!response.ok||result?.ok!==true){
+      desktopLaunchFeedback(DESKTOP_LAUNCH_ERRORS[result?.error]||DESKTOP_LAUNCH_ERRORS.launch_failed,true);
+      return;
+    }
+    desktopLaunchFeedback(result.state==='already_running'?'Codex is already running.':'Codex opened.');
+  }catch(_){desktopLaunchFeedback('Could not reach TokenX. Please try again.',true);}
+  finally{desktopLaunchPending=false;renderDesktopLaunch();}
 }
 async function toggleCodex(){
-  if(document.getElementById('codex-toggle').getAttribute('aria-disabled')==='true')return;
+  if(bridgeActionBusy)return;
+  const enabled=document.getElementById('codex-toggle').getAttribute('aria-checked')!=='true';
+  beginBridgeMutation();
   try{
-    const r=await fetch('/api/toggle-codex',{method:'POST'}),d=await r.json();
+    const r=await fetch('/api/codex/enabled',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})}),d=await r.json();
     bridgeActionError=r.ok?null:d.error||'codex_configuration_unavailable';
-    await fetch('/api/status').then(r=>r.json()).then(applyStatus);
+    await refreshStatus();
   }catch(_){
-    bridgeActionError='verification_unavailable';
+    bridgeActionError='local_service_unavailable';
     showBridgeError(bridgeActionError);
-  }
+  }finally{setBridgeBusy(false);}
 }
 async function disconnect(){
+  if(bridgeActionBusy)return;
+  beginBridgeMutation();
   try{
     const response=await fetch('/api/disconnect',{method:'POST'});
     if(!response.ok) return;
@@ -315,7 +403,7 @@ async function disconnect(){
     setToggle('codex',false);
     show('idle');
     document.getElementById('token-input').focus();
-  }catch(_){}
+  }catch(_){}finally{setBridgeBusy(false);}
 }
 // Mirrors the Codex state, including changes from another window or a restored
 // session. Only connected responses update the active bridge controls.
@@ -340,13 +428,19 @@ function syncStatus(d){
   const u=d.usage,q=d.quota,credit=q?.mode==='credits';
   const limited=credit?Number.isFinite(q.creditLimit):Number.isFinite(u?.limitSeconds);
   const exhausted=credit?(q.exhausted||q.remainingCredits===0||d.pauseReason==='credit_limit_reached'):(d.pauseReason==='daily_limit_reached'||u?.quotaExhausted);
-  const blocked=!!d.codexEnabled&&(d.verified===false||!!exhausted||credit&&q.accountingBlocked),on=!!d.codexEnabled&&!blocked;
+  const requestedOn=!!d.codexEnabled;
+  const blocked=requestedOn&&(d.verified!==true||!!exhausted||credit&&q.accountingBlocked||d.effectiveActive===false),on=requestedOn&&!blocked;
   if(on)bridgeActionError=null;
-  setToggle('codex',on);
+  setToggle('codex',requestedOn,on);
   const toggle=document.getElementById('codex-toggle');
-  toggle.setAttribute('aria-disabled',String(blocked));
+  toggle.setAttribute('aria-disabled',String(bridgeActionBusy));
   const status=document.getElementById('codex-text');status.title='';status.removeAttribute('aria-label');
-  if(blocked)status.textContent=exhausted?(credit?'Credit limit reached':'Daily limit reached'):credit&&q.accountingBlocked?'Usage unavailable':'Verification paused';
+  if(blocked){
+    status.textContent=exhausted?(credit?'Credit limit reached':'Daily limit reached'):credit&&q.accountingBlocked?'Usage unavailable':'Verification paused';
+    const reason=d.pauseReason||(exhausted?(credit?'credit_limit_reached':'daily_limit_reached'):credit&&q.accountingBlocked?'credit_usage_unavailable':d.authError||'verification_unavailable');
+    status.title=TOKEN_ERRS[reason]||TOKEN_ERRS.verification_unavailable;
+    status.setAttribute('aria-label',status.textContent+'. '+status.title);
+  }
   if(bridgeActionError||(!d.codexEnabled&&d.authError))showBridgeError(bridgeActionError||d.authError);
   const card=document.getElementById('today-card');
   card.classList.toggle('inactive',!on);card.classList.toggle('unlimited',!limited);
@@ -381,15 +475,18 @@ function syncStatus(d){
   }
 }
 function applyStatus(d){
+  setDesktopLaunchSupport(d.desktopLaunchSupported);
   window.tokenxCommunications?.status(d);
   if(d.connected){syncStatus(d);if(activeView!=='connected')show('connected');}
   else if(activeView!=='idle'){
+    setToggle('codex',false,false);
     resetTokenForm();show('idle');
     if(d.authError){document.getElementById('token-errmsg').textContent=TOKEN_ERRS[d.authError]||TOKEN_ERRS.verification_unavailable;document.getElementById('token-err').classList.add('show');}
   }
 }
-fetch('/api/status').then(r=>r.json()).then(applyStatus).catch(()=>show('idle'));
-setInterval(()=>fetch('/api/status').then(r=>r.json()).then(applyStatus).catch(()=>{}),2000);
+// Status polling starts here.
+refreshStatus().catch(()=>{if(activeView===null)show('idle');});
+setInterval(()=>{if(!bridgeActionBusy)refreshStatus().catch(()=>{});},2000);
 setInterval(()=>fetch('/api/heartbeat',{method:'POST'}).catch(()=>{}),2000);
 // pagehide also fires on reload/navigation; the bridge gives a returning page
 // time to cancel this close notice. A frozen/minimized tab does not send it.

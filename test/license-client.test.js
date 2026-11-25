@@ -20,6 +20,18 @@ function fixture() {
 }
 const CODE='TX-'+ 'A'.repeat(40);
 
+test('transport timeout diagnostics are preserved without exposing raw errors or extending a lease',async()=>{
+  const f=fixture();await f.client.activate(CODE);
+  const deadline=f.client.authorizationDeadline;
+  f.client.transport=async()=>{throw Object.assign(Error('private transport detail'),{code:'verification_timeout'});};
+  await assert.rejects(f.client.request('/v1/usage',{}),error=>error.code==='verification_timeout'&&!error.message.includes('private'));
+  assert.equal(f.client.authorizationDeadline,deadline);
+  f.clock=deadline;
+  assert.equal(f.client.isAuthorized(),false);
+  f.client.transport=async()=>{throw Object.assign(Error('private transport detail'),{code:'ECONNRESET'});};
+  await assert.rejects(f.client.request('/v1/usage',{}),{code:'verification_unavailable'});
+});
+
 test('activation persists only a device-bound session; restarts reuse the original device',async()=>{
   const f=fixture();await f.client.activate(CODE);assert.equal(await f.client.token(),'temporary');
   assert.equal(f.calls,2);assert.ok(!JSON.stringify(f.stored).includes(CODE));assert.ok(!JSON.stringify(f.stored).includes('temporary'));

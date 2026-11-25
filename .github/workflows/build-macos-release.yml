@@ -1,0 +1,74 @@
+name: Build macOS release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Check x64 execution support
+        run: |
+          if ! arch -x86_64 /usr/bin/true; then
+            sudo softwareupdate --install-rosetta --agree-to-license
+            arch -x86_64 /usr/bin/true
+          fi
+
+      - name: Test
+        run: npm test
+
+      - name: Build verified ZIP and record source inputs
+        env:
+          TOKENX_BUILD_TMPDIR: ${{ runner.temp }}/tokenx-build
+          TOKENX_DEPENDENCY_ROOT: ${{ runner.temp }}/tokenx-tool-dependencies
+          PKG_CACHE_PATH: ${{ runner.temp }}/tokenx-pkg-cache
+          npm_config_cache: ${{ runner.temp }}/tokenx-npm-cache
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { assertLocal, sourceInputs } = require('./scripts/build-local');
+          const root = process.cwd();
+          for (const key of ['TOKENX_BUILD_TMPDIR', 'TOKENX_DEPENDENCY_ROOT', 'PKG_CACHE_PATH', 'npm_config_cache']) {
+            assertLocal(process.env[key], root);
+          }
+          const record = {
+            version: require('./package.json').version,
+            githubSha: process.env.GITHUB_SHA,
+            sourceInputs: sourceInputs(root),
+          };
+          fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'tokenx-approved-macos-inputs.json'), JSON.stringify(record));
+          NODE
+          npm run build:mac
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const { assertSourcesMatch, sourceInputs } = require('./scripts/build-local');
+          const record = JSON.parse(fs.readFileSync(path.join(process.env.RUNNER_TEMP, 'tokenx-approved-macos-inputs.json'), 'utf8'));
+          assertSourcesMatch(record.sourceInputs, sourceInputs(process.cwd()));
+          record.builtAt = new Date().toISOString();
+          fs.mkdirSync('output', { recursive: true });
+          fs.writeFileSync('output/macos-ci-build.json', JSON.stringify(record, null, 2) + '\n');
+          NODE
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tokenx-macos-${{ github.sha }}
+          path: |
+            dist/TokenX_Mac.zip
+            dist/TokenX_Mac.zip.sha256
+            output/macos-ci-build.json
+          if-no-files-found: error
+          retention-days: 7

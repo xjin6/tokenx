@@ -10,7 +10,9 @@ const {
   restoreCodexConfigContents,
   isTokenXManagedConfig,
   isTokenXManagedAuth,
+  parseCodexNativeAuthPreference,
 } = require("./src/codex-config");
+const { migrateNativeAuth } = require("./src/codex-native-auth");
 const {
   EMPTY_CATALOG_MODEL_ID,
   buildTokenXModelCatalog,
@@ -33,8 +35,12 @@ const { UsageReporter } = require("./src/usage-reporter");
 const { AiCreditReporter } = require("./src/ai-credit-reporter");
 const { ClientInbox } = require("./src/client-inbox");
 const { AppUpdater } = require("./src/app-updater");
-const { createClientControl } = require("./src/client-control");
+const { createClientControl, createCodexPreferenceController } = require("./src/client-control");
+const { createCodexDesktopLauncher, createCodexOpenHandler } = require("./src/codex-desktop-launcher");
 const { createUsageObserver } = require("./src/ai-credit-usage");
+const { MAX_ERROR_BYTES, readProxyBody, writeProxyBody, smallerGzip, payloadComposition,
+  isCompressionRejection, payloadTooLargeResponse } = require("./src/proxy-payload");
+const { createProxyDiagnostics } = require("./src/proxy-diagnostics");
 const { createWindowsEnvironment, powershellExecutable } = require("./src/windows-environment");
 
 const DEBUG = process.argv.includes("--debug");
@@ -612,15 +618,19 @@ function startCodexClientWatch() {
 }
 
 async function writeCodexConfig() {
+  // A rejected preference must also invalidate an older in-flight setup.
+  const configurationGeneration = ++codexConfigGeneration;
+  const chatgptAuth = readCodexNativeAuthPreference();
   const account = currentCodexAccount();
   const licenseGeneration = licenseClient.generation;
-  const configurationGeneration = ++codexConfigGeneration;
   fs.mkdirSync(CODEX_DIR, { recursive: true });
 
-  const authExists = fs.existsSync(CODEX_AUTH);
-  const authSource = authExists ? fs.readFileSync(CODEX_AUTH, "utf-8") : "";
-  if (authExists && !isTokenXManagedAuth(authSource)) {
-    writeTextAtomic(CODEX_AUTH + ".bak", authSource, 0o600);
+  if (!chatgptAuth) {
+    const authExists = fs.existsSync(CODEX_AUTH);
+    const authSource = authExists ? fs.readFileSync(CODEX_AUTH, "utf-8") : "";
+    if (authExists && !isTokenXManagedAuth(authSource)) {
+      writeTextAtomic(CODEX_AUTH + ".bak", authSource, 0o600);
+    }
   }
 
   const configExists = fs.existsSync(CODEX_CONFIG);
@@ -668,23 +678,28 @@ async function writeCodexConfig() {
     src = fs.readFileSync(CODEX_CONFIG, "utf8");
     if (!isTokenXManagedConfig(src)) writeTextAtomic(backupPath, src);
   }
-  if (fs.existsSync(CODEX_AUTH)) {
-    const currentAuth = fs.readFileSync(CODEX_AUTH, "utf8");
-    if (!isTokenXManagedAuth(currentAuth)) writeTextAtomic(CODEX_AUTH + ".bak", currentAuth, 0o600);
+  if (chatgptAuth) {
+    // Native account mode is the installation default. Upgrade only the exact
+    // placeholder written by older releases, after activation is revalidated.
+    migrateNativeAuth({ authPath: CODEX_AUTH, fs, writeTextAtomic });
+  } else {
+    if (fs.existsSync(CODEX_AUTH)) {
+      const currentAuth = fs.readFileSync(CODEX_AUTH, "utf8");
+      if (!isTokenXManagedAuth(currentAuth)) writeTextAtomic(CODEX_AUTH + ".bak", currentAuth, 0o600);
+    }
+    writeTextAtomic(
+      CODEX_AUTH,
+      `${JSON.stringify({ OPENAI_API_KEY: "PROXY_MANAGED" }, null, 2)}\n`,
+      0o600,
+    );
   }
-
-  writeTextAtomic(
-    CODEX_AUTH,
-    `${JSON.stringify({ OPENAI_API_KEY: "PROXY_MANAGED" }, null, 2)}\n`,
-    0o600,
-  );
 
   // The live file may have been edited since the backup was created. Always
   // merge from it first; the backup is only the restoration baseline.
   writeTextAtomic(
     CODEX_CONFIG,
     injectCodexConfig(src, PROXY_PORT, {
-      platform: process.platform, modelCatalogPath, compatibilitySources,
+      platform: process.platform, modelCatalogPath, compatibilitySources, chatgptAuth,
       // The authenticated grant supplies historical IDs even after a clean
       // upgrade removed every old local definition. It never supplies URLs,
       // credentials or arbitrary TOML; the injector validates IDs and preserves
@@ -704,8 +719,10 @@ async function writeCodexConfig() {
       throw Object.assign(new Error("codex_environment_unavailable"), { code: "codex_environment_unavailable" });
     }
   } else if (process.platform === "darwin") {
-    try { execSync("launchctl setenv OPENAI_API_KEY PROXY_MANAGED", { stdio: "ignore" }); } catch {}
-    try { execSync(`launchctl setenv OPENAI_BASE_URL http://127.0.0.1:${PROXY_PORT}/v1`, { stdio: "ignore" }); } catch {}
+    if (!chatgptAuth) {
+      try { execSync("launchctl setenv OPENAI_API_KEY PROXY_MANAGED", { stdio: "ignore" }); } catch {}
+      try { execSync(`launchctl setenv OPENAI_BASE_URL http://127.0.0.1:${PROXY_PORT}/v1`, { stdio: "ignore" }); } catch {}
+    }
     // CRITICAL: Codex's Rust HTTP client honours system proxy. If user has a system
     // HTTP proxy (Clash etc.) at 127.0.0.1:1089, codex's request to our local 18921
     // would be intercepted by the proxy and silently dropped. Bypass for loopback.
@@ -736,29 +753,33 @@ function stripInjectedCodexConfig(backupSource = "", restoreEmptyFile = false) {
 }
 
 function restoreCodexConfig() {
+  const chatgptAuth = readCodexNativeAuthPreference();
   codexConfigGeneration++;
   stopCodexClientWatch();
-  const authBackupPath = CODEX_AUTH + ".bak";
-  const authBackupExists = fs.existsSync(authBackupPath);
-  let authRestored = false;
-  try {
-    const liveExists = fs.existsSync(CODEX_AUTH);
-    const liveSource = liveExists ? fs.readFileSync(CODEX_AUTH, "utf-8") : "";
-    const backupSource = authBackupExists ? fs.readFileSync(authBackupPath, "utf-8") : "";
-    const liveIsManaged = liveExists && isTokenXManagedAuth(liveSource);
-    const backupIsUsable = authBackupExists && !isTokenXManagedAuth(backupSource);
+  // TokenX owns its model route, not the native ChatGPT account session.
+  if (!chatgptAuth) {
+    const authBackupPath = CODEX_AUTH + ".bak";
+    const authBackupExists = fs.existsSync(authBackupPath);
+    let authRestored = false;
+    try {
+      const liveExists = fs.existsSync(CODEX_AUTH);
+      const liveSource = liveExists ? fs.readFileSync(CODEX_AUTH, "utf-8") : "";
+      const backupSource = authBackupExists ? fs.readFileSync(authBackupPath, "utf-8") : "";
+      const liveIsManaged = liveExists && isTokenXManagedAuth(liveSource);
+      const backupIsUsable = authBackupExists && !isTokenXManagedAuth(backupSource);
 
-    if (backupIsUsable && (!liveExists || liveIsManaged)) {
-      writeTextAtomic(CODEX_AUTH, backupSource, 0o600);
-    } else if (liveIsManaged) {
-      fs.unlinkSync(CODEX_AUTH);
+      if (backupIsUsable && (!liveExists || liveIsManaged)) {
+        writeTextAtomic(CODEX_AUTH, backupSource, 0o600);
+      } else if (liveIsManaged) {
+        fs.unlinkSync(CODEX_AUTH);
+      }
+      authRestored = true;
+    } catch (e) {
+      dbg("[Bridge] restore codex auth failed:", e.message);
     }
-    authRestored = true;
-  } catch (e) {
-    dbg("[Bridge] restore codex auth failed:", e.message);
-  }
-  if (authRestored && authBackupExists) {
-    try { fs.unlinkSync(authBackupPath); } catch (e) { dbg("[Bridge] remove codex auth backup failed:", e.message); }
+    if (authRestored && authBackupExists) {
+      try { fs.unlinkSync(authBackupPath); } catch (e) { dbg("[Bridge] remove codex auth backup failed:", e.message); }
+    }
   }
 
   const backupPath = CODEX_CONFIG + ".bak";
@@ -787,7 +808,7 @@ function restoreCodexConfig() {
 
   if (process.platform === "win32") {
     try { windowsEnvironment.restore(); } catch { dbg("[Bridge] Windows environment restoration unavailable"); }
-  } else if (process.platform === "darwin") {
+  } else if (!chatgptAuth && process.platform === "darwin") {
     try { execSync("launchctl unsetenv OPENAI_API_KEY", { stdio: "ignore" }); } catch {}
     try { execSync("launchctl unsetenv OPENAI_BASE_URL", { stdio: "ignore" }); } catch {}
   }
@@ -799,6 +820,17 @@ function restoreCodexConfig() {
 // External application credentials are never imported into the licensing service.
 const TOKENX_DIR = path.join(process.env.HOME || process.env.USERPROFILE, ".tokenx");
 const SESSION_FILE = path.join(TOKENX_DIR, "session.json");
+const CODEX_NATIVE_AUTH_PREFERENCE = path.join(TOKENX_DIR, "codex-native-auth.json");
+function readCodexNativeAuthPreference() {
+  let source;
+  try { source = fs.readFileSync(CODEX_NATIVE_AUTH_PREFERENCE, "utf8"); }
+  catch (error) {
+    if (error.code === "ENOENT") return true;
+    throw error;
+  }
+  return parseCodexNativeAuthPreference(source);
+}
+const proxyDiagnostics = createProxyDiagnostics({ directory: path.join(TOKENX_DIR, "diagnostics"), version: APP_VERSION });
 let codexEnabled = false, copilotToken = null, copilotTokenExpiry = 0;
 let lastAuthError = null;
 let activationConfigured = false;
@@ -873,8 +905,65 @@ const appUpdater = new AppUpdater({ currentVersion: APP_VERSION, serviceUrl: lic
     if (result.status !== 200) throw Object.assign(new Error('update_check_failed'), { code:'update_check_failed' });
     return result.body;
   } });
+async function applyCodexEnabled(enabled) {
+  const generation = licenseClient.generation;
+  const licenseId = licenseClient.session?.licenseId;
+  try {
+    codexEnabled = enabled;
+    if (!enabled) {
+      stopCodexRequests();
+      // Local stop is immediate; a network report must not prevent turning off.
+      void usageReporter.stop().catch(() => {});
+      scheduleUsageDeadline();
+      restoreCodexConfig();
+    } else {
+      await syncUsage();
+      if (generation !== licenseClient.generation || licenseId !== licenseClient.session?.licenseId) {
+        throw Object.assign(new Error("operation_cancelled"), { code: "operation_cancelled" });
+      }
+      await writeCodexConfig();
+    }
+    if (generation !== licenseClient.generation || licenseId !== licenseClient.session?.licenseId) {
+      throw Object.assign(new Error("operation_cancelled"), { code: "operation_cancelled" });
+    }
+    saveSession();
+    lastAuthError = null;
+  } catch (error) {
+    // A late action from an old activation cannot undo a newer account state.
+    if (generation !== licenseClient.generation || licenseId !== licenseClient.session?.licenseId) {
+      throw Object.assign(new Error("operation_cancelled"), { code: "operation_cancelled" });
+    }
+    lastAuthError = error.code === "codex_environment_unavailable"
+      ? error.code : "codex_configuration_unavailable";
+    codexEnabled = false;
+    stopCodexRequests();
+    try { void usageReporter.stop().catch(() => {}); } catch {}
+    try { restoreCodexConfig(); } catch {}
+    try { saveSession(); } catch {}
+    throw Object.assign(new Error(lastAuthError), { code: lastAuthError });
+  }
+}
+const codexControl = createCodexPreferenceController({
+  getEnabled: () => codexEnabled,
+  captureContext: () => ({ generation: licenseClient.generation, licenseId: licenseClient.session?.licenseId }),
+  validate: context => {
+    if (context.generation !== licenseClient.generation || context.licenseId !== licenseClient.session?.licenseId) {
+      throw Object.assign(new Error("operation_cancelled"), { code: "operation_cancelled" });
+    }
+    if (!licenseClient.hasSession()) throw Object.assign(new Error("not_connected"), { code: "not_connected" });
+    if (shuttingDown) throw Object.assign(new Error("operation_cancelled"), { code: "operation_cancelled" });
+  },
+  applyEnabled: applyCodexEnabled,
+});
 const clientControl = createClientControl({ inbox: clientInbox, updater: appUpdater,
-  port: UI_PORT, onInstallReady: () => shutdown() });
+  diagnostics: proxyDiagnostics, codexControl, port: UI_PORT, onInstallReady: () => shutdown() });
+const codexDesktopLauncher = createCodexDesktopLauncher({ platform: process.platform,
+  codexHome: CODEX_DIR, nativeAccount: readCodexNativeAuthPreference });
+const codexOpenHandler = createCodexOpenHandler({ launcher: codexDesktopLauncher, port: UI_PORT,
+  // Opening the desktop never grants model access. Once configured, transient
+  // verification pauses can still allow opening its history; inference keeps
+  // using the existing license and quota checks.
+  ready: () => licenseClient.hasSession() && codexEnabled && activationConfigured && !shuttingDown });
 function syncUsage() {
   return usageReporter.update(codexEnabled).then(scheduleUsageDeadline);
 }
@@ -1118,21 +1207,64 @@ const proxy = http.createServer(async (req, res) => {
     }));
     return;
   }
-  const bodyChunks = [];
-  for await (const chunk of req) bodyChunks.push(chunk);
-  let bodyBuf = Buffer.concat(bodyChunks);
+  const requestId = proxyDiagnostics.id(), requestStarted = Date.now();
+  let received;
+  try { received = await readProxyBody(req); }
+  catch (error) {
+    proxyDiagnostics.record({ requestId, kind: "local_rejection", source: "local", path: req.url,
+      status: error.status || 400, receivedBytes: error.receivedBytes,
+      declaredBytes: error.declaredBytes,
+      elapsedMs: Date.now() - requestStarted });
+    if (!res.destroyed) {
+      res.writeHead(error.status || 400, { "Content-Type": "application/json", "Cache-Control": "no-store",
+        "X-TokenX-Error-Source": "local", "X-TokenX-Request-Id": requestId, Connection: "close" });
+      res.end(JSON.stringify(error.status === 413
+        ? payloadTooLargeResponse({ source: "local", limitBytes: error.limitBytes,
+          receivedBytes: error.receivedBytes, declaredBytes: error.declaredBytes, requestId })
+        : { error: { code: error.code || "invalid_request", type: "invalid_request_error",
+          message: error.code === "unsupported_request_encoding"
+            ? "TokenX accepts identity or gzip request encoding." : "TokenX could not read the request body." } }));
+    }
+    return;
+  }
+  let bodyBuf = received.bytes;
+  received.bytes = null;
   let currentRequest = null;
+  let parsedRequest = null;
   let capabilityToken = null;
   const creditIdentity = aiCreditReporter.capture();
   const requestGeneration = licenseClient.generation;
   const requestLicenseId = licenseClient.session?.licenseId;
   let creditModel = "unknown";
-  try { creditModel = JSON.parse(bodyBuf.toString()).model; } catch {}
+  try { parsedRequest = JSON.parse(bodyBuf.toString()); creditModel = parsedRequest?.model || "unknown"; } catch {}
+  const composition = payloadComposition(parsedRequest);
+  let upstreamAttempt = 0, gzipAttempted = false, compressedBody = null, compressedSource = null;
+  const modelRequest = req.method === "POST" && /\/(?:responses|chat\/completions)(?:\?|$)/.test(req.url)
+    && parsedRequest && typeof parsedRequest === "object" && !Array.isArray(parsedRequest);
+  const payloadReply = (recovery, wireBytes = bodyBuf.length) => {
+    proxyDiagnostics.record({ requestId, kind: "payload_recovery", source: "upstream", path: req.url,
+      model: creditModel, receivedBytes: received.receivedBytes, requestBytes: bodyBuf.length, wireBytes,
+      encoding: compressedBody ? "gzip" : "identity", status: 413, attempt: upstreamAttempt,
+      recovery, elapsedMs: Date.now() - requestStarted, ...composition });
+    if (res.destroyed || res.writableEnded) return;
+    res.writeHead(413, { "Content-Type": "application/json", "Cache-Control": "no-store",
+      "X-TokenX-Error-Source": "upstream", "X-TokenX-Request-Id": requestId });
+    res.end(JSON.stringify(payloadTooLargeResponse({ requestBytes: bodyBuf.length, wireBytes, recovery, requestId })));
+  };
+  const requestFailed = error => {
+    const status = error.code === "credit_limit_reached" ? 429
+      : ["model_pricing_unavailable", "unsupported_credit_request"].includes(error.code) ? 400 : error.code ? 503 : 500;
+    proxyDiagnostics.record({ requestId, kind: "transport_error", source: "local", path: req.url,
+      model: creditModel, receivedBytes: received.receivedBytes, requestBytes: bodyBuf.length,
+      attempt: upstreamAttempt, status, elapsedMs: Date.now() - requestStarted });
+    try { if (!res.headersSent) res.writeHead(status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: error.code || error.message })); } catch {}
+  };
   // Keep wire compatibility separate from the picker: a supported model may
   // still reject a newer client's optional parameter (e.g. GPT-5 mini context).
   if (req.method === "POST" && bodyBuf.length && req.url.includes("/responses")) {
     try {
-      const body = JSON.parse(bodyBuf.toString());
+      const body = parsedRequest || JSON.parse(bodyBuf.toString());
       try {
         await ensureCodexModelSession();
       } catch (error) {
@@ -1163,6 +1295,13 @@ const proxy = http.createServer(async (req, res) => {
     // reconnect over and over. Replay once with a fresh token instead — nothing
     // has been written to the client yet at that point.
     const sendCodex = async (attempt, compatibilityRetries = 0) => {
+    if (res.destroyed || res.writableEnded) return;
+    if (gzipAttempted && compressedBody && compressedSource !== bodyBuf) {
+      compressedBody = await smallerGzip(bodyBuf);
+      compressedSource = bodyBuf;
+    }
+    const wireBody = compressedBody || bodyBuf;
+    const requestEncoding = compressedBody ? "gzip" : "identity";
     let creditPreflightDone = false, creditPreflightVersion;
     const needsCreditPreflight = () => req.method === "POST" && licenseClient.isCreditLimited?.()
       && (!creditPreflightDone || creditPreflightVersion !== licenseClient.quota?.settingsVersion);
@@ -1181,16 +1320,52 @@ const proxy = http.createServer(async (req, res) => {
     const p = req.url.startsWith("/v1") ? req.url : `/v1${req.url}`;
     const headers = {
       "Content-Type": "application/json",
-      "Content-Length": bodyBuf.length,  // Use the potentially-modified body length
+      "Content-Length": wireBody.length,
+      ...(compressedBody ? { "Content-Encoding": "gzip" } : {}),
       Authorization: `Bearer ${token}`,
       "Editor-Version": "vscode/1.110.1", "Editor-Plugin-Version": "copilot-chat/0.38.2",
       "User-Agent": "GitHubCopilotChat/0.38.2", "Copilot-Integration-Id": "vscode-chat",
       "X-GitHub-Api-Version": "2025-10-01",
     };
-    const upstream = await upstreamHttpsRequest({
+    const attemptNumber = ++upstreamAttempt, attemptStarted = Date.now();
+    let responseReceived = false, upstream;
+    upstream = await upstreamHttpsRequest({
       hostname: COPILOT_API, path: p, method: req.method, headers,
     }, (upstreamRes) => {
+      responseReceived = true;
       dbg(`[Codex] ${req.method} ${p} → ${upstreamRes.statusCode}`);
+      proxyDiagnostics.record({ requestId, kind: "upstream_response", source: "upstream", path: p,
+        model: creditModel, attempt: attemptNumber, receivedBytes: received.receivedBytes,
+        requestBytes: bodyBuf.length, wireBytes: wireBody.length, encoding: requestEncoding,
+        status: upstreamRes.statusCode, headers: upstreamRes.headers,
+        elapsedMs: Date.now() - attemptStarted, ...composition });
+      if (upstreamRes.statusCode === 413) {
+        upstreamRes.on("error", () => {});
+        // A gateway can reject headers before the large upload has finished.
+        // Stop that rejected upload once its response is drained; a resulting
+        // EPIPE must not overwrite the definite 413 or the recovery response.
+        upstreamRes.once("end", () => { try { upstream?.destroy(); } catch {} });
+        upstreamRes.resume();
+        if (gzipAttempted || !modelRequest) { payloadReply(gzipAttempted ? "rejected" : "unavailable", wireBody.length); return; }
+        gzipAttempted = true;
+        void (async () => {
+          try { compressedBody = await smallerGzip(bodyBuf); compressedSource = bodyBuf; }
+          catch { payloadReply("unavailable"); return; }
+          if (!compressedBody) { payloadReply("not_smaller"); return; }
+          proxyDiagnostics.record({ requestId, kind: "payload_recovery", source: "upstream", path: p,
+            model: creditModel, receivedBytes: received.receivedBytes, requestBytes: bodyBuf.length,
+            wireBytes: compressedBody.length, encoding: "gzip", status: 413, recovery: "gzip_retry",
+            attempt: attemptNumber, elapsedMs: Date.now() - requestStarted, ...composition });
+          // Re-enter the normal authorization/credit guards before sending any
+          // retry bytes. Content is unchanged and only an explicit 413 retries.
+          await sendCodex(attempt, compatibilityRetries);
+        })().catch(requestFailed);
+        return;
+      }
+      if (compressedBody && upstreamRes.statusCode === 415) {
+        upstreamRes.on("error", () => {}); upstreamRes.resume();
+        payloadReply("unsupported", wireBody.length); return;
+      }
       // 401 is always auth. A 400 is only auth-related when it carries the
       // "not a valid API key" / "Authorization header is badly formatted" text —
       // every other 400 (bad model, invalid reasoning.effort, oversized body) is a
@@ -1211,10 +1386,18 @@ const proxy = http.createServer(async (req, res) => {
         // Buffer the error before writing client headers. Authentication and
         // safe optional-parameter compatibility errors have separate bounds;
         // all other request errors are surfaced unchanged.
-        const eb = [];
-        upstreamRes.on("data", d => eb.push(d));
+        const eb = []; let errorBytes = 0;
+        upstreamRes.on("data", d => { errorBytes += d.length; if (errorBytes <= MAX_ERROR_BYTES) eb.push(d); });
         upstreamRes.on("end", () => {
+          if (errorBytes > MAX_ERROR_BYTES) {
+            try { res.writeHead(502, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({ error: { code: "upstream_error_too_large", message: "The model service returned an oversized error response." } })); } catch {}
+            return;
+          }
           const body = Buffer.concat(eb).toString();
+          if (compressedBody && isCompressionRejection(upstreamRes.statusCode, body)) {
+            payloadReply("unsupported", wireBody.length); return;
+          }
           if (upstreamRes.statusCode === 400 && isAuthFailureBody(body) && attempt === 0) {
             copilotToken = null; copilotTokenExpiry = 0;
             log(`[Codex] token rejected (400) — refreshing and retrying once`);
@@ -1302,20 +1485,26 @@ const proxy = http.createServer(async (req, res) => {
     const releaseRequest = () => activeCodexRequests.delete(upstream);
     upstream.on("close", releaseRequest);
     res.on("close", () => { releaseRequest(); try { upstream.destroy(); } catch {} });
-    upstream.on("error", e => { try { res.writeHead(502); res.end(JSON.stringify({ error: e.message })); } catch {} });
+    upstream.on("error", e => {
+      if (responseReceived) return;
+      proxyDiagnostics.record({ requestId, kind: "transport_error", source: "local", path: p,
+        model: creditModel, attempt: attemptNumber, receivedBytes: received.receivedBytes,
+        requestBytes: bodyBuf.length, wireBytes: wireBody.length, encoding: requestEncoding,
+        status: 502, elapsedMs: Date.now() - attemptStarted });
+      try { if (!res.headersSent) res.writeHead(502); res.end(JSON.stringify({ error: e.message })); } catch {}
+    });
     // A lease or policy can change while the connection/TLS handshake is in
     // flight. Complete any newly required preflight before writing model bytes.
     try {
       while (needsCreditPreflight()) await checkCreditRequest();
       if (!codexEnabled || !licenseClient.isAuthorized() || licenseClient.generation !== requestGeneration || licenseClient.session?.licenseId !== requestLicenseId) throw new Error(licenseClient.pauseReason?.() || "codex_paused");
     } catch (error) { releaseRequest(); upstream.destroy(); throw error; }
-    if (bodyBuf.length) upstream.write(bodyBuf);
-    upstream.end();
+    if (res.destroyed || res.writableEnded) { releaseRequest(); upstream.destroy(); return; }
+    await writeProxyBody(upstream, wireBody, () => responseReceived || res.destroyed || res.writableEnded);
     };
     await sendCodex(0);
   } catch (e) {
-    const status = e.code === "credit_limit_reached" ? 429 : ["model_pricing_unavailable", "unsupported_credit_request"].includes(e.code) ? 400 : e.code ? 503 : 500;
-    try { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: e.code || e.message })); } catch {}
+    requestFailed(e);
   }
 });
 
@@ -1345,6 +1534,7 @@ const ui = http.createServer(async (req, res) => {
   // Reload/navigation also fires pagehide. A returning document, status poll
   // or heartbeat cancels the close notice before it can stop an active bridge.
   if (req.url !== "/api/closing") cancelWindowClose();
+  if (await codexOpenHandler(req, res)) return;
   if (await clientControl(req, res)) return;
   if (req.method === "POST" && req.url === "/api/token-login") {
     const chunks = []; for await (const c of req) chunks.push(c);
@@ -1394,31 +1584,24 @@ const ui = http.createServer(async (req, res) => {
     res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ ok: true })); return;
   }
   if (req.url === "/api/status") {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ connected: licenseClient.hasSession(), verified: licenseClient.isAuthorized(), authError: licenseClient.lastError || lastAuthError, codexEnabled, pauseReason: codexEnabled && !licenseClient.isAuthorized() ? licenseClient.pauseReason?.() || "verification_unavailable" : null, usage: licenseClient.usageStatus?.() || null, quota: licenseClient.quotaStatus?.() || null, usageDiagnostics: usageReporter.diagnostics(), licenseExpiresAt: licenseClient.licenseExpiresAt, aiCreditDiagnostics: aiCreditReporter.diagnostics(), inbox: clientInbox.status(), update: appUpdater.status(), proxyPort: PROXY_PORT, version: APP_VERSION, releaseDate: APP_DATE })); return;
+    const verified = licenseClient.isAuthorized();
+    const quotaBlocked = !!licenseClient.quotaBlocked?.();
+    const effectiveActive = codexEnabled && verified && !quotaBlocked;
+    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ connected: licenseClient.hasSession(), verified, effectiveActive, authError: licenseClient.lastError || lastAuthError, codexEnabled, desktopLaunchSupported: codexDesktopLauncher.supported, pauseReason: codexEnabled && !effectiveActive ? licenseClient.pauseReason?.() || "verification_unavailable" : null, usage: licenseClient.usageStatus?.() || null, quota: licenseClient.quotaStatus?.() || null, usageDiagnostics: usageReporter.diagnostics(), licenseExpiresAt: licenseClient.licenseExpiresAt, aiCreditDiagnostics: aiCreditReporter.diagnostics(), inbox: clientInbox.status(), update: appUpdater.status(), proxyPort: PROXY_PORT, version: APP_VERSION, releaseDate: APP_DATE })); return;
   }
   if (req.method === "POST" && req.url === "/api/toggle-codex") {
-    if (!licenseClient.hasSession()) { res.writeHead(400); res.end(JSON.stringify({ error: "Not connected" })); return; }
+    const host = req.headers?.host;
+    if (![`127.0.0.1:${UI_PORT}`, `localhost:${UI_PORT}`].includes(host) || req.headers?.['sec-fetch-site'] === 'cross-site') {
+      res.writeHead(403, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: "invalid_origin" })); return;
+    }
     try {
-      codexEnabled = !codexEnabled;
-      if (!codexEnabled) stopCodexRequests();
-      await syncUsage();
-      if (codexEnabled) await writeCodexConfig(); else restoreCodexConfig();
-      saveSession();
-      lastAuthError = null;
-      res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ codexEnabled }));
+      const state = await codexControl.toggle();
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }); res.end(JSON.stringify(state));
     } catch (error) {
-      // A failed resume must release its usage lease and answer the UI. An
-      // uncaught async handler rejection would otherwise leave fetch pending.
-      lastAuthError = error.code === "codex_environment_unavailable"
-        ? error.code : "codex_configuration_unavailable";
-      codexEnabled = false;
-      stopCodexRequests();
-      try { void usageReporter.stop().catch(() => {}); } catch {}
-      try { restoreCodexConfig(); } catch {}
-      try { saveSession(); } catch {}
-      res.writeHead(503, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ error: lastAuthError, codexEnabled: false }));
+      const code = /^[a-z_]{1,80}$/.test(error.code || "") ? error.code : "operation_failed";
+      res.writeHead(code === "not_connected" ? 400 : 503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: code, ...codexControl.snapshot() }));
     }
     return;
   }
@@ -1480,7 +1663,7 @@ function shutdown() {
   cancelWindowClose();
   cleanupOnExit();
   // Normal quit gets a short best-effort final report; network failure cannot hang quit.
-  Promise.race([Promise.all([usageReporter.stop(), aiCreditReporter.flush({ force: true }).then(() => aiCreditReporter.settle())]),new Promise(resolve => setTimeout(resolve,1800))])
+  Promise.race([Promise.all([usageReporter.stop(), aiCreditReporter.flush({ force: true }).then(() => aiCreditReporter.settle()), proxyDiagnostics.idle()]),new Promise(resolve => setTimeout(resolve,1800))])
     .finally(() => process.exit(0));
 }
 process.on("SIGINT", shutdown);

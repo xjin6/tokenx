@@ -21,7 +21,7 @@ The same applies to Claude Desktop (`/Applications/Claude.app`) when it is the s
 
 Do the part that doesn't, then stop and hand off:
 
-> The new build is at `dist/TokenX.app`. To install it: quit Kobashi from its menu, then run `ditto dist/TokenX.app /Applications/TokenX.app` and relaunch.
+> The new build is at `dist/TokenX_Mac.zip`. To install it: finish active work, quit the running bridge from its menu, extract the ZIP with macOS Archive Utility outside OneDrive, replace `/Applications/TokenX.app`, and relaunch.
 
 Editing files, building, and verifying logic against a copy are all fine — none of that needs the process down.
 
@@ -58,10 +58,12 @@ The local administrator's service-secret backup is under `~/.tokenx-admin/`, out
 ## Build
 
 ```bash
-npm run build:mac     # pkg + swiftc + bundle → dist/TokenX.app
+npm run build:mac     # staged pkg + swiftc + bundle + verified ZIP → dist/TokenX_Mac.zip
 npm run build:win     # pkg + system csc → single tokenx.exe and matching one-EXE Windows ZIP in dist
 ```
 
-Version comes from `package.json` only — `build-mac-app.sh` stamps it into `index.js` via the `/* BUILD_STAMP */` marker and restores the file on exit. Don't hard-code the version anywhere else.
+Version comes from `package.json` only. The macOS command delegates to `scripts/build-local.js`, which copies approved client sources to a unique local temporary directory. `build-mac-app.sh` stamps only that copy through the `/* BUILD_STAMP */` marker; the working source is never stamped or overwritten on exit. Don't hard-code the version anywhere else.
 
-Delete `dist/TokenX.app` after installing: `open -a TokenX` matches by bundle id and will happily launch the build-directory copy instead of the installed one.
+macOS publishes only `dist/TokenX_Mac.zip` and its `.sha256` sidecar. Compiler output, the unpacked app and extraction checks stay outside OneDrive and are removed after success or failure. `TOKENX_BUILD_TMPDIR` can select local scratch; tool dependencies continue using the existing `TOKENX_DEPENDENCY_ROOT` cache. Neither may point into the repository or OneDrive. Do not bypass the staging wrapper. Source changes during a build block publication rather than silently overwriting the user's edits.
+
+The ZIP must pass the updater's archive validation and a real extraction check: 755 permissions for wrapper, both runtimes and device helper; expected CPU architectures; valid complete bundle signature. Existing legacy `dist/TokenX.app` is not automatically deleted or used as a build target. Archive it only after the user has a verified replacement. Extract installation ZIPs outside the checkout: `open -a TokenX` can select a same-ID build copy instead of the installed app.

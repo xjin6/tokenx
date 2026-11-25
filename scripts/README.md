@@ -9,7 +9,7 @@ existing npm commands, build tooling and release procedures keep working.
 | --- | --- |
 | `npm start` | Start the local client; normal activation is still required |
 | `npm test` | Default client/service regression tests |
-| `npm run build:mac` | Build the Mac App on macOS |
+| `npm run build:mac` | Stage outside OneDrive and build a verified Mac ZIP |
 | `npm run build:win` | Build the Windows EXE and matching ZIP on Windows x64 |
 | `npm run tools:prepare` / `npm run tools:path` | Prepare or locate build dependencies outside OneDrive |
 | `node scripts/check-client-branding.js` | Check the client source/asset allowlist and branding |
@@ -17,7 +17,7 @@ existing npm commands, build tooling and release procedures keep working.
 | `npm run test:mac` | Native window lifecycle check with a disposable child process |
 | `npm run test:mac:smoke` | Explicit interactive smoke test; opens an isolated test application |
 
-The build implementation is in `build-mac-app.sh`, `build-win.js`,
+The build implementation is in `build-local.js`, `build-mac-app.sh`, `build-win.js`,
 `build-device-helper.js` / `.sh`, `set-icon.js`, and `archive-windows.ps1`.
 `build-win.sh` forwards to the Windows build entry. `tool-dependencies.js`,
 `run-tool.js`, and `client-assets.js` are shared tooling helpers.
