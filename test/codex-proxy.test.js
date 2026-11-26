@@ -44,6 +44,7 @@ async function setup(t, options = {}) {
   const context = vm.createContext({
     codexCapabilities, codexBundledCatalog: { models: [] },
     http, Buffer, licenseClient:{hasSession:()=>true,isAuthorized:()=>options.authorized!==false,isCreditLimited:()=>options.creditMode===true,
+      allowsService:service=>service==='codex'&&options.codexAllowed!==false, get servicesVersion(){return options.servicesVersion??null;},
       get quota(){return {settingsVersion:options.policyVersion??1};},clock:()=>Date.now()/1000,serverNow:()=>Date.now()/1000}, codexEnabled: true, activeCodexRequests: new Set(),
     copilotToken: null, copilotTokenExpiry: 0, COPILOT_API: "mock.invalid",
     log() {}, dbg() {}, normalizeCodexRequest, retryCodexRequest, selectCopilotOpenAIModels,
@@ -129,6 +130,18 @@ test("proxy applies verified context support and forwards correct bytes without 
   assert.equal(bridge.creditChecks.length, 0, 'time/unlimited requests retain their existing flow');
 });
 
+test("a Codex-disabled grant or a revoke during connection setup never sends model bytes", async t => {
+  const options = {servicesVersion:1,codexAllowed:false};
+  const app = await setup(t,options);
+  assert.equal((await app.post({model:'gpt-test'})).status,403);
+  options.codexAllowed=true;
+  options.beforeUpstream=()=>{options.codexAllowed=false;options.servicesVersion++;};
+  const denied=await app.post({model:'gpt-test'});
+  assert.equal(denied.status,403);
+  assert.equal(app.requests.length,0);
+  assert.ok(app.creditChecks.includes('gpt-test'));
+});
+
 test('credit preflight rejects exhausted, unverifiable or unpriced requests before forwarding model bytes', async t => {
   for (const [code,status] of [['credit_limit_reached',429],['credit_usage_unavailable',503],['model_pricing_unavailable',400]]) {
     const bridge = await setup(t, { creditMode:true, authorized:false,
@@ -157,10 +170,14 @@ test('token refresh discovering credit mode validates the model before forwardin
   assert.equal(bridge.requests.length,0);
 });
 
-test('token refresh discovering credit mode rejects unsupported request routes', async t => {
+test('Codex rejects unrelated endpoints before requesting upstream credentials', async t => {
   const options={creditMode:false,onToken(count){if(count===2)options.creditMode=true;}};
-  const bridge=await setup(t,options),response=await bridge.post({model:'gpt-6-astra'},'/v1/embeddings');
-  assert.equal(response.status,400);assert.equal((await response.json()).error,'unsupported_credit_request');
+  const bridge=await setup(t,options);
+  for (const route of ['/v1/embeddings','/v1/messages']) {
+    const response=await bridge.post({model:'gpt-6-astra'},route);
+    assert.equal(response.status,404);assert.equal((await response.json()).error,'route_unavailable');
+  }
+  assert.equal(bridge.counts().tokenRequests,0);
   assert.equal(bridge.creditChecks.length,0);assert.equal(bridge.requests.length,0);
 });
 

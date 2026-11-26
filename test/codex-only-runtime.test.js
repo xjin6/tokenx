@@ -31,12 +31,17 @@ function runtime(t, session, options = {}) {
   if (options.authBackupSource !== undefined) fs.writeFileSync(authPath + ".bak", options.authBackupSource);
   if (session) {
     fs.mkdirSync(path.dirname(sessionPath), { recursive: true });
-    fs.writeFileSync(sessionPath, JSON.stringify({version:1,codexEnabled:session.codexEnabled}));
+    fs.writeFileSync(sessionPath, JSON.stringify({version:1,codexEnabled:session.codexEnabled,claudeEnabled:session.claudeEnabled}));
   }
   const servers = [], startup = [], calls = [], commands = [], timers = [], exits = [];
+  let nextGatewayPort = 43001;
   let stored = session ? {licenseId:"test-license",session:"test-session"} : null;
   class MockLicenseClient {
-    constructor() { this.grant=null;this.session=stored;this.generation=0;this.serviceUrl='https://test.invalid'; }
+    constructor({onServicesChanged}) { this.onServicesChanged=onServicesChanged;this.grant=null;this.session=stored;this.generation=0;this.serviceUrl='https://test.invalid'; }
+    serviceStatus(){return this.session?(options.services||{codex:true,claude:false}):{codex:false,claude:false};}
+    allowsService(service){return this.serviceStatus()[service]===true;}
+    isCreditLimited(){return false;}
+    serverNow(){return Math.floor(Date.now()/1000);}
     hasSession(){return !!this.session;}
     isAuthorized(){return !!this.grant;}
     async activate(code){if(!code.startsWith('TX-'))throw Object.assign(Error('invalid_code'),{code:'invalid_code'});this.generation++;this.session={licenseId:'test-license',session:'test-bound-session'};this.grant={usageReporting:true,copilotToken:'test-copilot-token',tokenExpiresAt:Date.now()/1000+3600,codexProviderIds:options.compatibilityProviderIds};}
@@ -69,7 +74,10 @@ function runtime(t, session, options = {}) {
     require(name) {
       if (name === "http") return {
         createServer(handler) {
-          const server = { handler, listen(port, host, callback) { assert.equal(host,"127.0.0.1"); server.port = port; startup.push(Promise.resolve(callback())); } };
+          const server = Object.assign(new EventEmitter(),{ handler,
+            listen(port, host, callback) { assert.equal(host,"127.0.0.1"); server.port = port||nextGatewayPort++; server.listening=true; startup.push(Promise.resolve(callback())); },
+            address(){return {port:server.port};}, close(){server.listening=false;}, closeAllConnections(){},
+          });
           servers.push(server); return server;
         },
         get: () => probe, request: blocked,
@@ -88,6 +96,20 @@ function runtime(t, session, options = {}) {
         stop() {}
       } };
       if (name === "./src/device-identity") return { createDeviceIdentity: () => ({sign:()=>'test-signature'}) };
+      if (name === "./src/windows-dashboard") return {
+        createWindowsDashboard: () => ({open: async url => {calls.push('dashboard:'+url);}}),
+      };
+      if (name === "./src/claude-desktop-launcher") return {
+        CLAUDE_LAUNCH_ERRORS:new Set(['unsupported_platform','desktop_not_found','launch_failed']),
+        createClaudeDesktopLauncher:()=>({supported:true,async open(){calls.push('claude:open');return {state:'opened'};}}),
+      };
+      if (name === "./src/grok-bridge-lifecycle") return {
+        createGrokBridge:settings=>require('../src/grok-bridge-lifecycle').createGrokBridge({...settings,
+          launcherFactory:({prepareProfile})=>({supported:true,async open(){
+            await prepareProfile();calls.push('grok:open');return {state:'opened'};
+          }}),
+        }),
+      };
       if (name === "./src/codex-desktop-launcher") return {
         createCodexOpenHandler: require("../src/codex-desktop-launcher").createCodexOpenHandler,
         createCodexDesktopLauncher: settings => {
@@ -135,13 +157,15 @@ function runtime(t, session, options = {}) {
       return { status: 200, body };
     },
     async mockModels() { return [{id:'gpt-test',vendor:'OpenAI',supported_endpoints:['/responses'],
-      capabilities:{type:'chat',supports:{streaming:true,tool_calls:true,reasoning_effort:['low','high']}}}]; },
+      capabilities:{type:'chat',supports:{streaming:true,tool_calls:true,reasoning_effort:['low','high']}}},
+      {id:'grok-4.7',vendor:'xAI',supported_endpoints:['/responses'],
+        capabilities:{type:'chat',supports:{streaming:true,tool_calls:true}}}]; },
   });
   vm.runInContext(fs.readFileSync(path.join(root, "index.js"), "utf8"), context);
-  vm.runInContext("httpsRequest = mockHttps; getCopilotModelsRaw = mockModels;", context);
+  vm.runInContext("httpsRequest = mockHttps; getCopilotModelsRaw = mockModels; requestCopilotModels = async (token,headers) => { if (!headers || !headers['User-Agent'].startsWith('TokenX')) throw Error('Wrong Claude catalog identity'); return {status:200,raw:JSON.stringify({data:await mockModels()})}; };", context);
   if (options.noOpen === false) vm.runInContext("openBrowser = () => {};", context);
   return {
-    servers, calls, commands, timers, exits, configPath, authPath, baseline, sessionPath,
+    servers, calls, commands, timers, exits, configPath, authPath, baseline, sessionPath, otherSettings,
     evaluate(source) { return vm.runInContext(source, context); },
     async fireTimers(delay) {
       for (const timer of timers.slice()) {
@@ -211,7 +235,7 @@ test("desktop launch blocks unconfigured, disabled, disconnected and shutting-do
   }
 });
 
-test("activated sessions restore only Codex and expose no account identity in status", async t => {
+test("existing activations restore Codex and leave unassigned Claude unavailable", async t => {
   const app = runtime(t, {codexEnabled:true});
   await app.start();
   assert.deepEqual(app.servers.map(s => s.port), [18921, 18922]);
@@ -219,13 +243,85 @@ test("activated sessions restore only Codex and expose no account identity in st
   assert.equal(status.body.connected, true);
   assert.equal(status.body.codexEnabled, true);
   assert.equal("username" in status.body, false);
-  assert.equal("claudeEnabled" in status.body, false);
-  assert.equal((await app.request("/api/toggle-claude", {})).status, 404);
+  assert.equal(status.body.claudeEnabled, false);
+  assert.equal(status.body.services.claude,false);
+  assert.equal((await app.request("/api/toggle-claude", {enabled:true})).body.error, 'service_not_enabled');
   assert.match(fs.readFileSync(app.configPath, "utf8"), /model_provider = "tokenx"/);
   assert.equal((await app.request("/api/disconnect", {})).body.next, "token");
   assert.equal(fs.readFileSync(app.configPath, "utf8"), app.baseline);
   assert.equal(JSON.parse(fs.readFileSync(app.sessionPath,"utf8")).codexEnabled, false);
   app.checkOtherSettings();
+});
+
+test('two services use one timer per device and pausing one leaves its sibling running', async t => {
+  const options={services:{codex:true,claude:true}};
+  const app=runtime(t,{codexEnabled:true},options);
+  await app.start();
+  const state=async()=> (await app.request('/api/status')).body;
+  const bridge=async enabled=>app.request('/api/toggle-claude',{enabled});
+  assert.equal((await state()).claudeEnabled,false);
+  assert.equal((await bridge(true)).status,200);
+  const profile=JSON.parse(fs.readFileSync(app.otherSettings,'utf8'));
+  assert.equal(profile.env.ANTHROPIC_BASE_URL,'http://127.0.0.1:43001');
+  assert.equal((await state()).claudeEffectiveActive,true);
+  assert.equal(app.calls.filter(op=>op==='/v1/usage:start').length,1);
+  assert.equal((await app.request('/api/codex/enabled',{enabled:false})).status,200);
+  assert.equal(fs.readFileSync(app.configPath,'utf8'),app.baseline);
+  assert.equal((await state()).claudeEffectiveActive,true);
+  assert.equal(app.calls.filter(op=>op==='/v1/usage:stop').length,0);
+  assert.equal((await bridge(false)).status,200);
+  await app.evaluate('usageReporter.queue');
+  assert.equal(app.calls.filter(op=>op==='/v1/usage:stop').length,1);
+  assert.equal(JSON.parse(fs.readFileSync(app.otherSettings,'utf8')).userOwned,true);
+  assert.equal(JSON.parse(fs.readFileSync(app.otherSettings,'utf8')).env,undefined);
+});
+
+test('three services share one device timer and app icons follow their service permissions', async t => {
+  const options={services:{codex:true,claude:true,grok:true}};
+  const app=runtime(t,{codexEnabled:true},options);
+  await app.start();
+  assert.equal((await app.request('/api/toggle-claude',{enabled:true})).status,200);
+  assert.equal((await app.request('/api/toggle-grok',{enabled:true})).status,200);
+  assert.equal((await app.request('/api/claude/open',{})).body.state,'opened');
+  assert.equal((await app.request('/api/grok/open',{})).body.state,'opened');
+  assert.equal(app.calls.filter(op=>op==='/v1/usage:start').length,1);
+  await app.request('/api/codex/enabled',{enabled:false});
+  await app.request('/api/toggle-claude',{enabled:false});
+  assert.equal((await app.request('/api/status')).body.grokEffectiveActive,true);
+  assert.equal(app.calls.filter(op=>op==='/v1/usage:stop').length,0);
+  options.services={codex:true,claude:true,grok:false};
+  app.evaluate('licenseClient.onServicesChanged(licenseClient.serviceStatus())');
+  await app.evaluate('usageReporter.queue');
+  assert.equal((await app.request('/api/status')).body.grokEnabled,false);
+  assert.equal((await app.request('/api/grok/open',{})).status,503);
+  assert.equal((await app.request('/api/toggle-grok',{enabled:true})).body.error,'service_not_enabled');
+  assert.equal(app.calls.filter(op=>op==='/v1/usage:stop').length,1);
+  assert.equal(app.calls.filter(op=>op==='grok:open').length,1);
+});
+
+test('Claude-only and empty subscriptions expose no Codex route; a Claude revoke undoes the installed profile', async t => {
+  const options={services:{codex:false,claude:true}};
+  const app=runtime(t,null,options);
+  await app.start();
+  assert.equal((await app.request('/api/token-login',{token:'TX-test'})).body.ok,true);
+  assert.equal(fs.readFileSync(app.configPath,'utf8'),app.baseline);
+  assert.equal((await app.request('/api/codex/enabled',{enabled:true})).body.error,'service_not_enabled');
+  assert.equal((await app.request('/v1/models',undefined,18921)).status,403);
+  assert.equal((await app.request('/api/toggle-claude',{enabled:true})).status,200);
+  options.services={codex:false,claude:false};
+  app.evaluate('licenseClient.onServicesChanged(licenseClient.serviceStatus())');
+  const noServices=(await app.request('/api/status')).body;
+  assert.equal(noServices.connected,true);
+  assert.deepEqual(noServices.services,{codex:false,claude:false});
+  assert.equal(noServices.claudeEffectiveActive,false);
+  assert.equal(app.servers.at(-1).listening,false);
+  assert.equal((await app.request('/api/toggle-claude',{enabled:true})).body.error,'service_not_enabled');
+  assert.equal(JSON.parse(fs.readFileSync(app.otherSettings,'utf8')).env,undefined);
+  options.services={codex:false,claude:true};
+  app.evaluate('licenseClient.onServicesChanged(licenseClient.serviceStatus())');
+  assert.equal((await app.request('/api/toggle-claude',{enabled:true})).status,200);
+  assert.equal((await app.request('/api/disconnect',{})).body.ok,true);
+  assert.equal(app.servers.at(-1).listening,false);
 });
 
 test("token sign-in, pause, resume and disconnect preserve Codex settings", async t => {
@@ -449,17 +545,10 @@ test("Windows system proxy query reads the entire key and prefers the HTTPS prox
   assert.equal(app.evaluate("detectSystemProxy().href"), "http://127.0.0.1:8443/");
 });
 
-test("Windows focus launches a hidden PowerShell process with a multiline encoded script", t => {
+test("Windows focus uses its isolated dashboard controller", t => {
   const app = runtime(t, undefined, { platform: "win32" });
   app.evaluate("focusAppWindow()");
-  const focus = app.commands.at(-1);
-  assert.equal(focus.command, "test-powershell.exe");
-  assert.deepEqual(Array.from(focus.args.slice(0, 5)), ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand"]);
-  const script = Buffer.from(focus.args[5], "base64").toString("utf16le");
-  assert.match(script, /Add-Type -TypeDefinition/);
-  assert.doesNotMatch(script, /@"/);
-  assert.match(script, /\n/);
-  assert.equal(focus.settings.windowsHide, true);
+  assert.equal(app.calls.at(-1),'dashboard:http://127.0.0.1:18922');
 });
 
 test("unused URL-opening control cannot pass request data to a Windows shell", async t => {

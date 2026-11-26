@@ -12,10 +12,12 @@
   html,body{height:100%}
   body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;background:var(--bg);color:var(--fg);height:100vh;display:flex;flex-direction:column;overflow:hidden;transition:background .3s,color .3s}
   .bg{position:fixed;inset:0;z-index:0;background:var(--bg-glow)}
-  .card{position:relative;z-index:1;background:var(--card-bg);backdrop-filter:blur(20px);border:none;border-radius:0;padding:24px 32px 16px;width:100%;flex:1;display:flex;flex-direction:column;overflow-y:auto;scrollbar-gutter:stable;transition:background .3s,color .3s}
+  .card{position:relative;z-index:1;background:var(--card-bg);backdrop-filter:blur(20px);border:none;border-radius:0;padding:20px 32px 16px;width:100%;flex:1;display:flex;flex-direction:column;overflow-y:auto;scrollbar-gutter:stable;transition:background .3s,color .3s}
+  .card{max-width:400px;max-height:576px;min-height:0;margin:auto}
   .logo{position:relative;flex-shrink:0;width:148px;height:44px;margin-bottom:8px}
   .logo svg{display:block;width:100%;height:100%}
-  .sub{color:var(--muted);font-size:14px;line-height:1.5;margin-bottom:12px}
+  .sub{color:var(--muted);font-size:13px;line-height:1.45;height:38px;flex-shrink:0;margin-bottom:8px}
+  #launch-notice{font-size:11.5px;line-height:1.5;color:var(--accent1)}#launch-notice.failed{color:var(--disconnect-color)}
   .btn{display:inline-flex;align-items:center;gap:8px;padding:11px 22px;border-radius:10px;border:1px solid var(--btn-border);background:var(--btn-bg);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer;transition:all .2s;backdrop-filter:blur(4px)}
   .btn:hover{background:var(--btn-hover-bg);border-color:var(--btn-hover-border);box-shadow:var(--btn-hover-glow)}
   .btn:active{transform:scale(.97)}
@@ -50,13 +52,23 @@
   .err{display:none;gap:7px;align-items:flex-start;font-size:12px;color:var(--disconnect-color);background:rgba(248,81,73,.08);border:1px solid var(--disconnect-border);border-radius:9px;padding:9px 11px;margin-top:10px;line-height:1.5;text-align:left}
   .err.show{display:flex}
   .err svg{flex-shrink:0;margin-top:1px}
-  .state-stage{position:relative;z-index:1;display:flex;flex:1;min-height:min-content;flex-direction:column;justify-content:center;gap:20px;padding:16px 0}
-  #view-idle,#view-connected{display:none;flex:0 0 auto;min-height:76px}
+  .state-stage{position:relative;z-index:1;display:flex;flex:1;min-height:min-content;flex-direction:column;justify-content:center;gap:12px;padding:0}
+  #view-idle,#view-connected{display:none;flex:0 0 auto;min-height:298px}
   #view-idle{flex-direction:column;justify-content:center;align-items:center}
   #token-area{display:flex;width:100%;max-width:280px;flex-direction:column}
   .token-label{font-size:13px;font-weight:600;color:var(--fg);margin-bottom:10px;text-align:center}
   #view-connected{flex-direction:column;justify-content:center;align-items:center}
-  #view-connected .panel{width:100%;max-width:320px;height:250px;margin-top:0;display:grid;grid-template-rows:38px minmax(0,1fr) 32px}
+  #view-connected .panel{width:100%;max-width:320px;height:298px;margin-top:0;padding:16px;display:grid;grid-template-rows:auto minmax(0,1fr) 29px}
+  .service-list{display:grid;gap:10px}
+  .service-list .panel-label{font-size:13px;line-height:17px;font-weight:550;color:var(--fg)}
+  .service-list .panel-value{font-size:11px;line-height:15px;font-weight:400;color:var(--muted)}
+  .service-state{display:flex;align-items:center;gap:5px;margin-top:2px}
+  .service-state .dot{width:6px;height:6px;margin:0}
+  .bridge-logo.claude{color:#d97757}
+  .service-list .unavailable .bridge-logo{filter:grayscale(1);opacity:.49}
+  .service-list .unavailable .panel-label,.service-list .unavailable .panel-value{color:var(--muted)}
+  .service-list .unavailable .toggle{opacity:.45;cursor:not-allowed}
+  button.toggle{padding:0;appearance:none}
   .connection-actions{display:flex;justify-content:center;width:100%;max-width:280px;margin:0 auto;flex-shrink:0}
   .connection-actions .btn{width:100%;min-height:44px;justify-content:center}
   .logo,.sub{position:relative;z-index:2}
@@ -64,7 +76,7 @@
   .bridge-logo svg{width:20px;height:20px}
   .bridge-logo img{width:24px;height:24px;object-fit:contain}
   button.bridge-logo{padding:0;appearance:none;-webkit-appearance:none;color:inherit;font:inherit;cursor:pointer;transition:border-color .2s,box-shadow .2s,opacity .2s}
-  button.bridge-logo:hover:not(:disabled){border-color:var(--btn-hover-border);box-shadow:var(--btn-hover-glow)}
+  button.bridge-logo[data-service-enabled="true"]:hover:not(:disabled){border-color:var(--btn-hover-border);box-shadow:0 0 20px rgba(88,166,255,.16)}
   button.bridge-logo:focus-visible{outline:2px solid var(--accent1);outline-offset:3px}
   button.bridge-logo:disabled{cursor:default}
   button.bridge-logo[aria-busy="true"]{cursor:wait;opacity:.65}
@@ -76,27 +88,26 @@
      muted grain on the local-client side resolving into dense accent pixels on
      the Copilot side. margin-top:auto pushes it to the bottom of the card, and
      the top padding is the breathing room between it and the Codex panel. */
-  .dx{position:relative;width:100%;height:82px;margin-top:auto;padding-top:18px;overflow:hidden;pointer-events:none;flex-shrink:0}
+  .dx{position:relative;width:100%;height:80px;margin-top:auto;padding-top:16px;overflow:hidden;pointer-events:none;flex-shrink:0}
   .dx canvas{display:block;width:100%;height:100%;opacity:.9;transition:opacity .6s ease}
   /* Pausing Codex dims and freezes the field. */
   .dx[data-state="paused"] canvas{opacity:.32}
   /* Feather every edge into the card so the block never reads as a panel. */
   .dx::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(to bottom,var(--card-bg) 0%,transparent 26%,transparent 74%,var(--card-bg) 100%),linear-gradient(to right,var(--card-bg) 0%,transparent 10%,transparent 94%,var(--card-bg) 100%)}
-.state-stage{gap:20px;padding:16px 0;justify-content:center}
 #view-connected .panel-row{margin-bottom:0;gap:12px;min-width:0}
 #view-connected .panel-row-left,#view-connected .panel-row-left>div:last-child{min-width:0}
 #view-connected .panel-value{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #view-connected .toggle,#view-connected .dot{flex-shrink:0}
 /* Keep the usage card in TokenX's existing dark palette. */
-.today-card{width:100%;margin:17px 0 0;padding:17px 0 0;background:transparent;border:0;border-top:1px solid var(--panel-border);border-radius:0}
+.today-card{width:100%;margin:13px 0 0;padding:10px 0 0;background:transparent;border:0;border-top:1px solid var(--panel-border);border-radius:0}
 .today-head{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
 .today-head>span:last-child{font-size:9px;white-space:nowrap}
-.today-numbers{display:flex;align-items:baseline;flex-wrap:nowrap;gap:6px;height:27px;margin:12px 0;font-variant-numeric:tabular-nums;white-space:nowrap}
+.today-numbers{display:flex;align-items:baseline;flex-wrap:nowrap;gap:6px;height:27px;margin:6px 0;font-variant-numeric:tabular-nums;white-space:nowrap}
 .today-numbers strong{font-size:21px;letter-spacing:-.45px;font-weight:550;color:var(--fg)}
 .today-numbers>span{font-size:12px;color:var(--muted)}
 .today-track{height:5px;background:var(--toggle-bg);border-radius:3px;overflow:hidden}
 .today-track>div{height:100%;background:linear-gradient(90deg,var(--accent1),var(--accent2));border-radius:3px;width:0%}
-.today-meta{display:flex;justify-content:space-between;flex-wrap:nowrap;gap:8px;min-height:15px;font-size:10px;line-height:1.5;margin-top:11px;color:var(--accent1)}
+.today-meta{display:flex;justify-content:space-between;flex-wrap:nowrap;gap:8px;min-height:15px;font-size:10px;line-height:1.5;margin-top:7px;color:var(--accent1)}
 .today-meta>span:last-child{color:var(--muted)}
 #today-reset{white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums}
 .today-numbers strong,.today-meta{transition:color .2s ease}
@@ -137,6 +148,7 @@
 .update-version{font-size:22px!important;font-weight:550;color:var(--fg)!important;letter-spacing:-.4px;margin:10px 0 8px!important}.update-notes{margin:15px 0;white-space:pre-wrap;font-size:12px;line-height:1.7;color:#bdc5cf;overflow-wrap:anywhere}.update-progress{height:5px;background:#2b323c;border-radius:5px;overflow:hidden;margin-top:16px}.update-progress>div{height:100%;background:linear-gradient(90deg,var(--accent1),var(--accent2));width:0%;transition:width .2s}
 #update-confirm{border-top:1px solid var(--panel-border);padding-top:15px;margin-top:17px}#update-confirm p{color:var(--fg)}
 @media(max-width:350px){.client-tools{right:20px;gap:1px}.client-tool{width:25px}.client-dialog-head{padding:15px}.client-dialog-body{padding:15px}}
+@media(max-width:350px){.card{padding-inline:20px}.sub{font-size:13px}.service-list .panel-row-left{gap:8px}}
 
 </style>
 </head>
@@ -156,7 +168,7 @@
       <g fill="url(#tokenxGrad)"><path d="M11.35546875 42.0V18.2109375H2.859375V13.3671875H25.61328125V18.2109375H17.13671875V42.0ZM27.33515625 31.3359375Q27.33515625 28.6015625 28.6828125 26.04296875Q30.03046875 23.484375 32.501171875 22.13671875Q34.971875 20.7890625 38.01875 20.7890625Q42.72578125 20.7890625 45.73359375 23.845703125Q48.74140625 26.90234375 48.74140625 31.5703125Q48.74140625 36.27734375 45.704296875 39.373046875Q42.6671875 42.46875 38.0578125 42.46875Q35.20625 42.46875 32.618359375 41.1796875Q30.03046875 39.890625 28.6828125 37.400390625Q27.33515625 34.91015625 27.33515625 31.3359375ZM32.96015625 31.62890625Q32.96015625 34.71484375 34.425 36.35546875Q35.88984375 37.99609375 38.03828125 37.99609375Q40.18671875 37.99609375 41.641796875 36.35546875Q43.096875 34.71484375 43.096875 31.58984375Q43.096875 28.54296875 41.641796875 26.90234375Q40.18671875 25.26171875 38.03828125 25.26171875Q35.88984375 25.26171875 34.425 26.90234375Q32.96015625 28.54296875 32.96015625 31.62890625ZM52.14296875 42.0V13.3671875H57.63125V28.5625L64.05703125 21.2578125H70.81484375L63.725 28.8359375L71.32265625 42.0H65.4046875L60.18984375 32.68359375L57.63125 35.359375V42.0ZM85.89609375 35.3984375 91.36484375 36.31640625Q90.31015625 39.32421875 88.034765625 40.896484375Q85.759375 42.46875 82.34140625 42.46875Q76.93125 42.46875 74.33359375 38.93359375Q72.2828125 36.1015625 72.2828125 31.78515625Q72.2828125 26.62890625 74.978125 23.708984375Q77.6734375 20.7890625 81.79453125 20.7890625Q86.4234375 20.7890625 89.09921875 23.845703125Q91.775 26.90234375 91.6578125 33.2109375H77.9078125Q77.96640625 35.65234375 79.2359375 37.009765625Q80.50546875 38.3671875 82.4 38.3671875Q83.6890625 38.3671875 84.56796875 37.6640625Q85.446875 36.9609375 85.89609375 35.3984375ZM86.20859375 29.8515625Q86.15 27.46875 84.978125 26.228515625Q83.80625 24.98828125 82.1265625 24.98828125Q80.3296875 24.98828125 79.1578125 26.296875Q77.9859375 27.60546875 78.00546875 29.8515625ZM114.29765625 42.0H108.809375V31.4140625Q108.809375 28.0546875 108.4578125 27.068359375Q108.10625 26.08203125 107.315234375 25.53515625Q106.52421875 24.98828125 105.4109375 24.98828125Q103.98515625 24.98828125 102.85234375 25.76953125Q101.71953125 26.55078125 101.299609375 27.83984375Q100.8796875 29.12890625 100.8796875 32.60546875V42.0H95.39140625V21.2578125H100.4890625V24.3046875Q103.20390625 20.7890625 107.325 20.7890625Q109.14140625 20.7890625 110.6453125 21.443359375Q112.14921875 22.09765625 112.920703125 23.11328125Q113.6921875 24.12890625 113.994921875 25.41796875Q114.29765625 26.70703125 114.29765625 29.109375Z"/><path transform="translate(122 28) scale(.86) translate(-122 -28)" d="M125 14C140 11 141 29 151 38C161 47 175 48 183 42C175 54 158 53 147 44C137 36 136 22 125 14Z M122 52C134 36 143 26 155 16C163 9 174 5 184 4C168 15 162 22 152 33C141 45 132 50 122 52Z"/></g>
     </svg>
   </h1>
-  <p class="sub">Unlimited tokens. The latest OpenAI models.<br>All in Codex.</p>
+  <p class="sub"><span id="dashboard-description">Codex, Claude and Grok.<br>One account, shared usage.</span><span id="launch-notice" role="status" aria-live="polite" hidden></span></p>
 
   <div class="state-stage">
   <div id="view-idle">
@@ -172,7 +184,8 @@
 
   <div id="view-connected" class="fade-in">
     <div class="panel">
-      <div class="panel-row">
+    <div class="service-list" role="group" aria-label="Apps">
+      <div class="panel-row" id="codex-row">
         <div class="panel-row-left">
           <button class="bridge-logo codex" id="codex-launch" type="button" onclick="openCodexDesktop()" aria-label="Open Codex" title="OpenAI Codex" aria-busy="false" disabled>
             <img src="/codex-logo.png" alt="" aria-hidden="true"/>
@@ -180,14 +193,36 @@
           <span class="launch-feedback" id="codex-launch-feedback" role="status" aria-live="polite"></span>
           <div>
             <span class="panel-label">Codex</span>
-            <div style="margin-top:4px;display:flex;align-items:center;gap:8px">
+            <div class="service-state">
               <span class="dot dot-pulse" id="codex-dot"></span>
               <span class="panel-value" id="codex-text" role="status" aria-live="polite">Active</span>
             </div>
           </div>
         </div>
-        <div class="toggle" id="codex-toggle" role="switch" aria-label="Enable Codex" aria-checked="false" tabindex="0" onclick="toggleCodex()" onkeydown="if(event.key===' '||event.key==='Enter'){event.preventDefault();toggleCodex()}"><div class="knob"></div></div>
+        <button class="toggle" id="codex-toggle" type="button" role="switch" aria-label="Enable Codex" aria-checked="false" onclick="toggleCodex()"><span class="knob"></span></button>
       </div>
+      <div class="panel-row" id="claude-row">
+        <div class="panel-row-left">
+          <button class="bridge-logo claude" id="claude-launch" type="button" onclick="openClaudeDesktop()" aria-label="Open Claude" title="Open Claude" aria-busy="false" disabled><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 0 1-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76.562-.34 1.095-1.064 1.349-.881 1.141-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></svg></button>
+          <span class="launch-feedback" id="claude-launch-feedback" role="status" aria-live="polite"></span>
+          <div>
+            <span class="panel-label">Claude</span>
+            <div class="service-state"><span class="dot dot-gray" id="claude-dot"></span><span class="panel-value" id="claude-text" role="status" aria-live="polite">Paused</span></div>
+          </div>
+        </div>
+        <button class="toggle" id="claude-toggle" type="button" role="switch" aria-label="Enable Claude Code and Claude Desktop" aria-checked="false" onclick="toggleClaude()"><span class="knob"></span></button>
+      </div>
+      <div class="panel-row" id="grok-row">
+        <div class="panel-row-left">
+          <button class="bridge-logo grok" id="grok-launch" type="button" onclick="openGrokDesktop()" aria-label="Open Grok" title="Open Grok" aria-busy="false" disabled><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815"></path></svg></button>
+          <span class="launch-feedback" id="grok-launch-feedback" role="status" aria-live="polite"></span>
+          <div><span class="panel-label">Grok</span>
+            <div class="service-state"><span class="dot dot-gray" id="grok-dot"></span><span class="panel-value" id="grok-text" role="status" aria-live="polite">Unavailable</span></div>
+          </div>
+        </div>
+        <button class="toggle" id="grok-toggle" type="button" role="switch" aria-label="Enable Grok" aria-checked="false" onclick="toggleGrok()"><span class="knob"></span></button>
+      </div>
+    </div>
   <section class="today-card" id="today-card" aria-label="Today's usage">
     <div class="today-head"><span id="today-title">Today’s usage</span><span id="today-sync" role="status" aria-live="polite">Waiting for report</span></div>
     <div class="today-numbers"><strong id="today-used">—</strong><span id="today-limit">/ —</span></div>
@@ -207,6 +242,8 @@
 
 <script>
 let activeView=null,bridgeActionError=null,bridgeActionBusy=false,bridgeEffectiveActive=false;
+const serviceNames=['codex','claude','grok'];
+let serviceAccess={codex:true,claude:false,grok:false},claudeActionError=null,grokActionError=null;
 let statusEpoch=0,statusRequest=null;
 function show(v){
   activeView=v;
@@ -226,8 +263,7 @@ function setToggle(prefix,on,active=on){
   d.className=active?'dot dot-green dot-pulse':'dot dot-gray';
   s.textContent=active?'Active':on?'Verification paused':'Paused';
   t.setAttribute('aria-checked',String(on));
-  if(prefix==='codex')bridgeEffectiveActive=active;
-  syncAnim();
+  document.getElementById(prefix+'-launch').setAttribute('data-service-enabled',String(on));
 }
 // The knob records the user's choice; activity indicators require verified access.
 function syncAnim(){
@@ -236,9 +272,12 @@ function syncAnim(){
 }
 function setBridgeBusy(busy){
   bridgeActionBusy=busy;
-  const toggle=document.getElementById('codex-toggle');
-  toggle.setAttribute('aria-disabled',String(busy));
-  toggle.setAttribute('aria-busy',String(busy));
+  for(const app of serviceNames){
+    const toggle=document.getElementById(app+'-toggle');
+    toggle.disabled=busy||!serviceAccess[app];
+    toggle.setAttribute('aria-disabled',String(toggle.disabled));
+    toggle.setAttribute('aria-busy',String(busy));
+  }
 }
 function beginBridgeMutation(){statusEpoch++;setBridgeBusy(true);}
 // Reuse a pending poll and discard responses issued before a user mutation.
@@ -298,6 +337,15 @@ const TOKEN_ERRS={
   device_helper_missing:"Device verification is not installed. Please contact the administrator.",
   codex_environment_unavailable:"Windows couldn't configure Codex. Please try connecting again.",
   codex_configuration_unavailable:"Couldn't configure Codex. Make sure its settings are writable, then try again.",
+  claude_configuration_unavailable:"Couldn't configure Claude. Check its settings and try again.",
+  claude_models_unavailable:"Couldn't load compatible models for Claude from this account. Try again or contact the administrator.",
+  claude_configuration_conflict:"Another local app manages Claude's connection. Pause it before enabling Claude here.",
+  claude_gateway_unavailable:"Couldn't start the local Claude service. Please try again.",
+  grok_configuration_unavailable:"Couldn't configure Grok. Check its settings and try again.",
+  grok_gateway_unavailable:"Couldn't start the local Grok service. Please try again.",
+  grok_models_unavailable:"This account has no compatible Grok models.",
+  no_grok_models:"This account has no compatible Grok models.",
+  grok_profile_conflict:"The Grok profile needs attention. Please contact support.",
   device_store_locked:"Your system's secure storage is locked or unavailable. Sign in to your system account again, then retry.",
   device_key_missing:"This device's credentials are missing. Contact the administrator to reactivate.",
   platform_not_supported:"Device activation requires Windows or macOS.",
@@ -328,12 +376,16 @@ async function submitToken(){
 
   resetTokenForm();
   bridgeActionError=null;
+  claudeActionError=null;
+  grokActionError=null;
   show('connected');
   await refreshStatus().catch(()=>{});
   setBridgeBusy(false);
 }
-let desktopLaunchSupported=false,desktopLaunchPending=false,desktopLaunchMessage='',desktopLaunchError=false,desktopLaunchFeedbackTimer=null;
+const launchSupport={codex:false,claude:false,grok:false};
+let currentLaunchNotice=null;
 const DESKTOP_LAUNCH_ERRORS={
+  __proto__:null,
   desktop_not_found:'Install the official Codex desktop app, then try again.',
   launch_failed:'Could not open Codex. Please try again.',
   launch_pending:'Codex has not finished opening. Check for a system prompt before trying again.',
@@ -342,54 +394,105 @@ const DESKTOP_LAUNCH_ERRORS={
   unsupported_platform:'Opening Codex from this icon is available on macOS and Windows.',
   bridge_not_ready:'Connect TokenX and enable the Codex bridge before opening Codex.'
 };
-function renderDesktopLaunch(){
-  const button=document.getElementById('codex-launch');
-  button.disabled=!desktopLaunchSupported||desktopLaunchPending;
-  button.setAttribute('aria-busy',String(desktopLaunchPending));
-  button.setAttribute('aria-label',desktopLaunchSupported?'Open Codex':'Codex');
-  button.title=desktopLaunchPending?'Opening Codex…':desktopLaunchMessage||(desktopLaunchSupported?'Open Codex':'OpenAI Codex');
-  button.classList.toggle('launch-error',desktopLaunchError);
+const CLAUDE_LAUNCH_ERRORS={
+  __proto__:null,
+  desktop_not_found:'Install Claude Desktop, then try again.',
+  launch_failed:'Could not open Claude. Please try again.',
+  launch_pending:'Claude is starting. Check for a system prompt.',
+  unsupported_platform:'Opening Claude is unavailable on this platform.',
+  bridge_not_ready:'Enable Claude in TokenX before opening it.'
+};
+const GROK_LAUNCH_ERRORS={
+  __proto__:null,
+  desktop_not_found:'Install Grok Desktop, then try again.',
+  launch_failed:'Could not open Grok. Please try again.',
+  launch_pending:'Grok is starting. Check for a system prompt.',
+  grok_other_profile_running:'Close the other Grok window, then try again.',
+  grok_profile_conflict:'The Grok profile needs attention. Please contact support.',
+  unsupported_platform:'Opening Grok is unavailable on this platform.',
+  no_grok_models:'This account has no available Grok models.',
+  bridge_not_ready:'Enable Grok in TokenX before opening it.'
+};
+function launchNotice(id,message='',failed=false){
+  document.getElementById(id+'-launch-feedback').textContent=message;
+  if(!message&&currentLaunchNotice!==id)return;
+  currentLaunchNotice=message?id:null;
+  const notice=document.getElementById('launch-notice');
+  notice.textContent=message;notice.hidden=!message;notice.classList.toggle('failed',failed);
+  document.getElementById('dashboard-description').hidden=!!message;
 }
-function setDesktopLaunchSupport(supported){
-  desktopLaunchSupported=supported===true;
-  renderDesktopLaunch();
-}
-function desktopLaunchFeedback(message,error=false){
-  if(desktopLaunchFeedbackTimer!==null)clearTimeout(desktopLaunchFeedbackTimer);
-  desktopLaunchMessage=message;desktopLaunchError=error;
-  document.getElementById('codex-launch-feedback').textContent=message;
-  renderDesktopLaunch();
-  desktopLaunchFeedbackTimer=setTimeout(()=>{
-    desktopLaunchFeedbackTimer=null;desktopLaunchMessage='';desktopLaunchError=false;
-    document.getElementById('codex-launch-feedback').textContent='';
-    renderDesktopLaunch();
-  },6000);
-}
-async function openCodexDesktop(){
-  if(!desktopLaunchSupported||desktopLaunchPending)return;
-  desktopLaunchPending=true;desktopLaunchError=false;renderDesktopLaunch();
-  try{
-    const response=await fetch('/api/codex/open',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-    const result=await response.json();
-    if(!response.ok||result?.ok!==true){
-      desktopLaunchFeedback(DESKTOP_LAUNCH_ERRORS[result?.error]||DESKTOP_LAUNCH_ERRORS.launch_failed,true);
-      return;
+function desktopShortcut(id,name,errors){
+  const button=document.getElementById(id+'-launch');
+  let enabled=false,pending=false,message='',failed=false,generation=0,timer=null;
+  function render(){
+    button.disabled=!enabled||pending;
+    button.setAttribute('aria-busy',String(pending));
+    button.setAttribute('aria-label',enabled?'Open '+name:name);
+    button.title=pending?'Opening '+name+'…':message||(enabled?'Open '+name:name);
+    button.classList.toggle('launch-error',failed);
+  }
+  function feedback(text='',error=false){
+    if(timer!==null){clearTimeout(timer);timer=null;}
+    message=text;failed=error;launchNotice(id,text,error);render();
+  }
+  return {
+    setEnabled(value){
+      const next=value===true;
+      if(enabled&&!next){generation++;feedback();}
+      enabled=next;render();
+    },
+    async open(){
+      if(!enabled||pending)return;
+      const version=generation,epoch=statusEpoch;
+      pending=true;feedback('Opening '+name+'…');
+      let text,error=false;
+      try{
+        const response=await fetch('/api/'+id+'/open',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        const result=await response.json();
+        error=!response.ok||result?.ok!==true;
+        text=error?(errors[result?.error]||errors.launch_failed):result.state==='already_running'?name+' is already running.':name+' opened.';
+      }catch(_){text='Could not reach TokenX. Please try again.';error=true;}
+      finally{
+        pending=false;
+        if(enabled&&version===generation&&epoch===statusEpoch&&currentLaunchNotice===id){
+          feedback(text,error);
+          if(!error)timer=setTimeout(()=>feedback(),6000);
+        }else{message='';failed=false;launchNotice(id);render();}
+      }
     }
-    desktopLaunchFeedback(result.state==='already_running'?'Codex is already running.':'Codex opened.');
-  }catch(_){desktopLaunchFeedback('Could not reach TokenX. Please try again.',true);}
-  finally{desktopLaunchPending=false;renderDesktopLaunch();}
+  };
 }
-async function toggleCodex(){
-  if(bridgeActionBusy)return;
-  const enabled=document.getElementById('codex-toggle').getAttribute('aria-checked')!=='true';
+const desktopShortcuts={
+  codex:desktopShortcut('codex','Codex',DESKTOP_LAUNCH_ERRORS),
+  claude:desktopShortcut('claude','Claude',CLAUDE_LAUNCH_ERRORS),
+  grok:desktopShortcut('grok','Grok',GROK_LAUNCH_ERRORS)
+};
+function renderDesktopLaunch(){
+  for(const app of serviceNames){
+    const ready=app!=='grok'||document.getElementById('grok-toggle').getAttribute('aria-checked')==='true';
+    desktopShortcuts[app].setEnabled(serviceAccess[app]&&launchSupport[app]&&ready);
+  }
+}
+function setDesktopLaunchSupport(supported){launchSupport.codex=supported===true;renderDesktopLaunch();}
+function openCodexDesktop(){return desktopShortcuts.codex.open();}
+function openClaudeDesktop(){return desktopShortcuts.claude.open();}
+function openGrokDesktop(){return desktopShortcuts.grok.open();}
+function toggleCodex(){return toggleBridge('codex');}
+function toggleClaude(){return toggleBridge('claude');}
+function toggleGrok(){return toggleBridge('grok');}
+async function toggleBridge(app){
+  if(!serviceNames.includes(app)||bridgeActionBusy||!serviceAccess[app])return;
+  const enabled=document.getElementById(app+'-toggle').getAttribute('aria-checked')!=='true';
   beginBridgeMutation();
+  const setError=reason=>{if(app==='claude')claudeActionError=reason;else if(app==='grok')grokActionError=reason;else bridgeActionError=reason;};
   try{
-    const r=await fetch('/api/codex/enabled',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})}),d=await r.json();
-    bridgeActionError=r.ok?null:d.error||'codex_configuration_unavailable';
+    const route=app==='codex'?'/api/codex/enabled':'/api/toggle-'+app;
+    const r=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})}),d=await r.json();
+    setError(r.ok?null:d.error||app+'_configuration_unavailable');
     await refreshStatus();
   }catch(_){
-    bridgeActionError='local_service_unavailable';
-    showBridgeError(bridgeActionError);
+    setError('local_service_unavailable');
+    showBridgeError('local_service_unavailable',app);
   }finally{setBridgeBusy(false);}
 }
 async function disconnect(){
@@ -398,9 +501,11 @@ async function disconnect(){
   try{
     const response=await fetch('/api/disconnect',{method:'POST'});
     if(!response.ok) return;
-    bridgeActionError=null;
+    bridgeActionError=null;claudeActionError=null;grokActionError=null;serviceAccess={codex:true,claude:false,grok:false};
     resetTokenForm();
-    setToggle('codex',false);
+    for(const app of serviceNames)setToggle(app,false);
+    renderDesktopLaunch();
+    bridgeEffectiveActive=false;syncAnim();
     show('idle');
     document.getElementById('token-input').focus();
   }catch(_){}finally{setBridgeBusy(false);}
@@ -418,30 +523,53 @@ function creditAmount(value){
   if(value>0&&value<.01)return '< 0.01';
   return value.toLocaleString('en-US',{maximumFractionDigits:2});
 }
-function showBridgeError(reason){
-  const status=document.getElementById('codex-text');
-  status.textContent=['codex_environment_unavailable','codex_configuration_unavailable'].includes(reason)?'Setup unavailable':'Connection error';
-  status.title=TOKEN_ERRS[reason]||TOKEN_ERRS.verification_unavailable;
+function showBridgeError(reason,app='codex'){
+  const status=document.getElementById(app+'-text');
+  status.textContent=reason==='local_service_unavailable'?'Connection error':'Setup unavailable';
+  status.title=TOKEN_ERRS[reason]||TOKEN_ERRS[app+'_configuration_unavailable']||TOKEN_ERRS.verification_unavailable;
   status.setAttribute('aria-label',status.textContent+'. '+status.title);
+}
+function renderBridgeState(app,enabled,active,data,exhausted,actionError){
+  setToggle(app,enabled,active);
+  const status=document.getElementById(app+'-text');
+  status.title='';status.removeAttribute('aria-label');
+  document.getElementById(app+'-row').classList.toggle('unavailable',!serviceAccess[app]);
+  if(!serviceAccess[app]){
+    status.textContent='Unavailable';
+    status.title='This service is not enabled for your activation code.';
+    return;
+  }
+  if(enabled&&!active){
+    const credit=data.quota?.mode==='credits';
+    status.textContent=exhausted?(credit?'Credit limit reached':'Daily limit reached'):credit&&data.quota.accountingBlocked?'Usage unavailable':'Verification paused';
+    const reason=data.pauseReason||(exhausted?(credit?'credit_limit_reached':'daily_limit_reached'):credit&&data.quota.accountingBlocked?'credit_usage_unavailable':data.authError||'verification_unavailable');
+    status.title=TOKEN_ERRS[reason]||TOKEN_ERRS.verification_unavailable;
+    status.setAttribute('aria-label',status.textContent+'. '+status.title);
+  }
+  if(actionError)showBridgeError(actionError,app);
 }
 function syncStatus(d){
   const u=d.usage,q=d.quota,credit=q?.mode==='credits';
   const limited=credit?Number.isFinite(q.creditLimit):Number.isFinite(u?.limitSeconds);
   const exhausted=credit?(q.exhausted||q.remainingCredits===0||d.pauseReason==='credit_limit_reached'):(d.pauseReason==='daily_limit_reached'||u?.quotaExhausted);
-  const requestedOn=!!d.codexEnabled;
-  const blocked=requestedOn&&(d.verified!==true||!!exhausted||credit&&q.accountingBlocked||d.effectiveActive===false),on=requestedOn&&!blocked;
-  if(on)bridgeActionError=null;
-  setToggle('codex',requestedOn,on);
-  const toggle=document.getElementById('codex-toggle');
-  toggle.setAttribute('aria-disabled',String(bridgeActionBusy));
-  const status=document.getElementById('codex-text');status.title='';status.removeAttribute('aria-label');
-  if(blocked){
-    status.textContent=exhausted?(credit?'Credit limit reached':'Daily limit reached'):credit&&q.accountingBlocked?'Usage unavailable':'Verification paused';
-    const reason=d.pauseReason||(exhausted?(credit?'credit_limit_reached':'daily_limit_reached'):credit&&q.accountingBlocked?'credit_usage_unavailable':d.authError||'verification_unavailable');
-    status.title=TOKEN_ERRS[reason]||TOKEN_ERRS.verification_unavailable;
-    status.setAttribute('aria-label',status.textContent+'. '+status.title);
-  }
-  if(bridgeActionError||(!d.codexEnabled&&d.authError))showBridgeError(bridgeActionError||d.authError);
+  serviceAccess=d.services==null?{codex:true,claude:false,grok:false}:{codex:d.services.codex===true,claude:d.services.claude===true,grok:d.services.grok===true};
+  setBridgeBusy(bridgeActionBusy);
+  const authorized=d.verified===true&&!exhausted&&!(credit&&q.accountingBlocked);
+  const codexOn=serviceAccess.codex&&d.codexEnabled===true,claudeOn=serviceAccess.claude&&d.claudeEnabled===true;
+  const codexActive=codexOn&&authorized&&d.effectiveActive!==false;
+  const claudeActive=claudeOn&&authorized&&d.claudeEffectiveActive===true;
+  const grokOn=serviceAccess.grok&&d.grokEnabled===true;
+  const grokActive=grokOn&&authorized&&d.grokEffectiveActive===true;
+  if(codexActive)bridgeActionError=null;
+  if(claudeActive)claudeActionError=null;
+  if(grokActive)grokActionError=null;
+  const codexSetupError=!codexOn&&['codex_environment_unavailable','codex_configuration_unavailable'].includes(d.authError)?d.authError:null;
+  renderBridgeState('codex',codexOn,codexActive,d,exhausted,bridgeActionError||codexSetupError);
+  renderBridgeState('claude',claudeOn,claudeActive,d,exhausted,claudeActionError||d.claudeError);
+  renderBridgeState('grok',grokOn,grokActive,d,exhausted,grokActionError||d.grokError);
+  renderDesktopLaunch();
+  const on=codexActive||claudeActive||grokActive;
+  bridgeEffectiveActive=on;syncAnim();
   const card=document.getElementById('today-card');
   card.classList.toggle('inactive',!on);card.classList.toggle('unlimited',!limited);
   card.setAttribute('aria-label',credit?'AI credit usage':"Today's usage");
@@ -459,8 +587,8 @@ function syncStatus(d){
   if(credit)reset.removeAttribute('aria-label');else reset.setAttribute('aria-label',reset.title);
   const sync=document.getElementById('today-sync'),ago=credit?q.lastSyncedAgoSeconds:u?.lastSyncedAgoSeconds;
   const syncError=credit?q.syncError||(!d.verified?d.aiCreditDiagnostics?.lastError:null):u?.syncError||d.usageDiagnostics?.lastError;
-  sync.textContent=!d.codexEnabled?(credit?'Paused':'Paused · not counting'):syncError?'Sync unavailable':credit&&d.aiCreditDiagnostics?.pendingRequests?'Syncing usage':!Number.isFinite(ago)?'Waiting for report':ago<60?'Synced just now':'Synced '+Math.floor(ago/60)+' min ago';
-  sync.title=syncError?'Usage report: '+syncError:credit?'Estimated from completed model requests; idle time does not consume credits.':'Counts while Codex is enabled, including idle time.';
+  sync.textContent=!codexOn&&!claudeOn&&!grokOn?(credit?'Paused':'Paused · not counting'):syncError?'Sync unavailable':credit&&d.aiCreditDiagnostics?.pendingRequests?'Syncing usage':!Number.isFinite(ago)?'Waiting for report':ago<60?'Synced just now':'Synced '+Math.floor(ago/60)+' min ago';
+  sync.title=syncError?'Usage report: '+syncError:credit?'Includes model requests from all enabled apps.':'Counts once per device while an app is enabled, including idle time.';
   const expiry=document.getElementById('plan-expires'),at=d.licenseExpiresAt;
   if(at===null){
     expiry.textContent='No expiration';expiry.removeAttribute('datetime');expiry.title='This plan has no expiration date.';
@@ -475,11 +603,16 @@ function syncStatus(d){
   }
 }
 function applyStatus(d){
+  launchSupport.claude=d.claudeDesktopLaunchSupported===true;
+  launchSupport.grok=d.grokDesktopLaunchSupported===true;
   setDesktopLaunchSupport(d.desktopLaunchSupported);
   window.tokenxCommunications?.status(d);
   if(d.connected){syncStatus(d);if(activeView!=='connected')show('connected');}
   else if(activeView!=='idle'){
-    setToggle('codex',false,false);
+    for(const app of serviceNames)setToggle(app,false,false);
+    serviceAccess={codex:true,claude:false,grok:false};claudeActionError=null;bridgeActionError=null;grokActionError=null;
+    renderDesktopLaunch();
+    bridgeEffectiveActive=false;syncAnim();
     resetTokenForm();show('idle');
     if(d.authError){document.getElementById('token-errmsg').textContent=TOKEN_ERRS[d.authError]||TOKEN_ERRS.verification_unavailable;document.getElementById('token-err').classList.add('show');}
   }
@@ -546,9 +679,10 @@ window.addEventListener('pagehide',function(e){if(e.persisted)return;try{navigat
     }
   }
   function size(){
-    var r=host.getBoundingClientRect(),dpr=Math.min(2,window.devicePixelRatio||1);
-    W=Math.max(1,Math.round(r.width));H=Math.max(1,Math.round(r.height));
-    cv.width=W*dpr;cv.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+    var r=cv.getBoundingClientRect(),dpr=Math.min(2,window.devicePixelRatio||1);
+    W=Math.max(1,r.width);H=Math.max(1,r.height);
+    cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
+    ctx.setTransform(cv.width/W,0,0,cv.height/H,0,0);
   }
   function isPaused(){return host.getAttribute('data-state')==='paused';}
   function paint(){
@@ -579,6 +713,19 @@ window.addEventListener('pagehide',function(e){if(e.persisted)return;try{navigat
     if(!raf){last=0;raf=requestAnimationFrame(loop);}
   }
   window.addEventListener('resize',function(){size();paint();},{passive:true});
+  if(window.ResizeObserver)new ResizeObserver(function(){size();paint();}).observe(cv);
+  function watchPixelRatio(){
+    if(!window.matchMedia)return;
+    var mq=matchMedia('(resolution: '+(window.devicePixelRatio||1)+'dppx)');
+    function changed(){
+      if(mq.removeEventListener)mq.removeEventListener('change',changed);
+      else if(mq.removeListener)mq.removeListener(changed);
+      size();paint();watchPixelRatio();
+    }
+    if(mq.addEventListener)mq.addEventListener('change',changed);
+    else if(mq.addListener)mq.addListener(changed);
+  }
+  watchPixelRatio();
   document.addEventListener('visibilitychange',sync);
   if(reduceMQ.addEventListener)reduceMQ.addEventListener('change',sync);
   // Driven by setToggle(): dim and freeze when Codex is paused.

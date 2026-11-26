@@ -1,4 +1,4 @@
-import pricing from '../../shared/ai-credit-pricing.json' with {type:'json'};
+import {loadCreditRates,resolveCreditRate} from './credit-rates.js';
 // One authoritative quota policy per activation code. Amounts are stored as
 // integer microcredits, separately from connected-time history.
 export class QuotaError extends Error {constructor(code,status=400){super(code);this.code=code;this.status=status;}}
@@ -35,13 +35,13 @@ export function dailyPeriod(row,t){
   return {start,end,minute,pendingResetTime:!applied&&pending!==null&&pending!==undefined?resetText(pending):null};
 }
 
-export const creditModelPriced=model=>typeof model==='string'&&Object.hasOwn(pricing.models,model);
+export async function creditModelPriced(model,env){return resolveCreditRate(model,await loadCreditRates(env))!==null;}
 export const quotaMode=row=>row.credit_limit_microcredits!=null?'credits':row.daily_limit_seconds!=null?'time':'none';
 export function quotaView(row,record,t){
   const period=dailyPeriod(row,t),mode=quotaMode(row),creditLimit=row.credit_limit_microcredits??null;
   const used=record?.microcredits||0,unpriced=record?.unpriced_requests||0;
   const lifetime=mode==='credits';
-  return {mode,scope:lifetime?'lifetime':mode==='time'?'daily':'none',settingsVersion:row.daily_settings_version||0,revision:(record?.priced_requests||0)+unpriced,
+  return {mode,scope:lifetime?'lifetime':mode==='time'?'daily':'none',settingsVersion:row.daily_settings_version||0,revision:(record?.priced_requests||0)+unpriced+(record?.reconciliation_revision||0),
     periodStart:lifetime?null:period.start,periodEnd:lifetime?null:period.end,resetTime:lifetime?null:resetText(period.minute),pendingResetTime:lifetime?null:period.pendingResetTime,nextResetAt:lifetime?null:period.end,
     creditLimit:creditLimit===null?null:creditLimit/1000000,usedCredits:used/1000000,
     remainingCredits:creditLimit===null?null:Math.max(0,creditLimit-used)/1000000,

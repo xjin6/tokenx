@@ -1,4 +1,4 @@
-import pricing from '../../shared/ai-credit-pricing.json' with {type:'json'};
+import {bundledCreditRates,loadCreditRates,resolveCreditRate} from './credit-rates.js';
 import {quotaSnapshot,quotaView} from './quota-policy.js';
 
 // These are estimates from client-reported counters, never GitHub's invoice.
@@ -8,11 +8,11 @@ export class CreditError extends Error {
 }
 const fail=(code,status)=>{throw new CreditError(code,status);};
 const DAY=86400,OFFSET=8*3600,MAX_TOKEN_COUNT=100000000;
-const FIELDS=['microcredits','priced_requests','unpriced_requests','incomplete_requests',
+const FIELDS=['microcredits','priced_requests','unpriced_requests','incomplete_requests','provisional_requests','provisional_microcredits',
   'input_tokens','output_tokens','cached_input_tokens','cache_write_tokens'];
 const TOKEN_FIELDS=['inputTokens','outputTokens','cachedInputTokens','cacheWriteTokens'];
 const RECORD_FIELDS=new Set(['model',...TOKEN_FIELDS,'completedAt']);
-export const CREDIT_PRICING_VERSION=pricing.version;
+export const CREDIT_PRICING_VERSION=bundledCreditRates.version;
 export const CREDIT_MAX_BODY=65536;
 export const CREDIT_MAX_RECORDS=50;
 export const CREDIT_MAX_AGE=30*DAY;
@@ -39,8 +39,8 @@ export function creditRecords(value,t){
   });
 }
 
-export function estimateCreditRecord(record){
-  const model=Object.hasOwn(pricing.models,record.model)?pricing.models[record.model]:null;
+function priceMeasurement(record, resolvedRate, pricing){
+  const model=resolvedRate?.rate;
   if(!model||record.inputTokens===null||record.outputTokens===null)return {microcredits:0,priced:false,incomplete:false};
   const rate=model.contextThreshold!==null&&record.inputTokens>model.contextThreshold?model.longContext:model.default;
   if(!rate)return {microcredits:0,priced:false,incomplete:false};
@@ -57,17 +57,24 @@ export function estimateCreditRecord(record){
   return {microcredits,priced:true,incomplete:record.cachedInputTokens===null||(rate.cacheWrite>0&&record.cacheWriteTokens===null)};
 }
 
+export function estimateCreditRecord(record,pricing=bundledCreditRates){
+  return priceMeasurement(record,resolveCreditRate(record.model,pricing),pricing);
+}
+
 function empty(){return Object.fromEntries(FIELDS.map(field=>[field,0]));}
-function add(target,record){
-  const price=estimateCreditRecord(record);
+function add(target,record,price,provisional){
   target.microcredits+=price.microcredits;
   target.priced_requests+=price.priced?1:0;
   target.unpriced_requests+=price.priced?0:1;
   target.incomplete_requests+=price.incomplete?1:0;
+  if(provisional){target.provisional_requests++;target.provisional_microcredits+=price.microcredits;}
   for(const [field,key] of [['input_tokens','inputTokens'],['output_tokens','outputTokens'],['cached_input_tokens','cachedInputTokens'],['cache_write_tokens','cacheWriteTokens']])target[field]+=record[key]??0;
 }
 export function creditSummary(row){
-  return {estimatedCredits:row?.priced_requests>0?row.microcredits/1000000:null,
+  const historical=row?.historical_microcredits??0,historicalRequests=row?.historical_estimated_requests??0;
+  return {estimatedCredits:row?.priced_requests>0||historicalRequests>0?((row?.microcredits??0)+historical)/1000000:null,
+    historicalEstimateCredits:historical/1000000,historicalEstimatedRequests:historicalRequests,
+    provisionalCredits:(row?.provisional_microcredits??0)/1000000,provisionalRequests:row?.provisional_requests??0,
     pricedRequests:row?.priced_requests||0,unpricedRequests:row?.unpriced_requests||0,
     incompleteRequests:row?.incomplete_requests||0,
     reportedRequests:(row?.priced_requests||0)+(row?.unpriced_requests||0),
@@ -89,8 +96,11 @@ const beijingCreditDate=t=>new Date((t+OFFSET)*1000).toISOString().slice(0,10);
 function combineCreditRows(rows){
   if(!rows.length)return null;
   const sum=empty();
+  sum.historical_microcredits=0;sum.historical_estimated_requests=0;
   for(const row of rows){
-    for(const field of FIELDS)sum[field]+=row[field];
+    for(const field of FIELDS)sum[field]+=row[field]??0;
+    sum.historical_microcredits+=row.historical_microcredits??0;
+    sum.historical_estimated_requests+=row.historical_estimated_requests??0;
     sum.first_reported_at=sum.first_reported_at===undefined?row.first_reported_at:Math.min(sum.first_reported_at,row.first_reported_at);
     sum.last_reported_at=sum.last_reported_at===undefined?row.last_reported_at:Math.max(sum.last_reported_at,row.last_reported_at);
     sum.pricing_version=sum.pricing_version===undefined?row.pricing_version:sum.pricing_version===row.pricing_version?sum.pricing_version:'mixed';
@@ -121,11 +131,14 @@ export async function creditHistory(env,row,days,t){
     range:creditSummary(combineCreditRows(records.results)),history,quota:quotaView(row,totals.results[0],t)};
 }
 const operationGuard='EXISTS(SELECT 1 FROM license_credit_batches WHERE license_id=? AND device_hash=? AND batch_id=? AND operation_id=?)';
-function summaryStatement(env,table,id,day,summary,t,identity,batchId,operation){
+// A refresh winning the race with an in-flight receipt or settlement makes
+// the write a no-op; a new attempt must resolve against the latest catalog.
+const catalogGuard='COALESCE((SELECT version FROM credit_rate_catalog WHERE id=1),?)=?';
+function summaryStatement(env,table,id,day,summary,t,identity,batchId,operation,version){
   const keys=day===null?['license_id']:['license_id','usage_date'];
   const values=day===null?[id]:[id,day];
   const fields=[...keys,...FIELDS,'first_reported_at','last_reported_at','pricing_version'];
-  values.push(...FIELDS.map(field=>summary[field]),t,t,CREDIT_PRICING_VERSION);
+  values.push(...FIELDS.map(field=>summary[field]),t,t,version);
   return env.DB.prepare(`INSERT INTO ${table} (${fields.join(',')})
     SELECT ${fields.map(()=>'?').join(',')} WHERE ${operationGuard}
     ON CONFLICT(${keys.join(',')}) DO UPDATE SET
@@ -135,30 +148,60 @@ function summaryStatement(env,table,id,day,summary,t,identity,batchId,operation)
     .bind(...values,identity.id,identity.device_hash,batchId,operation);
 }
 
+function summarizeBatch(records,pricing){
+  const total=empty(),days=new Map(),groups=new Map();
+  for(const record of records){
+    const rate=resolveCreditRate(record.model,pricing);
+    const price=priceMeasurement(record,rate,pricing);
+    const provisional=price.priced&&rate.kind==='proxy';
+    const day=beijingCreditDate(record.completedAt);
+    if(!days.has(day))days.set(day,empty());
+    add(total,record,price,provisional);
+    add(days.get(day),record,price,provisional);
+
+    // A later official price can settle both a comparable estimate and a
+    // previously unrecognized model. Missing primary measurements cannot be
+    // reconstructed by any price table.
+    if(rate?.kind==='official'||record.inputTokens===null||record.outputTokens===null||record.model==='unknown')continue;
+    const key=day+'/'+record.model;
+    if(!groups.has(key))groups.set(key,{day,model:record.model,reference:provisional?rate.model:null,
+      microcredits:0,incomplete:0,samples:[]});
+    const group=groups.get(key);
+    group.microcredits+=price.microcredits;
+    group.incomplete+=price.incomplete?1:0;
+    group.samples.push([record.inputTokens,record.outputTokens,record.cachedInputTokens,record.cacheWriteTokens]);
+  }
+  return {total,days,groups};
+}
+
+function pendingStatement(env,identity,batchId,operation,version,groups){
+  return env.DB.prepare(`INSERT INTO credit_repricing_groups
+    (license_id,operation_id,usage_date,model,reference_model,request_count,original_microcredits,original_incomplete,original_version,checked_version,samples)
+    SELECT ?,?,value->>'$.day',value->>'$.model',value->>'$.reference',json_array_length(value,'$.samples'),
+      value->>'$.microcredits',value->>'$.incomplete',?,?,value->'$.samples' FROM json_each(?) WHERE ${operationGuard}`)
+    .bind(identity.id,operation,version,version,JSON.stringify([...groups.values()]),identity.id,identity.device_hash,batchId,operation);
+}
+
 // The signature and current binding are verified by the route before this
 // function. The INSERT repeats the binding guard inside the transaction, so a
 // concurrent disable/replacement cannot slip a report into another generation.
 export async function recordCredits(env,identity,batchId,records,recordsHash,t){
   if(typeof batchId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(batchId))fail('invalid_credit_report');
-  const total=empty(),days=new Map();
-  for(const record of records){
-    add(total,record);
-    const day=new Date((record.completedAt+OFFSET)*1000).toISOString().slice(0,10);
-    if(!days.has(day))days.set(day,empty());
-    add(days.get(day),record);
-  }
   for(let attempt=0;attempt<6;attempt++){
-    const row=await env.DB.prepare('SELECT * FROM licenses WHERE id=?').bind(identity.id).first();
+    const [row,pricing]=await Promise.all([env.DB.prepare('SELECT * FROM licenses WHERE id=?').bind(identity.id).first(),loadCreditRates(env)]);
     if(!row||row.status==='replaced'||row.binding_version!==identity.binding_version)fail('authorization_changed',409);
+    const {total,days,groups}=summarizeBatch(records,pricing);
     const operation=crypto.randomUUID();
     const statements=[env.DB.prepare(`INSERT INTO license_credit_batches
         (license_id,device_hash,batch_id,records_hash,operation_id,pricing_version,received_at)
         SELECT id,?,?,?,?,?,? FROM licenses WHERE id=? AND binding_version=? AND daily_settings_version=? AND status!='replaced'
-          AND EXISTS(SELECT 1 FROM license_devices WHERE license_id=licenses.id AND device_hash=?)
+          AND EXISTS(SELECT 1 FROM license_devices WHERE license_id=licenses.id AND device_hash=?) AND ${catalogGuard}
         ON CONFLICT(license_id,device_hash,batch_id) DO NOTHING`)
-      .bind(identity.device_hash,batchId,recordsHash,operation,CREDIT_PRICING_VERSION,t,identity.id,identity.binding_version,row.daily_settings_version,identity.device_hash),
-      summaryStatement(env,'license_credit_totals',identity.id,null,total,t,identity,batchId,operation)];
-    for(const [day,summary] of days)statements.push(summaryStatement(env,'license_credit_days',identity.id,day,summary,t,identity,batchId,operation));
+      .bind(identity.device_hash,batchId,recordsHash,operation,pricing.version,t,identity.id,identity.binding_version,row.daily_settings_version,
+        identity.device_hash,bundledCreditRates.version,pricing.version),
+      summaryStatement(env,'license_credit_totals',identity.id,null,total,t,identity,batchId,operation,pricing.version)];
+    for(const [day,summary] of days)statements.push(summaryStatement(env,'license_credit_days',identity.id,day,summary,t,identity,batchId,operation,pricing.version));
+    if(groups.size)statements.push(pendingStatement(env,identity,batchId,operation,pricing.version,groups));
     // D1 batch is one transaction; all summaries share the receipt's unique
     // operation ID. A simultaneous duplicate performs zero counter updates.
     const results=await env.DB.batch(statements);
@@ -172,6 +215,41 @@ export async function recordCredits(env,identity,batchId,records,recordsHash,t){
       serverTime:t,creditQuotaProtocol:2,quota:await quotaSnapshot(env,current,t)};
   }
   fail('credit_report_busy',409);
+}
+
+// Scan one bounded page per invocation. Unresolved rows get the current
+// checked_version so they never starve a model whose official rate just landed.
+export async function reconcileCreditRates(env){
+  const pricing=await loadCreditRates(env);
+  // Two index seeks avoid paying to scan still-unpublished models every five
+  // minutes. Content-addressed catalog versions are not chronological.
+  const page=await env.DB.prepare(`SELECT id,model,samples FROM credit_repricing_groups
+    WHERE official_microcredits IS NULL AND checked_version<?
+    UNION ALL SELECT id,model,samples FROM credit_repricing_groups
+    WHERE official_microcredits IS NULL AND checked_version>? LIMIT 32`)
+    .bind(pricing.version,pricing.version).all();
+  if(!page.results.length)return {checked:0,settled:0};
+  const statements=[],skipped=[];
+  for(const group of page.results){
+    const rate=resolveCreditRate(group.model,pricing);
+    if(rate?.kind!=='official'){skipped.push(group.id);continue;}
+    let amount=0,incomplete=0;
+    for(const [inputTokens,outputTokens,cachedInputTokens,cacheWriteTokens] of JSON.parse(group.samples)){
+      const price=priceMeasurement({inputTokens,outputTokens,cachedInputTokens,cacheWriteTokens},rate,pricing);
+      if(!price.priced)fail('invalid_reconciliation',503);
+      amount+=price.microcredits;
+      incomplete+=price.incomplete?1:0;
+    }
+    statements.push(env.DB.prepare(`UPDATE credit_repricing_groups SET official_microcredits=?,official_incomplete=?,
+      official_model=?,checked_version=?,samples=NULL WHERE id=? AND official_microcredits IS NULL AND ${catalogGuard}`)
+      .bind(amount,incomplete,rate.model,pricing.version,group.id,bundledCreditRates.version,pricing.version));
+  }
+  const pricedStatements=statements.length;
+  if(skipped.length)statements.push(env.DB.prepare(`UPDATE credit_repricing_groups SET checked_version=?
+    WHERE id IN (SELECT value FROM json_each(?)) AND official_microcredits IS NULL AND checked_version<>? AND ${catalogGuard}`)
+    .bind(pricing.version,JSON.stringify(skipped),pricing.version,bundledCreditRates.version,pricing.version));
+  const results=await env.DB.batch(statements);
+  return {checked:page.results.length,settled:results.slice(0,pricedStatements).filter(result=>result.meta.changes>0).length};
 }
 
 export async function cleanupCredits(env,t){

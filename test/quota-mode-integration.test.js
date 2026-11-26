@@ -123,6 +123,81 @@ test('assigned credits remain exhausted across reset boundaries until the admini
   assert.equal(history.body.total.estimatedCredits, 10.5);
 });
 
+test('Codex and Claude share one license and credit ledger, and an Admin service edit gates the next Claude request',async t=>{
+  const http=require('node:http');
+  const {Readable,Writable}=require('node:stream');
+  const {createClaudeBridge}=require('../src/claude-bridge-lifecycle');
+  const {createClaudeSettings}=require('../src/claude-settings');
+  const f=await fixture(t);
+  const services=(codex,claude,expectedServicesVersion)=>f.api('/admin/api/licenses',{
+    action:'set-services',id:f.license.id,expectedServicesVersion,services:{codex,claude},
+  },true);
+  assert.equal((await services(true,true,0)).status,200);
+  const a=await f.make();
+  assert.deepEqual(a.client.serviceStatus(),{codex:true,claude:true,grok:false});
+  // This observer is the one attached to the Codex upstream reply.
+  await f.observe(a); // 1000 ordinary input, 100 output at the Astra rate = 1.5 credits
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'tokenx-services-'));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const settings=createClaudeSettings({home,env:{},platform:'linux'});
+  let sent=0;
+  const bridge=createClaudeBridge({
+    client:a.client,reporter:a.credits,settings,version:'2.4.3',
+    syncUsage:()=>a.usage.update(true),persist(){},
+    catalogToken:()=>a.client.token({service:'claude'}),modelToken:()=>a.client.token({service:'claude'}),
+    invalidateToken(){},isAuthFailure:()=>false,
+    fetchCatalog:async()=>[{id:'claude-sonnet-4.6',name:'Claude Sonnet 4.6',vendor:'Anthropic',
+      supported_endpoints:['/v1/messages'],capabilities:{type:'chat',supports:{streaming:true,tool_calls:true}}}],
+    request:async(options,receive)=>new Writable({write(chunk,encoding,done){
+      assert.equal(options.hostname,'api.githubcopilot.com');
+      assert.equal(options.headers.Authorization,'Bearer temporary-integration-fixture');
+      assert.equal(JSON.parse(chunk).model,'claude-sonnet-4.6');
+      sent++;done();
+    },final(done){
+      const upstream=Readable.from([Buffer.from(JSON.stringify({id:'fixture',role:'assistant',type:'message',model:'claude-sonnet-4.6',
+        content:[{type:'text',text:'ok'}],usage:{input_tokens:1000,output_tokens:100,cache_read_input_tokens:0,cache_creation_input_tokens:0}}))]);
+      upstream.statusCode=200;upstream.headers={'content-type':'application/json'};receive(upstream);done();
+    }}),
+  });
+  t.after(()=>bridge.stop());
+  await bridge.applyEnabled(true);
+  const cli=JSON.parse(fs.readFileSync(path.join(home,'.claude/settings.json'))).env;
+  function message(){
+    return new Promise((resolve,reject)=>{
+      const req=http.request(cli.ANTHROPIC_BASE_URL+'/v1/messages',{method:'POST',headers:{'content-type':'application/json',
+        Authorization:'Bearer '+cli.ANTHROPIC_AUTH_TOKEN}},res=>{
+        const parts=[];res.on('data',p=>parts.push(p));res.on('end',()=>resolve({status:res.statusCode,body:JSON.parse(Buffer.concat(parts))}));
+      });req.on('error',reject);req.end(JSON.stringify({model:'claude-sonnet-4.6',max_tokens:32,messages:[{role:'user',content:'hello'}]}));
+    });
+  }
+  const first=await message();assert.equal(first.status,200,JSON.stringify(first.body));
+  await a.credits.flush({force:true});await a.credits.settle();
+  const history=await f.api('/admin/api/upstream-check',{action:'license-credit-history',id:f.license.id,days:7},true);
+  assert.equal(history.body.total.pricedRequests,2);
+  assert.equal(history.body.quota.usedCredits,1.95);
+  assert.equal(history.body.quota.remainingCredits,8.05);
+  assert.equal((await services(true,false,1)).status,200);
+  const denied=await message();assert.equal(denied.status,403,JSON.stringify(denied));
+  assert.equal(sent,1);assert.equal(a.client.hasSession(),true);
+  await a.credits.beforeInference('gpt-6-astra','codex');
+  assert.deepEqual(a.client.serviceStatus(),{codex:true,claude:false,grok:false});
+  const grokGrant=await f.api('/admin/api/licenses',{action:'set-services',id:f.license.id,
+    expectedServicesVersion:2,services:{codex:true,claude:false,grok:true}},true);
+  assert.equal(grokGrant.status,200);
+  await f.status(a);
+  await a.credits.beforeInference('grok-4.7','grok');
+  const grokUsage=createUsageObserver({model:'grok-4.7',contentType:'application/json',clock:()=>f.now,
+    onUsage:record=>a.credits.record(a.credits.capture(),record)});
+  grokUsage.write(Buffer.from(JSON.stringify({model:'grok-4.7',usage:{input_tokens:1000,output_tokens:100,
+    input_tokens_details:{cached_tokens:0,cache_write_tokens:0}}})));
+  grokUsage.finish();
+  await a.credits.flush({force:true});await a.credits.settle();
+  const combined=await f.api('/admin/api/upstream-check',{action:'license-credit-history',id:f.license.id,days:7},true);
+  assert.equal(combined.body.total.pricedRequests,3);
+  assert.equal(combined.body.quota.usedCredits,2.21);
+  assert.equal(combined.body.quota.remainingCredits,7.79);
+});
+
 test('exclusive mode switches and limit changes retain measured use instead of resetting the budget', async t => {
   const f = await fixture(t), a = await f.make(); await f.observe(a, { count: 2 });
   await f.policy('none', null); assert.equal((await f.status(a)).quota.mode, 'none');

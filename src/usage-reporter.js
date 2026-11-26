@@ -23,7 +23,8 @@ class UsageReporter {
       reporting: !!this.run?.started };
   }
   enqueue(run, event, { resumeOnAllowance = false } = {}) {
-    const snapshot = { session: this.client.session?.session, licenseId: this.client.session?.licenseId, generation: this.client.generation };
+    const snapshot = { session: this.client.session?.session, licenseId: this.client.session?.licenseId,
+      generation: this.client.generation, serviceProtocol: this.client.session?.serviceProtocol };
     const protocol = run.protocol;
     // V1 remains compatible with an older unlimited server. V2 never sends it.
     const sentAt = protocol === 1 ? (this.sentAt = Math.max(Math.floor(Date.now() / 1000), this.sentAt + 1)) : null;
@@ -33,12 +34,15 @@ class UsageReporter {
       // deduplication recovers a lost ACK without reserving a second interval.
       const message = protocol === 2 && run.pending && event !== 'stop' && event !== 'status'
         ? run.pending : JSON.stringify({ domain: 'tokenx-usage-v' + protocol, session: snapshot.session,
-          runId: run.id, sequence: ++run.sequence, event, ...(protocol === 1 ? { sentAt } : { creditQuotaProtocol: 2 }) });
+          runId: run.id, sequence: ++run.sequence, event, ...(protocol === 1 ? { sentAt } : {
+            creditQuotaProtocol: 2, ...(snapshot.serviceProtocol ? { serviceProtocol: snapshot.serviceProtocol } : {}),
+          }) });
       if (protocol === 2 && event !== 'status') run.pending = message;
       const actualEvent = JSON.parse(message).event;
       this.lastEvent = actualEvent;
       const requestStarted = this.clock();
-      const result = await this.client.request('/v1/usage', { message, signature: this.device.sign(message) });
+      const result = await this.client.request('/v1/usage', { message, signature: this.device.sign(message) },
+        { ...snapshot, serviceProtocol: JSON.parse(message).serviceProtocol });
       if (result.ok !== true) throw Object.assign(Error('invalid_usage_response'), { code: 'invalid_usage_response' });
       run.pending = null;
       if (actualEvent !== 'status') run.started = actualEvent !== 'stop';
@@ -74,6 +78,9 @@ class UsageReporter {
       this.failures = 0; this.lastError = null; this.lastSuccessAt = this.clock();
     };
     this.queue = this.queue.then(work).catch(error => {
+      // An earlier device session's loss/denial cannot reschedule a new
+      // session's heartbeats or propagate revocation through its callback.
+      if (this.client.generation !== snapshot.generation || this.client.session?.licenseId !== snapshot.licenseId) return;
       const code = error.code || 'usage_unavailable';
       this.lastError = code; this.failures++;
       // A failed v2 start retains its run/sequence for a safe retry. V1 servers
@@ -81,7 +88,7 @@ class UsageReporter {
       if ((protocol === 1 && !run.started || code === 'usage_run_closed') && this.run === run) this.run = null;
       const backoff = protocol === 2 ? Math.min(60, 5 * 2 ** Math.min(this.failures - 1, 4)) : REPORT_INTERVAL;
       this.nextReport = this.clock() + backoff; this.nextStatus = this.clock() + backoff;
-      if (this.client.session?.licenseId === snapshot.licenseId && this.client.generation === snapshot.generation) this.client.usageFailed?.(code);
+      this.client.usageFailed?.(code);
       this.onError(code);
     });
     return this.queue;

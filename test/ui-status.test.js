@@ -61,6 +61,93 @@ test('a failed Windows resume uses the existing status row and successful retry 
   assert.equal(page.element('codex-text').getAttribute('aria-label'), undefined);
 });
 
+test('Claude-only activity keeps shared usage live and explicit toggles preserve the Codex choice', async () => {
+  const data = { connected:true, verified:true, services:{codex:true,claude:true}, codexEnabled:false, effectiveActive:false,
+    claudeAvailable:true, claudeEnabled:false, claudeEffectiveActive:false,
+    quota:{mode:'time'}, usage:{tracked:true,limitSeconds:7200,remainingSeconds:6600,usedSeconds:600,lastSyncedAgoSeconds:4} };
+  const calls = [];
+  const page = ui(async (route,options) => {
+    if(route==='/api/status') return {ok:true,json:async()=>({...data})};
+    assert.equal(route,'/api/toggle-claude');const body=JSON.parse(options.body);calls.push(body);
+    data.claudeEnabled=body.enabled;data.claudeEffectiveActive=body.enabled;
+    return {ok:true,json:async()=>({ok:true,claudeEnabled:body.enabled})};
+  });
+  page.evaluate('applyStatus('+JSON.stringify(data)+')');
+  assert.equal(page.element('today-card').classList.contains('inactive'),true);
+  await page.evaluate('toggleClaude()');
+  assert.deepEqual(calls,[{enabled:true}]);
+  assert.equal(page.element('codex-toggle').getAttribute('aria-checked'),'false');
+  assert.equal(page.element('claude-text').textContent,'Active');
+  assert.equal(page.element('today-card').classList.contains('inactive'),false);
+  assert.equal(page.element('today-sync').textContent,'Synced just now');
+  await page.evaluate('toggleClaude()');
+  assert.deepEqual(calls,[{enabled:true},{enabled:false}]);
+  assert.equal(page.element('today-card').classList.contains('inactive'),true);
+});
+
+test('Claude availability and the common credit limit are reflected independently of the requested switches',async()=>{
+  const page=ui(()=>{throw Error('Unexpected request');});
+  page.evaluate('applyStatus({connected:true,verified:true,codexEnabled:true})');
+  assert.equal(page.element('claude-row').hidden,false);
+  assert.equal(page.element('claude-text').textContent,'Unavailable');
+  assert.equal(page.element('claude-toggle').disabled,true);
+  await page.evaluate('toggleClaude()');
+  page.evaluate(`applyStatus({connected:true, verified:false, codexEnabled:true, effectiveActive:false,
+    services:{codex:true,claude:true},claudeAvailable:true,claudeEnabled:true,claudeEffectiveActive:false,
+    quota:{mode:'credits',exhausted:true,remainingCredits:0,creditLimit:300,usedCredits:300}})`);
+  assert.equal(page.element('claude-row').hidden,false);
+  for(const app of ['codex','claude']){
+    assert.equal(page.element(app+'-text').textContent,'Credit limit reached');
+    assert.equal(page.element(app+'-toggle').getAttribute('aria-checked'),'true');
+  }
+  assert.equal(page.element('today-card').classList.contains('inactive'),true);
+});
+
+test('excluded services remain visible, disabled and unable to launch or toggle after a live change', async () => {
+  const calls=[],page=ui((route)=>{calls.push(route);throw Error('Unexpected request');});
+  const data={connected:true,verified:true,desktopLaunchSupported:true,claudeAvailable:true,codexEnabled:true,
+    effectiveActive:true,claudeEnabled:true,claudeEffectiveActive:true,grokEnabled:true,grokEffectiveActive:true,
+    claudeDesktopLaunchSupported:true,grokDesktopLaunchSupported:true,services:{codex:true,claude:true,grok:true}};
+  page.evaluate('applyStatus('+JSON.stringify(data)+')');
+  for(const service of ['codex','claude','grok']){
+    data.services[service]=false;
+    page.evaluate('applyStatus('+JSON.stringify(data)+')');
+    assert.equal(page.element(service+'-text').textContent,'Unavailable');
+    assert.equal(page.element(service+'-toggle').disabled,true);
+    assert.equal(page.element(service+'-toggle').getAttribute('aria-checked'),'false');
+    assert.equal(page.element(service+'-row').classList.contains('unavailable'),true);
+    await page.evaluate("toggleBridge('"+service+"')");
+  }
+  assert.equal(page.element('codex-launch').disabled,true);
+  assert.equal(page.element('claude-launch').disabled,true);
+  assert.equal(page.element('grok-launch').disabled,true);
+  await page.evaluate('openCodexDesktop()');
+  await page.evaluate('openClaudeDesktop()');
+  await page.evaluate('openGrokDesktop()');
+  assert.deepEqual(calls,[]);
+  assert.equal(page.element('today-card').classList.contains('inactive'),true);
+  assert.doesNotMatch(html,/Code &amp; Desktop/);
+});
+
+test('Grok-only activity uses the shared usage panel and its own explicit control',async()=>{
+  const calls=[],data={connected:true,verified:true,codexEnabled:false,claudeEnabled:false,grokEnabled:true,
+    effectiveActive:false,claudeEffectiveActive:false,grokEffectiveActive:true,services:{codex:false,claude:false,grok:true},
+    usage:{tracked:true,limitSeconds:7200,usedSeconds:900,remainingSeconds:6300,resetTime:'00:00',lastSyncedAgoSeconds:2}};
+  const page=ui(async(route,options)=>{
+    if(route==='/api/toggle-grok'){calls.push(JSON.parse(options.body));data.grokEnabled=false;data.grokEffectiveActive=false;}
+    return {ok:true,json:async()=>data};
+  });
+  page.evaluate('applyStatus('+JSON.stringify(data)+')');
+  assert.equal(page.element('grok-text').textContent,'Active');
+  assert.equal(page.element('codex-text').textContent,'Unavailable');
+  assert.equal(page.element('today-card').classList.contains('inactive'),false);
+  assert.equal(page.element('today-used').textContent,'15 min');
+  await page.evaluate('toggleGrok()');
+  assert.deepEqual(calls,[{enabled:false}]);
+  assert.equal(page.element('grok-text').textContent,'Paused');
+  assert.equal(page.element('today-sync').textContent,'Paused · not counting');
+});
+
 test('a restored paused configuration failure remains visible after a UI reload', () => {
   const page = ui(() => { throw new Error('Unexpected request'); });
   page.evaluate(`applyStatus({ connected: true, verified: true, codexEnabled: false,

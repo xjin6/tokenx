@@ -52,6 +52,46 @@ function creditResponse(overrides={}){
   return {ok:true,days:7,toDate:'2026-10-21',fromDate:'2026-10-15',total:summary(80),today:summary(12),range:summary(15),history,...overrides};
 }
 
+test('service drafts keep the opened revision and cannot update another selected account', async()=>{
+  const h=harness(),one={...row(),services:{codex:true,claude:false},servicesVersion:5};
+  h.open(one);
+  h.el('account-service-claude').checked=true;h.el('account-service-claude').onchange();
+  // A table refresh can merge a newer row while this user is editing.
+  h.run('dailyRow.servicesVersion=6;renderDaily()');
+  assert.equal(h.el('account-service-claude').checked,true);
+  let finish;h.setMutation(()=>new Promise(resolve=>{finish=resolve;}));
+  const pending=h.el('account-services').onsubmit({preventDefault(){}});
+  assert.deepEqual(JSON.parse(JSON.stringify(h.mutations[0])),['licenses',{action:'set-services',id:'one',services:{codex:true,claude:true,grok:false},expectedServicesVersion:5}]);
+  h.run('closeDaily()');h.open({...row('two'),services:{codex:false,claude:false},servicesVersion:12});
+  finish({services:{codex:true,claude:true,grok:false},servicesVersion:6});await pending;
+  assert.equal(h.el('account-no-services').hidden,false);
+  assert.equal(h.el('account-service-claude').checked,false);
+  assert.equal(h.el('account-service-codex').checked,false);
+  assert.equal(h.el('account-services-result').textContent,'');
+});
+
+test('replaced codes cannot save service entitlements', async()=>{
+  const h=harness();h.open({...row(),status:'replaced',services:{codex:true,claude:true}});
+  assert.equal(h.el('account-service-claude').disabled,true);
+  assert.equal(h.el('account-service-codex').disabled,true);
+  await h.el('account-services').onsubmit({preventDefault(){}});
+  assert.equal(h.mutations.length,0);
+});
+
+test('Grok can be assigned alone in account details and its saved state survives reopening',async()=>{
+  const h=harness(),account={...row(),services:{codex:false,claude:false,grok:false},servicesVersion:2};
+  h.open(account);
+  h.el('account-service-grok').checked=true;h.el('account-service-grok').onchange();
+  assert.equal(h.el('account-no-services').hidden,true);
+  h.setMutation(async()=>({services:{codex:false,claude:false,grok:true},servicesVersion:3}));
+  await h.el('account-services').onsubmit({preventDefault(){}});
+  assert.deepEqual(JSON.parse(JSON.stringify(h.mutations[0][1].services)),{codex:false,claude:false,grok:true});
+  h.run('closeDaily()');h.open(account);
+  assert.equal(h.el('account-service-grok').checked,true);
+  assert.equal(h.el('account-service-codex').checked,false);
+  assert.equal(h.el('account-service-claude').checked,false);
+});
+
 test('Time and AI credits cells open the same modal on their corresponding tab',async()=>{
   const h=harness();h.open(row());
   assert.equal(h.calls[0].action,'license-usage-history');assert.equal(h.el('usage-time-tab').getAttribute('aria-selected'),'true');

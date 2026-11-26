@@ -166,3 +166,38 @@ test('stale status replies cannot undo current launch support after a bridge mut
   assert.equal(page.element('codex-toggle').getAttribute('aria-checked'),'true');
   assert.equal(page.element('codex-text').textContent,'Active');
 });
+
+test('Claude and Grok shortcuts dispatch the appropriate app and preserve shared quota',async()=>{
+  for(const app of ['claude','grok']){
+    const calls=[];
+    const page=fixture(async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>({ok:true,state:'opened'})};});
+    page.run(`applyStatus({connected:true,verified:true,codexEnabled:false,claudeEnabled:true,grokEnabled:true,
+      claudeEffectiveActive:true,grokEffectiveActive:true,claudeDesktopLaunchSupported:true,grokDesktopLaunchSupported:true,
+      services:{codex:true,claude:true,grok:true},quota:{mode:'credits',creditLimit:300,usedCredits:78.3,remainingCredits:221.7}})`);
+    const before=page.element('today-used').textContent;
+    await page.run(app==='grok'?'openGrokDesktop()':'openClaudeDesktop()');
+    assert.equal(calls[0].url,'/api/'+app+'/open');
+    assert.equal(calls[0].options.body,'{}');
+    assert.equal(page.element('today-used').textContent,before);
+    assert.equal(page.element(app+'-toggle').getAttribute('aria-checked'),'true');
+    assert.match(page.element('launch-notice').textContent,/opened/);
+    assert.equal(page.element('dashboard-description').hidden,true);
+    page.expire();assert.equal(page.element('launch-notice').hidden,true);
+  }
+});
+
+test('a Grok shortcut waits for its profile-enabled state and discards a stale launch result',async()=>{
+  let complete;const calls=[];
+  const page=fixture((url)=>{calls.push(url);return new Promise(resolve=>{complete=resolve;});});
+  const status={connected:true,verified:true,grokEnabled:false,grokDesktopLaunchSupported:true,services:{codex:true,claude:false,grok:true}};
+  page.run('applyStatus('+JSON.stringify(status)+')');
+  await page.run('openGrokDesktop()');assert.equal(calls.length,0);
+  status.grokEnabled=true;status.grokEffectiveActive=true;page.run('applyStatus('+JSON.stringify(status)+')');
+  const pending=page.run('openGrokDesktop()');await page.run('openGrokDesktop()');
+  assert.equal(calls.length,1);
+  status.services.grok=false;page.run('applyStatus('+JSON.stringify(status)+')');
+  complete({ok:true,json:async()=>({ok:true,state:'opened'})});await pending;
+  assert.equal(page.element('grok-launch').disabled,true);
+  assert.equal(page.element('grok-text').textContent,'Unavailable');
+  assert.equal(page.element('launch-notice').hidden,true);
+});

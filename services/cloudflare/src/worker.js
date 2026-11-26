@@ -1,7 +1,9 @@
 import {CredentialError,sourceCredential} from './source-credentials.js';
 import {SourceError,sourceAction} from './source-admin.js';
 import {DailyError,dailySettings,dailyPeriod,resetText,dailySnapshot,dailySummaries,dailyHistory,dailyReport,setDailyLimit} from './daily-usage.js';
-import {CreditError,CREDIT_MAX_BODY,creditRecords,recordCredits,creditSummaries,creditHistory,cleanupCredits,creditModelPriced} from './ai-credits.js';
+import {CreditError,CREDIT_MAX_BODY,creditRecords,recordCredits,creditSummaries,creditHistory,cleanupCredits,creditModelPriced,reconcileCreditRates} from './ai-credits.js';
+import {checkGrantServices,checkUsageServices,hasInferenceServices,ServicePermissionError,serviceMask,serviceSnapshot,updateLicenseServices} from './license-services.js';
+import {refreshCreditRates} from './credit-rates.js';
 import {QuotaError,quotaMode,quotaSnapshot} from './quota-policy.js';
 import {SupportError,support,cleanupSupport} from './support.js';
 import {scheduleSupportEmail,flushSupportEmail,cleanupSupportEmail} from './support-email.js';
@@ -72,8 +74,9 @@ function allowed(row) {
   if(row.status!=='active')fail('license_disabled',403);
   if(row.expires_at!==null&&row.expires_at<=now())fail('license_expired',403);
 }
-async function session(env,row,deviceHash) {
-  const data=b64(utf8.encode(JSON.stringify({id:row.id,device:deviceHash,version:row.binding_version,exp:now()+90*86400})));
+async function session(env,row,deviceHash,serviceProtocol) {
+  const data=b64(utf8.encode(JSON.stringify({id:row.id,device:deviceHash,version:row.binding_version,exp:now()+90*86400,
+    ...([1,2].includes(serviceProtocol)?{serviceProtocol}:{})})));
   return data+'.'+await hmac(env.SESSION_SECRET,'session:'+data);
 }
 async function readSession(env,value) {
@@ -123,14 +126,16 @@ async function usageReport(request,env) {
     valid=await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,unb64(b.signature),utf8.encode(b.message));
   }catch {}
   if(!valid)fail('invalid_device_proof',401);
+  if(report.serviceProtocol!==undefined&&(![1,2].includes(report.serviceProtocol)||!v2||report.serviceProtocol!==s.serviceProtocol))fail('invalid_request');
+  checkUsageServices(row,s.serviceProtocol,report);
   if(quotaMode(row)==='credits'&&report.event!=='stop'){
     if(!v2||report.creditQuotaProtocol!==2)fail('authorization_changed',403);
-    if(report.model!==undefined&&!creditModelPriced(report.model))fail('model_pricing_unavailable',403);
+    if(report.model!==undefined&&!(await creditModelPriced(report.model,env)))fail('model_pricing_unavailable',403);
   }
   // A signed stop only releases unused time; it never grants model access.
-  if(report.event!=='stop')await licenseUpstream(env,row);
+  if(report.event!=='stop'&&hasInferenceServices(row,s.serviceProtocol??1))await licenseUpstream(env,row);
   const t=now();
-  if(v2)return json(await dailyReport(env,{...row,device_hash:s.device},report,t));
+  if(v2)return json(await dailyReport(env,{...row,device_hash:s.device,serviceProtocol:s.serviceProtocol},report,t));
   if(row.daily_limit_seconds!==null||row.device_limit>1||quotaMode(row)==='credits')fail('client_update_required',426);
   const previous=await env.DB.prepare('SELECT * FROM license_usage WHERE license_id=?').bind(row.id).first();
   const sameRun=previous&&previous.run_id===report.runId&&previous.binding_version===s.version;
@@ -147,24 +152,26 @@ async function usageReport(request,env) {
   const result=await env.DB.prepare(`INSERT INTO license_usage
     (license_id,total_seconds,last_seen_at,active,run_id,sequence,sent_at,binding_version)
     SELECT id,?,?,?,?,?,?,? FROM licenses WHERE id=? AND status='active' AND binding_version=?
-      AND device_hash=? AND device_limit=1 AND daily_limit_seconds IS NULL AND credit_limit_microcredits IS NULL AND (expires_at IS NULL OR expires_at>?)
+      AND services_version=? AND device_hash=? AND device_limit=1 AND daily_limit_seconds IS NULL AND credit_limit_microcredits IS NULL AND (expires_at IS NULL OR expires_at>?)
     ON CONFLICT(license_id) DO UPDATE SET total_seconds=license_usage.total_seconds+excluded.total_seconds,
       last_seen_at=excluded.last_seen_at,active=excluded.active,run_id=excluded.run_id,
       sequence=excluded.sequence,sent_at=excluded.sent_at,binding_version=excluded.binding_version
     WHERE license_usage.run_id=? AND license_usage.sequence=? AND license_usage.sent_at=?`)
     .bind(added,t,report.event==='stop'?0:1,report.runId,report.sequence,report.sentAt,s.version,
-      row.id,s.version,s.device,t,previous?.run_id||'',previous?.sequence||0,previous?.sent_at||0).run();
+      row.id,s.version,row.services_version,s.device,t,previous?.run_id||'',previous?.sequence||0,previous?.sent_at||0).run();
   if(result.meta.changes!==1)fail('authorization_changed',409);
   return json({ok:true,reportAfter:300});
 }
 async function challenge(request,env) {
   const b=await body(request);if(!['activate','renew'].includes(b.purpose))fail('invalid_request');
+  if(b.serviceProtocol!==undefined&&(![1,2].includes(b.serviceProtocol)||b.usageProtocol!==2))fail('invalid_request');
   const jwk=await publicKey(b.publicKey), hash=await digest(JSON.stringify(jwk));
   let row;
   if(b.purpose==='activate')row=await env.DB.prepare('SELECT * FROM licenses WHERE code_digest = ?').bind(await codeDigest(env,b.code)).first();
   else {const s=await readSession(env,b.session);row=await license(env,s.id);allowed(row);
     if(s.device!==hash||s.version!==row.binding_version)fail('device_mismatch',403);}
   allowed(row);
+  checkGrantServices(row,b.serviceProtocol,b.purpose);
   if(quotaMode(row)==='credits'&&(b.creditQuotaProtocol!==2||b.usageProtocol!==2))fail(b.purpose==='renew'?'authorization_changed':'client_update_required',b.purpose==='renew'?403:426);
   if((row.daily_limit_seconds!==null||row.device_limit>1)&&b.usageProtocol!==2)fail('client_update_required',426);
   const bound=await env.DB.prepare('SELECT device_hash FROM license_devices WHERE license_id=? AND device_hash=?').bind(row.id,hash).first();
@@ -180,7 +187,8 @@ async function challenge(request,env) {
     .bind(t,row.id,t-3,'active',row.binding_version).run();
   if(changed.meta.changes!==1)fail('retry_later',429);
   const id=random(), expires=t+90;
-  const message=JSON.stringify({domain:'tokenx-device-proof-v1',purpose:b.purpose,id,licenseId:row.id,deviceHash:hash,publicKey:jwk,version:row.binding_version,expires,force:b.force===true,usageProtocol:b.usageProtocol===2?2:1,creditQuotaProtocol:b.creditQuotaProtocol===2?2:0});
+  const message=JSON.stringify({domain:'tokenx-device-proof-v1',purpose:b.purpose,id,licenseId:row.id,deviceHash:hash,publicKey:jwk,version:row.binding_version,expires,force:b.force===true,usageProtocol:b.usageProtocol===2?2:1,creditQuotaProtocol:b.creditQuotaProtocol===2?2:0,
+    ...([1,2].includes(b.serviceProtocol)?{serviceProtocol:b.serviceProtocol}:{})});
   await env.DB.prepare('INSERT INTO challenges (id,payload,expires_at) VALUES (?,?,?)').bind(id,message,expires).run();
   return json({challengeId:id,message});
 }
@@ -239,32 +247,48 @@ async function prove(request,env,purpose) {
   let valid=false;try {valid=await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,unb64(b.signature),utf8.encode(challenge.payload));}catch{}
   if(!valid)fail('invalid_device_proof',401);
   const row=await license(env,p.licenseId);allowed(row);
+  checkGrantServices(row,p.serviceProtocol,purpose);
   if(quotaMode(row)==='credits'&&(p.creditQuotaProtocol!==2||p.usageProtocol!==2))fail(purpose==='renew'?'authorization_changed':'client_update_required',purpose==='renew'?403:426);
   if((row.daily_limit_seconds!==null||row.device_limit>1)&&p.usageProtocol!==2)fail('client_update_required',426);
   const results=await env.DB.batch([
     env.DB.prepare(`INSERT INTO license_devices(license_id,device_hash,device_key,created_at,last_verified_at)
       SELECT id,?,?,?,? FROM licenses WHERE id=? AND status='active' AND binding_version=? AND (expires_at IS NULL OR expires_at>?)
+      AND (? IN (1,2) OR (service_mask & 1)!=0)
       AND (EXISTS(SELECT 1 FROM license_devices WHERE license_id=licenses.id AND device_hash=?)
         OR (?='activate' AND (SELECT COUNT(*) FROM license_devices WHERE license_id=licenses.id)<device_limit))
       AND EXISTS(SELECT 1 FROM challenges WHERE id=? AND expires_at>?)
       ON CONFLICT(license_id,device_hash) DO UPDATE SET last_verified_at=excluded.last_verified_at`)
-      .bind(p.deviceHash,JSON.stringify(p.publicKey),now(),now(),p.licenseId,p.version,now(),p.deviceHash,purpose,b.challengeId,now()),
+      .bind(p.deviceHash,JSON.stringify(p.publicKey),now(),now(),p.licenseId,p.version,now(),p.serviceProtocol??0,p.deviceHash,purpose,b.challengeId,now()),
     env.DB.prepare(`UPDATE licenses SET device_key=COALESCE(device_key,?),device_hash=COALESCE(device_hash,?),last_verified_at=?,
       first_activated_at=COALESCE(first_activated_at,?) WHERE id=? AND changes()=1`)
       .bind(JSON.stringify(p.publicKey),p.deviceHash,now(),now(),p.licenseId),
     env.DB.prepare('DELETE FROM challenges WHERE id = ?').bind(b.challengeId)
   ]);
   if(results[0].meta.changes!==1||results[2].meta.changes!==1)fail('authorization_changed',403);
-  const token=await licenseUpstream(env,row);
+  const token=hasInferenceServices(row,p.serviceProtocol??1)?await licenseUpstream(env,row):null;
   const current=await license(env,p.licenseId);allowed(current);
+  checkGrantServices(current,p.serviceProtocol,purpose);
   if(quotaMode(current)==='credits'&&(p.creditQuotaProtocol!==2||p.usageProtocol!==2))fail('authorization_changed',403);
   if((current.daily_limit_seconds!==null||current.device_limit>1)&&p.usageProtocol!==2)fail('client_update_required',426);
   if(current.binding_version!==p.version||!await env.DB.prepare('SELECT device_hash FROM license_devices WHERE license_id=? AND device_hash=?').bind(current.id,p.deviceHash).first())fail('authorization_changed',403);
   if(current.source_id!==row.source_id)fail('source_switch_pending',503);
-  const leaseExpires=Math.min(now()+1200,token.expires_at,current.expires_at||Infinity);
+  const hasInferenceAccess=hasInferenceServices(current,p.serviceProtocol??1);
+  if(hasInferenceAccess&&!token)fail('retry_later',429);
+  const tokenExpires=hasInferenceAccess?token.expires_at:now()+1200;
+  const leaseExpires=Math.min(now()+1200,tokenExpires,current.expires_at||Infinity);
   const usage=p.usageProtocol===2?await dailySnapshot(env,current,now(),p.deviceHash):{serverTime:now(),quota:await quotaSnapshot(env,current,now())};
-  return json({...usage,ok:true,usageReporting:true,aiCreditsReporting:1,creditQuotaProtocol:2,codexProviderIds:CODEX_COMPATIBILITY_PROVIDER_IDS,licenseExpiresAt:current.expires_at,licenseId:current.id,session:await session(env,current,p.deviceHash),copilotToken:token.token,
-    tokenExpiresAt:token.expires_at,leaseExpiresAt:leaseExpires,renewAfter:Math.min(now()+870+Math.floor(Math.random()*30),leaseExpires-120)});
+  const signedSession=await session(env,current,p.deviceHash,p.serviceProtocol);
+  // A service/source may be removed while awaiting quota or signing the
+  // response. Recheck the grant snapshot just before credential release.
+  const confirmed=await license(env,p.licenseId);allowed(confirmed);
+  checkGrantServices(confirmed,p.serviceProtocol,purpose);
+  if(confirmed.binding_version!==p.version)fail('authorization_changed',403);
+  if(confirmed.source_id!==current.source_id)fail('source_switch_pending',503);
+  if(confirmed.services_version!==current.services_version||confirmed.daily_settings_version!==current.daily_settings_version||
+      confirmed.expires_at!==current.expires_at)fail('retry_later',429);
+  return json({...usage,ok:true,usageReporting:true,aiCreditsReporting:1,creditQuotaProtocol:2,codexProviderIds:CODEX_COMPATIBILITY_PROVIDER_IDS,licenseExpiresAt:current.expires_at,licenseId:current.id,session:signedSession,
+    ...serviceSnapshot(current,p.serviceProtocol??1),copilotToken:hasInferenceAccess?token.token:null,
+    tokenExpiresAt:tokenExpires,leaseExpiresAt:leaseExpires,renewAfter:Math.min(now()+870+Math.floor(Math.random()*30),leaseExpires-120)});
 }
 async function audit(env,action,id) {return env.DB.prepare('INSERT INTO admin_events(action,license_id,created_at) VALUES (?,?,?)').bind(action,id,now()).run();}
 function newCode() {return 'TX-'+Array.from(crypto.getRandomValues(new Uint8Array(20)),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase().match(/.{1,5}/g).join('-');}
@@ -288,7 +312,8 @@ async function codeCipher(env) {
 async function adminLicenseRows(env,rows) {
   const cipher=await codeCipher(env);
   return Promise.all(rows.map(async row=>{
-    const {code_ciphertext,...visible}=row;
+    const {code_ciphertext,service_mask,grok_enabled,services_version,...visible}=row;
+    Object.assign(visible,serviceSnapshot({service_mask,grok_enabled,services_version}));
     if(!code_ciphertext)return {...visible,code:null,codeAvailability:'legacy'};
     try {return {...visible,code:await cipher.decrypt(row.id,code_ciphertext),codeAvailability:'available'};}
     catch {return {...visible,code:null,codeAvailability:'unavailable'};}
@@ -297,6 +322,8 @@ async function adminLicenseRows(env,rows) {
 function deviceLimit(value=1){if(!Number.isSafeInteger(value)||value<1||value>100)fail('invalid_device_limit');return value;}
 async function newLicense(env,b) {
   if(typeof b.note!=='string'||b.note.length>200)fail('invalid_request');
+  const mask=serviceMask(b.services===undefined?{codex:true,claude:false}:b.services);
+  const grok=Number(b.services?.grok===true);
   const expires=b.expiresAt??null;
   if(expires!==null&&(!Number.isSafeInteger(expires)||expires<=now()))fail('invalid_expiry');
   const sourceId=b.sourceId||'default';
@@ -304,8 +331,8 @@ async function newLicense(env,b) {
   const code=newCode(),id=crypto.randomUUID();
   const daily=dailySettings(b),devices=deviceLimit(b.deviceLimit);
   const codeCiphertext=await (await codeCipher(env)).encrypt(id,code);
-  return {code,id,codeCiphertext,daily,devices,statement:env.DB.prepare('INSERT INTO licenses(id,code_digest,prefix,note,expires_at,source_id,created_at,code_ciphertext,daily_limit_seconds,credit_limit_microcredits,daily_reset_minute,device_limit) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')
-    .bind(id,await codeDigest(env,code),code.slice(0,8),b.note,expires,sourceId,now(),codeCiphertext,daily.limit,daily.creditLimit,daily.minute??0,devices)};
+  return {code,id,codeCiphertext,daily,devices,mask,grok,statement:env.DB.prepare('INSERT INTO licenses(id,code_digest,prefix,note,expires_at,source_id,created_at,code_ciphertext,daily_limit_seconds,credit_limit_microcredits,daily_reset_minute,device_limit,service_mask,grok_enabled) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(id,await codeDigest(env,code),code.slice(0,8),b.note,expires,sourceId,now(),codeCiphertext,daily.limit,daily.creditLimit,daily.minute??0,devices,mask,grok)};
 }
 async function admin(request,env,url) {
   const supplied=request.headers.get('Authorization')||'';
@@ -333,7 +360,7 @@ async function admin(request,env,url) {
       usage_desc:'COALESCE(u.total_seconds,0) DESC,l.id ASC'
     }[url.searchParams.get('sort')]||'l.created_at DESC,l.id ASC';
     const rows=await env.DB.prepare(`SELECT l.id,l.prefix,l.note,l.status,l.expires_at,l.source_id,l.device_hash,l.binding_version,l.created_at,l.last_verified_at,l.first_activated_at AS activated_at,l.code_ciphertext,
-      l.daily_limit_seconds,l.credit_limit_microcredits,l.daily_settings_version,l.daily_reset_minute,l.daily_pending_reset_minute,l.daily_reset_effective_at,l.daily_reset_anchor_at,
+      l.service_mask,l.grok_enabled,l.services_version,l.daily_limit_seconds,l.credit_limit_microcredits,l.daily_settings_version,l.daily_reset_minute,l.daily_pending_reset_minute,l.daily_reset_effective_at,l.daily_reset_anchor_at,
       (SELECT revision FROM admin_order_state WHERE id=1) AS order_revision,l.device_limit,l.sort_position,(SELECT COUNT(*) FROM license_devices d WHERE d.license_id=l.id) AS bound_devices,
       COALESCE(u.total_seconds,0) AS usage_seconds,u.last_seen_at AS usage_last_seen_at,
       CASE WHEN u.active=1 AND u.last_seen_at>=? AND u.binding_version=l.binding_version
@@ -358,6 +385,7 @@ async function admin(request,env,url) {
   if(request.method!=='POST')fail('not_found',404);
   const b=await body(request);
   if(url.pathname==='/admin/api/licenses') {
+    if(b.action==='set-services')return json(await updateLicenseServices(env,b,now()));
     if(b.action==='set-source'){
       if(typeof b.id!=='string'||!/^[a-f0-9-]{36}$/.test(b.id)||typeof b.sourceId!=='string'||!b.sourceId||b.sourceId.length>100
         ||typeof b.expectedSourceId!=='string'||!b.expectedSourceId||b.expectedSourceId.length>100)fail('invalid_request');
@@ -417,7 +445,7 @@ async function admin(request,env,url) {
     const records=[];for(let i=0;i<count;i++)records.push(await newLicense(env,{...b,note:count>1?`${b.note||''} ${i+1}`:b.note||''}));
     await env.DB.batch(records.map(r=>r.statement));
     await audit(env,'issue',records.map(r=>r.id).join(','));
-    return json({codes:records.map(({id,code})=>({id,code}))},201);
+    return json({codes:records.map(({id,code,mask,grok})=>({id,code,...serviceSnapshot({service_mask:mask,grok_enabled:grok,services_version:0})}))},201);
   }
   const savedCode=/^\/admin\/api\/licenses\/([a-f0-9-]{36})\/store-code$/.exec(url.pathname);
   if(savedCode){
@@ -446,18 +474,18 @@ async function admin(request,env,url) {
     if(row.status==='replaced')fail('already_replaced',409);
     if(action==='replace') {
       const expires=b.expiresAt===undefined?row.expires_at:b.expiresAt;
-      const fresh=await newLicense(env,{note:row.note,expiresAt:expires,sourceId:row.source_id,deviceLimit:row.device_limit,
+      const fresh=await newLicense(env,{note:row.note,expiresAt:expires,sourceId:row.source_id,deviceLimit:row.device_limit,services:serviceSnapshot(row).services,
         quotaMode:quotaMode(row),creditLimit:row.credit_limit_microcredits==null?null:row.credit_limit_microcredits/1000000,dailyLimit:row.daily_limit_seconds===null?null:row.daily_limit_seconds/60,resetTime:resetText(dailyPeriod(row,now()).minute)});
       // Guard replacement races with an insert trigger condition in the same transaction.
       const result=await env.DB.batch([
-        env.DB.prepare("UPDATE licenses SET status='replaced',binding_version=binding_version+1 WHERE id=? AND binding_version=? AND status != 'replaced'").bind(id,row.binding_version),
-        env.DB.prepare('INSERT INTO licenses(id,code_digest,prefix,note,expires_at,source_id,created_at,code_ciphertext,daily_limit_seconds,credit_limit_microcredits,daily_reset_minute,device_limit) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE changes() >= 1')
-          .bind(fresh.id,await codeDigest(env,fresh.code),fresh.code.slice(0,8),row.note,expires,row.source_id,now(),fresh.codeCiphertext,fresh.daily.limit,fresh.daily.creditLimit,fresh.daily.minute??0,fresh.devices)
+        env.DB.prepare("UPDATE licenses SET status='replaced',binding_version=binding_version+1 WHERE id=? AND binding_version=? AND services_version=? AND status != 'replaced'").bind(id,row.binding_version,row.services_version),
+        env.DB.prepare('INSERT INTO licenses(id,code_digest,prefix,note,expires_at,source_id,created_at,code_ciphertext,daily_limit_seconds,credit_limit_microcredits,daily_reset_minute,device_limit,service_mask,grok_enabled) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE changes() >= 1')
+          .bind(fresh.id,await codeDigest(env,fresh.code),fresh.code.slice(0,8),row.note,expires,row.source_id,now(),fresh.codeCiphertext,fresh.daily.limit,fresh.daily.creditLimit,fresh.daily.minute??0,fresh.devices,fresh.mask,fresh.grok)
       ]);
       // Replacement also revokes support sessions through a trigger; D1's
       // affected-row count includes those deletions.
       if(result[0].meta.changes<1)fail('authorization_changed',409);
-      await audit(env,'replace',id);return json({id:fresh.id,code:fresh.code});
+      await audit(env,'replace',id);return json({id:fresh.id,code:fresh.code,...serviceSnapshot({service_mask:fresh.mask,grok_enabled:fresh.grok,services_version:0})});
     }
     const result=await env.DB.prepare("UPDATE licenses SET status=?,binding_version=binding_version+1 WHERE id=? AND binding_version=? AND status != 'replaced'")
       .bind(action==='enable'?'active':'disabled',id,row.binding_version).run();
@@ -465,6 +493,16 @@ async function admin(request,env,url) {
     await audit(env,action,id);return json({ok:true});
   }
   if(url.pathname==='/admin/api/upstream-check') {
+    if(b.action==='refresh-credit-rates'){
+      try {
+        return json({ok:true,...await refreshCreditRates(env,{minAgeSeconds:86400})});
+      } catch(error) {
+        if(error.code==='credit_rate_refresh_failed'){
+          return json({ok:false,error:'credit_rate_refresh_failed',sources:error.diagnostics},503);
+        }
+        throw error;
+      }
+    }
     if(b.action==='license-usage-history'||b.action==='license-credit-history'){
       if(typeof b.id!=='string')fail('invalid_request');
       const row=await license(env,b.id);if(!row)fail('not_found',404);
@@ -495,7 +533,7 @@ export default {
         const path=adminPage?'/':supportPage?'/support':url.pathname;
         const response=await env.ASSETS.fetch(new Request(url.origin+path,request));
         const headers=new Headers(response.headers);headers.set('Cache-Control','no-store');headers.set('X-Frame-Options',supportPage?'SAMEORIGIN':'DENY');headers.set('Referrer-Policy','no-referrer');headers.set('X-Content-Type-Options','nosniff');
-        headers.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors "+(supportPage?"'self'":"'none'")+"; base-uri 'none'; form-action 'self'");
+        headers.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors "+(supportPage?"'self'":"'none'")+"; base-uri 'none'; form-action 'self'");
         return new Response(response.body,{status:response.status,headers});
       }
       required(env);
@@ -514,10 +552,25 @@ export default {
       if(url.pathname==='/v1/credits')return await creditReport(request,env);
       if(url.pathname==='/v1/inbox')return await clientInbox(request,env,{body,json,readSession,unb64});
       fail('not_found',404);
-    } catch(error) {const known=error instanceof ApiError||error instanceof CredentialError||error instanceof SourceError||error instanceof DailyError||error instanceof QuotaError||error instanceof CreditError||error instanceof SupportError||error instanceof InboxError||error instanceof ReleaseError;if(!known)console.error(JSON.stringify({event:'service_error',category:'unexpected'}));return json({ok:false,error:known?error.code:'service_unavailable',...(error instanceof SupportError?error.details:{})},known?error.status:503);}
+    } catch(error) {
+      if(error instanceof ServicePermissionError)return json({ok:false,error:error.code,...error.details},error.status);
+      const known=error instanceof ApiError||error instanceof CredentialError||error instanceof SourceError||error instanceof DailyError||error instanceof QuotaError||error instanceof CreditError||error instanceof SupportError||error instanceof InboxError||error instanceof ReleaseError;
+      if(!known)console.error(JSON.stringify({event:'service_error',category:'unexpected'}));
+      return json({ok:false,error:known?error.code:'service_unavailable',...(error instanceof SupportError?error.details:{})},known?error.status:503);
+    }
   },
   async scheduled(_event,env) {
-    if(_event.cron==='*/5 * * * *'){await flushSupportEmail(env);return;}
+    if(_event.cron==='*/5 * * * *'){
+      await Promise.all([flushSupportEmail(env),reconcileCreditRates(env)]);
+      return;
+    }
+    if(_event.cron==='17 * * * *'){
+      try {
+        await refreshCreditRates(env,{minAgeSeconds:86400});
+      } catch(error) {
+        console.error(JSON.stringify({event:'credit_price_refresh_failed',sources:error.diagnostics||[]}));
+      }
+    }
     await env.DB.prepare('DELETE FROM challenges WHERE expires_at <= ?').bind(now()).run();
     await env.DB.prepare('DELETE FROM admin_events WHERE created_at < ?').bind(now()-90*86400).run();
     await env.DB.prepare('DELETE FROM source_credential_cache WHERE updated_at<? AND lock_until<=?').bind(now()-30*86400,now()).run();

@@ -11,6 +11,7 @@ existing npm commands, build tooling and release procedures keep working.
 | `npm test` | Default client/service regression tests |
 | `npm run build:mac` | Stage outside OneDrive and build a verified Mac ZIP |
 | `npm run build:win` | Build the Windows EXE and matching ZIP on Windows x64 |
+| `npm run build:win -- --cross` | Package Windows on macOS using validated native-helper provenance and static artifact checks |
 | `npm run tools:prepare` / `npm run tools:path` | Prepare or locate build dependencies outside OneDrive |
 | `node scripts/check-client-branding.js` | Check the client source/asset allowlist and branding |
 | `npm run build:device` / `npm run test:device` | Build/check a native credential helper using disposable test identities |

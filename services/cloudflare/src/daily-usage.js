@@ -1,4 +1,5 @@
 import {resetText,dailyPeriod,quotaMode,quotaSnapshot,quotaSummaries,creditModelPriced} from './quota-policy.js';
+import {checkUsageServices,serviceSnapshot} from './license-services.js';
 // Server-authorized connected time. Finite limits reserve at most sixty seconds;
 // unlimited accounts retain a five-minute cadence to control database costs.
 // A received stop refunds the unused part. A missing stop cannot grant free time
@@ -42,7 +43,7 @@ async function response(env,row,ctx,t,runId){
   const deadline=usage.active&&(!runId||runId===ctx.state.runId)?ctx.state.leaseUntil:null;
   const limited=usage.limitSeconds!==null||quotaMode(row)==='credits';
   const interval=limited?50:290,grace=limited?5:10;
-  return {ok:true,usageProtocol:2,creditQuotaProtocol:2,serverTime:t,licenseExpiresAt:row.expires_at,quota:await quotaSnapshot(env,row,t),usage,quotaExhausted:usage.quotaExhausted,
+  return {ok:true,usageProtocol:2,creditQuotaProtocol:2,...serviceSnapshot(row,row.serviceProtocol??1),serverTime:t,licenseExpiresAt:row.expires_at,quota:await quotaSnapshot(env,row,t),usage,quotaExhausted:usage.quotaExhausted,
     usageLeaseExpiresAt:deadline,reportAfter:deadline?Math.max(1,Math.min(interval,deadline-t-grace)):interval};
 }
 export async function dailySnapshot(env,row,t,deviceHash){return response(env,row,await context(env,row,t,deviceHash),t);}
@@ -86,8 +87,8 @@ export async function dailyHistory(env,row,days,t,deviceHash){
 function guardStatement(env,row,ctx,next,op,t,authorized=true){
   return env.DB.prepare(`UPDATE license_daily_state SET state_json=?,revision=revision+1,operation_id=?
     WHERE license_id=? AND revision=? AND EXISTS(SELECT 1 FROM licenses WHERE id=?
-      AND daily_settings_version=? ${authorized?"AND status='active' AND binding_version=? AND (expires_at IS NULL OR expires_at>?) AND EXISTS(SELECT 1 FROM license_devices WHERE license_id=licenses.id AND device_hash=?)":''})`)
-    .bind(JSON.stringify(next),op,row.id,ctx.stored.revision,row.id,row.daily_settings_version,
+      AND daily_settings_version=? AND services_version=? ${authorized?"AND status='active' AND binding_version=? AND (expires_at IS NULL OR expires_at>?) AND EXISTS(SELECT 1 FROM license_devices WHERE license_id=licenses.id AND device_hash=?)":''})`)
+    .bind(JSON.stringify(next),op,row.id,ctx.stored.revision,row.id,row.daily_settings_version,row.services_version,
       ...(authorized?[row.binding_version,t,ctx.deviceHash]:[]));
 }
 const operationGuard='EXISTS(SELECT 1 FROM license_daily_state WHERE license_id=? AND operation_id=?)';
@@ -110,13 +111,24 @@ export async function dailyReport(env,identity,report,t){
   for(let attempt=0;attempt<6;attempt++){
     const row=await env.DB.prepare('SELECT * FROM licenses WHERE id=?').bind(identity.id).first();
     authorized(row,identity.binding_version,t);
+    row.serviceProtocol=identity.serviceProtocol??1;
+    checkUsageServices(row,identity.serviceProtocol,report);
     if(!await env.DB.prepare('SELECT device_hash FROM license_devices WHERE license_id=? AND device_hash=?').bind(row.id,identity.device_hash).first())fail('device_mismatch',403);
     const ctx=await context(env,row,t,identity.device_hash);
     if(quotaMode(row)==='credits'&&report.event!=='stop'){
       if(report.creditQuotaProtocol!==2)fail('authorization_changed',403);
-      if(report.model!==undefined&&!creditModelPriced(report.model))fail('model_pricing_unavailable',403);
+      if(report.model!==undefined&&!(await creditModelPriced(report.model,env)))fail('model_pricing_unavailable',403);
     }
-    if(report.event==='status')return report.days?dailyHistory(env,row,report.days,t,identity.device_hash):response(env,row,ctx,t);
+    if(report.event==='status'){
+      const out=await (report.days?dailyHistory(env,row,report.days,t,identity.device_hash):response(env,row,ctx,t));
+      if(report.service!==undefined){
+        const confirmed=await env.DB.prepare('SELECT * FROM licenses WHERE id=?').bind(row.id).first();
+        authorized(confirmed,identity.binding_version,t);
+        checkUsageServices(confirmed,identity.serviceProtocol,report);
+        if(confirmed.services_version!==row.services_version||confirmed.daily_settings_version!==row.daily_settings_version)continue;
+      }
+      return out;
+    }
     const same=ctx.state.runId===report.runId&&ctx.state.bindingVersion===row.binding_version;
     // The current run's sequence is already committed with its reservation.
     // Keep the run registry for starts/stops, avoiding one read and one write on

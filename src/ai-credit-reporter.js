@@ -167,8 +167,12 @@ class AiCreditReporter {
       || state.coverageGapAt !== null;
   }
   tick() { return this.flush(); }
-  async beforeInference(model) {
-    if (!this.client.isCreditLimited?.()) return;
+  async beforeInference(model, service = 'codex') {
+    if (!this.client.isCreditLimited?.()) {
+      await this.client.checkServiceAccess?.(service, model);
+      // A current service check can also switch from Time to Credits.
+      if (!this.client.isCreditLimited?.()) return;
+    }
     const identity = currentIdentity(this.client), generation = this.client.generation;
     const deny = () => { this.client.creditFailed?.('credit_usage_unavailable'); throw Object.assign(Error('credit_usage_unavailable'), { code: 'credit_usage_unavailable' }); };
     if (!identity) return deny();
@@ -176,13 +180,13 @@ class AiCreditReporter {
     await this.flush({ force: true });
     const current = currentIdentity(this.client);
     if (this.client.generation !== generation || current?.licenseId !== identity.licenseId || current?.deviceHash !== identity.deviceHash) throw Object.assign(Error('operation_cancelled'), { code: 'operation_cancelled' });
-    if (!this.client.isCreditLimited?.()) return;
+    if (!this.client.isCreditLimited?.()) return this.client.checkServiceAccess?.(service, model);
     const state = this.stateFor(identity);
     if (state.blocked || this.count(state) || !await this.persist(state)) return deny();
     // A total allowance has no reset boundary. A missing historical charge
     // cannot become free usage simply by waiting until the next day.
     if (state.coverageGapAt !== null) return deny();
-    await this.client.checkCreditAccess(model);
+    await this.client.checkCreditAccess(model, service);
     // A concurrent completion may have appeared while access was checked.
     // Drain it before forwarding another inference request.
     if (this.count(state)) {

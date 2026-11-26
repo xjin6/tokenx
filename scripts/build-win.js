@@ -8,8 +8,10 @@ const { spawnSync } = require('node:child_process');
 const { buildDeviceHelper } = require('./build-device-helper');
 const { setIcon } = require('./set-icon');
 const { ensureToolDependencies } = require('./tool-dependencies');
-const { CLIENT_ASSETS, copyClientAssets } = require('./client-assets');
+const { CLIENT_ASSETS, WINDOWS_HELPER_ASSET, copyClientAssets } = require('./client-assets');
 const { auditClientSource, auditClientArtifact } = require('./check-client-branding');
+const { NODE_VERSION, assertLocalDirectory, reuseVerifiedWindowsHelper, preserveNativeWindowsEvidence,
+  verifiedWindowsRuntime, verifyCrossPackage } = require('./windows-cross-build');
 
 const root = path.resolve(__dirname, '..');
 const buildInputs = [
@@ -17,6 +19,7 @@ const buildInputs = [
   'scripts/build-win.js', 'scripts/build-device-helper.js', 'scripts/set-icon.js',
   'scripts/tool-dependencies.js', 'scripts/archive-windows.ps1',
   'scripts/client-assets.js', 'scripts/check-client-branding.js',
+  'scripts/windows-cross-build.js',
 ];
 
 function inside(parent, child) {
@@ -99,12 +102,15 @@ function assertSourcesMatch(expected, actual) {
 }
 
 async function buildWindows() {
-  if (process.platform !== 'win32' || process.arch !== 'x64') {
+  const crossBuild = process.argv.includes('--cross');
+  if ((!crossBuild && (process.platform !== 'win32' || process.arch !== 'x64'))
+      || (crossBuild && process.platform !== 'darwin')) {
     throw new Error('Build this Windows x64 release on a Windows x64 host.');
   }
   const noPublish = process.argv.includes('--no-publish');
   auditClientSource(root);
   const tools = await ensureToolDependencies('build');
+  const runtime = crossBuild ? await verifiedWindowsRuntime(tools, root) : null;
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const version = manifest.version;
   const releaseDate = new Intl.DateTimeFormat('en-CA', {
@@ -115,7 +121,8 @@ async function buildWindows() {
   fs.mkdirSync(output, { recursive: true });
   fs.mkdirSync(dist, { recursive: true });
   // Build intermediates must not accumulate or sync through the repository.
-  const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'tokenx-windows-build-'));
+  const stagingRoot = assertLocalDirectory(os.tmpdir(), root);
+  const staging = fs.mkdtempSync(path.join(stagingRoot, 'tokenx-windows-build-'));
   const app = path.join(staging, 'app');
   const release = path.join(staging, 'TokenX-Windows-x64');
   fs.mkdirSync(app);
@@ -146,7 +153,10 @@ async function buildWindows() {
     name: manifest.name, version, bin: 'launcher.js', main: 'launcher.js', pkg: manifest.pkg,
   }, null, 2));
   console.log(`Building TokenX ${version} Windows x64 (${releaseDate})`);
-  buildDeviceHelper({ sourcePath: nativeSource, outputPath: path.join(app, 'assets', 'native', 'tokenx-device-key.exe') });
+  const helperOutput = path.join(app, WINDOWS_HELPER_ASSET);
+  const helperProvenance = crossBuild ? reuseVerifiedWindowsHelper({
+    ...preserveNativeWindowsEvidence(root, nativeSource), destination: helperOutput,
+  }) : (buildDeviceHelper({ sourcePath: nativeSource, outputPath: helperOutput }), null);
   const assetHashes = sourceFiles(path.join(app, 'assets'), 'assets');
   fs.writeFileSync(path.join(app, 'launcher.js'), `'use strict';
 // Verify the real bundled helper using disposable identities and an isolated
@@ -270,7 +280,7 @@ if (process.argv.includes('--self-test')) {
   const exe = path.join(release, 'tokenx.exe');
   const pkgCli = tools.resolve('@yao-pkg/pkg/lib-es5/bin.js');
   run(process.execPath, [
-    pkgCli, app, '--targets', 'node22-win-x64', '--output', exe,
+    pkgCli, app, '--targets', crossBuild ? 'node' + NODE_VERSION.slice(1) + '-win-x64' : 'node22-win-x64', '--output', exe,
     '--no-bytecode', '--public',
   ]);
   await setIcon(exe, path.join(app, 'assets', 'tokenx-icon.ico'), { version, tools });
@@ -280,33 +290,59 @@ if (process.argv.includes('--self-test')) {
   fs.writeFileSync(exe, pe);
   auditClientArtifact(exe);
 
-  console.log('Checking the lone executable, bundled helper extraction, device proof and encrypted storage...');
+  console.log(crossBuild
+    ? 'Checking all embedded source/assets and Windows PE structure; native self-test requires Windows.'
+    : 'Checking the lone executable, bundled helper extraction, device proof and encrypted storage...');
   const verification = path.join(staging, 'single-exe-verification');
   fs.mkdirSync(verification);
-  const loneExe = path.join(verification, 'tokenx.exe');
+  const loneExe = path.join(verification, crossBuild ? 'TokenX.exe' : 'tokenx.exe');
   fs.copyFileSync(exe, loneExe);
-  const check = run(loneExe, ['--self-test'], { cwd: verification, encoding: 'utf8', stdio: 'pipe', timeout: 120000 });
   let info;
-  try { info = JSON.parse(check.stdout); } catch { throw new Error('Packaged self-test returned invalid output'); }
-  if (!info.ok || info.version !== version || info.platform !== 'win32' || info.architecture !== 'x64'
-      || !info.singleExecutable || !info.deviceHelperBundled || !info.deviceProof || !info.secureSession
-      || !info.windowsNativeAccountAuth || !info.legacyAuthMigration || !info.desktopLaunchSupported
-      || !info.bundledAssetsVerified || !info.dailyUsageModule
-      || !info.clientInboxModule || !info.signedUpdaterModule || info.codexProvider !== 'tokenx'
-      || info.bundledAssetCount !== Object.keys(assetHashes).length
-      || fs.readdirSync(verification).length !== 1) {
-    throw new Error('Packaged self-test did not match the release');
+  if (crossBuild) {
+    const staticChecks = verifyCrossPackage(loneExe, app, sourceHashes, assetHashes, version);
+    if (sha256(runtime.path) !== runtime.sha256 || fs.readdirSync(verification).length !== 1) {
+      throw new Error('Cross-package verification inputs changed.');
+    }
+    info = { ok: true, version, releaseDate, platform: 'win32', architecture: 'x64', node: runtime.version,
+      crossBuild: true, nativeExecutableSelfTest: false, priorNativeHelperSelfTest: true,
+      helperSourceBuildVersion: helperProvenance.sourceBuildVersion, helperSha256: helperProvenance.sha256,
+      helperProvenance, runtime, deviceHelperBundled: true, singleExecutable: true, ...staticChecks };
+    console.log(JSON.stringify(info));
+  } else {
+    const check = run(loneExe, ['--self-test'], { cwd: verification, encoding: 'utf8', stdio: 'pipe', timeout: 120000 });
+    try { info = JSON.parse(check.stdout); } catch { throw new Error('Packaged self-test returned invalid output'); }
+    if (!info.ok || info.version !== version || info.platform !== 'win32' || info.architecture !== 'x64'
+        || !info.singleExecutable || !info.deviceHelperBundled || !info.deviceProof || !info.secureSession
+        || !info.windowsNativeAccountAuth || !info.legacyAuthMigration || !info.desktopLaunchSupported
+        || !info.bundledAssetsVerified || !info.dailyUsageModule
+        || !info.clientInboxModule || !info.signedUpdaterModule || info.codexProvider !== 'tokenx'
+        || info.bundledAssetCount !== Object.keys(assetHashes).length
+        || fs.readdirSync(verification).length !== 1) {
+      throw new Error('Packaged self-test did not match the release');
+    }
+    console.log(check.stdout.trim());
   }
-  console.log(check.stdout.trim());
   // The existing distribution ZIP must advance with the EXE. Archive only the
   // isolated, verified file; never sweep dist/ (which contains Mac artifacts).
   if (sha256(loneExe) !== sha256(exe)) throw new Error('Verified executable differs from the release.');
   const archive = path.join(release, 'TokenX_Windows.zip');
-  run(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
-    '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-    '-File', path.join(root, 'scripts', 'archive-windows.ps1'),
-    '-SourceDirectory', verification, '-DestinationPath', archive,
-  ]);
+  if (crossBuild) {
+    run('/usr/bin/zip', ['-j', '-X', '-9', archive, loneExe], { cwd: verification });
+    const names = run('/usr/bin/unzip', ['-Z1', archive], { encoding: 'utf8', stdio: 'pipe' }).stdout.trim().split(/\r?\n/);
+    if (names.length !== 1 || names[0] !== 'TokenX.exe') throw new Error('Windows ZIP must contain one root TokenX.exe.');
+    const extracted = run('/usr/bin/unzip', ['-p', archive, 'TokenX.exe'], {
+      encoding: null, stdio: 'pipe', maxBuffer: 128 * 1024 * 1024,
+    }).stdout;
+    if (crypto.createHash('sha256').update(extracted).digest('hex') !== sha256(exe)) {
+      throw new Error('Windows ZIP executable hash mismatch.');
+    }
+  } else {
+    run(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), [
+      '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', path.join(root, 'scripts', 'archive-windows.ps1'),
+      '-SourceDirectory', verification, '-DestinationPath', archive,
+    ]);
+  }
   const binaryHashes = Object.fromEntries(['tokenx.exe', 'TokenX_Windows.zip']
     .map(name => [name, sha256(path.join(release, name))]));
   const destination = noPublish ? release : dist;
@@ -323,11 +359,13 @@ if (process.argv.includes('--self-test')) {
     fs.copyFileSync(archive, path.join(dist, 'TokenX_Windows.zip'));
     archivedLegacyHelper = archiveLegacyHelper();
   }
-  fs.writeFileSync(path.join(output, 'last-windows-build.json'), JSON.stringify({
+  const buildRecord = JSON.stringify({
     ...info, published: !noPublish, destination,
     files: Object.keys(binaryHashes).map(name => path.join(destination, name)),
     staging: noPublish ? staging : null, archivedLegacyHelper, sources: sourceHashes, assets: assetHashes, binaries: binaryHashes,
-  }, null, 2) + '\n');
+  }, null, 2) + '\n';
+  if (crossBuild) fs.writeFileSync(path.join(output, 'last-windows-cross-build.json'), buildRecord);
+  if (!crossBuild || !noPublish) fs.writeFileSync(path.join(output, 'last-windows-build.json'), buildRecord);
   // --no-publish preserves the trial executables at the printed destination.
   if (!noPublish) removeBuildStaging(staging);
   console.log(`${noPublish ? 'Trial build (dist unchanged)' : 'Done'}: ${destination}`);

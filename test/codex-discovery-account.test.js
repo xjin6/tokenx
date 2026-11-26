@@ -30,7 +30,7 @@ test("late model discovery from a previous account cannot populate or clear the 
 
 test("late upstream tokens cannot overwrite a newer TokenX activation", async () => {
   let reply;
-  const licenseClient = { generation:1, isAuthorized:()=>true, tick:async()=>{},
+  const licenseClient = { generation:1, isAuthorized:()=>true, allowsService:()=>true, tick:async()=>{},
     token:()=>new Promise(resolve=>{reply=resolve;}), grant:{tokenExpiresAt:123} };
   const context = vm.createContext({ licenseClient,codexEnabled:true,syncUsage:async()=>{},copilotToken:'old-token',copilotTokenExpiry:123 });
   vm.runInContext(source.slice(source.indexOf('async function ensureCopilotToken()'),

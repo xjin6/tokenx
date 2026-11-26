@@ -12,7 +12,7 @@ Each activation code has one mode: **No limit**, **Time**, or **AI credits**. A 
 - Changing a credit cap preserves the stored Time reset schedule. Only a Time-mode reset edit changes that schedule. Credit mode has no reset controls or reset-request workflow in Support.
 - Calendar-day credit aggregates feed the 7/30-day history charts. They describe usage; they do not replenish allowance. The deprecated `license_credit_periods` table is retained for historical compatibility but is neither written nor used for enforcement.
 - Receipt deduplication, lifetime totals and calendar-day totals update atomically. Multiple devices share one total budget, with their consumption added together.
-- Credits are estimates using recorded model prices. Missing cache detail is priced approximately and marked incomplete. Missing core usage or unknown pricing blocks further credit-mode requests until accounting can be resolved; the problem does not disappear the next day. Increasing the cap cannot repair unknown usage. An unknown-price model is rejected before inference in credit mode.
+- Credit limits use official rates or provisional rates for recognizable models. When the exact rate becomes available, the signed difference updates used and remaining credits. A model without any usable reference is rejected at credit-mode preflight. Missing input/output data also leaves an accounting gap. The November historical correction is a separate Admin reporting estimate.
 
 ## Client and API contract
 

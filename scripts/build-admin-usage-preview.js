@@ -5,6 +5,7 @@ const root = path.resolve(__dirname, '..');
 const pub = path.join(root, 'services/cloudflare/public');
 const read = name => fs.readFileSync(path.join(pub, name), 'utf8');
 let html = read('index.html');
+html = html.replace(/<link\b[^>]*\brel="(?:apple-touch-icon|manifest)"[^>]*>/g, '');
 let js = read('admin.js');
 const css = read('admin.css');
 // Build the standalone Accounts mock first. The integrated review adds its own
@@ -36,6 +37,8 @@ function previewPeriod(resetTime='00:00'){
 }
 function previewDate(seconds){return new Date((seconds+8*3600)*1000).toISOString().slice(0,10);}
 function preparePreviewRow(row,options={}){
+ row.services??=options.services||{codex:true,claude:options.index===1,grok:options.index===1};
+ row.servicesVersion??=0;
  row.ai_credits??={estimatedCredits:null,pricedRequests:0,unpricedRequests:0,incompleteRequests:0,reportedRequests:0,inputTokens:0,outputTokens:0,cachedInputTokens:0,cacheWriteTokens:0,firstReportedAt:null,lastReportedAt:null,pricingVersion:'preview'};
  row.quota_mode=options.quotaMode||(options.dailyLimit!=null?'time':'none');row.credit_limit=row.quota_mode==='credits'?options.creditLimit??100:null;
  row.daily_limit_minutes=row.quota_mode==='time'?options.dailyLimit??120:null;row.daily_reset_time=options.resetTime||'00:00';row.daily_pending_reset_time=null;
@@ -114,6 +117,13 @@ async function api(route,body,method){
    return {models:['demo-model']};
  }
  if(route==='licenses'){
+   if(body.action==='set-services'){
+     const row=demoRecords.find(r=>r.id===body.id);
+     if(!row||row.status==='replaced')throw Error('Record unavailable');
+     if(body.expectedServicesVersion!==row.servicesVersion)throw Object.assign(Error('Services changed.'),{code:'services_changed'});
+     row.services={...body.services};row.servicesVersion++;
+     return {ok:true,id:row.id,services:{...row.services},servicesVersion:row.servicesVersion};
+   }
    if(body.action==='set-device-limit'){const row=demoRecords.find(r=>r.id===body.id);if(!row)throw Error('Record not found');if(!Number.isInteger(body.deviceLimit)||body.deviceLimit<Math.max(1,row.bound_devices||0)||body.deviceLimit>100)throw Error('Choose a valid device allowance, at least the linked count.');row.device_limit=body.deviceLimit;return {ok:true};}
    if(body.action==='reorder-users'){if(body.revision!==previewOrderRevision)throw Error('Order changed. Refresh and try again.');body.ids.forEach((id,i)=>{const row=demoRecords.find(r=>r.id===id);if(row)row.sort_position=i;});return {ok:true,orderRevision:++previewOrderRevision};}
 
@@ -130,7 +140,7 @@ async function api(route,body,method){
    if(body.action==='rename-user'){const row=demoRecords.find(r=>r.id===body.id);if(!row)throw Error('Record not found');row.note=body.note;return {ok:true};}
    const policy=previewQuotaPolicy(body);const codes=[];for(let i=0;i<body.count;i++){
      const id='demo-'+crypto.randomUUID(),code='TX-DEMO-'+crypto.randomUUID().toUpperCase();
-     demoRecords.unshift(preparePreviewRow({id,code,device_limit:body.deviceLimit||1,bound_devices:0,sort_position:Math.min(0,...demoRecords.map(r=>r.sort_position))-1,prefix:'TX-DEMO',note:body.note||'Demo user',source_id:body.sourceId||'default',status:'active',device_hash:null,expires_at:body.expiresAt,created_at:previewNow+i,activated_at:null,last_verified_at:null,usage_tracked:0,usage_seconds:0,usage_last_seen_at:null,usage_online:0},{quotaMode:policy.mode,dailyLimit:policy.minutes,creditLimit:policy.credits,resetTime:body.resetTime}));previewOrderRevision++;codes.push({id,code});
+     demoRecords.unshift(preparePreviewRow({id,code,device_limit:body.deviceLimit||1,bound_devices:0,sort_position:Math.min(0,...demoRecords.map(r=>r.sort_position))-1,prefix:'TX-DEMO',note:body.note||'Demo user',source_id:body.sourceId||'default',status:'active',device_hash:null,expires_at:body.expiresAt,created_at:previewNow+i,activated_at:null,last_verified_at:null,usage_tracked:0,usage_seconds:0,usage_last_seen_at:null,usage_online:0},{quotaMode:policy.mode,dailyLimit:policy.minutes,creditLimit:policy.credits,resetTime:body.resetTime,services:body.services}));previewOrderRevision++;codes.push({id,code});
    }return {codes};
  }
  const [,id,operation]=route.split('/'),row=demoRecords.find(r=>r.id===id);
@@ -139,7 +149,7 @@ async function api(route,body,method){
  if(operation==='disable'||operation==='enable'){row.status=operation==='disable'?'disabled':'active';row.usage_online=0;}
  if(operation==='renew'){row.expires_at=body.expiresAt;updatePreviewQuota(row);}
  if(operation==='store-code')row.code=body.code;
- if(operation==='replace'){row.status='replaced';row.usage_online=0;return (await api('licenses',{note:row.note,count:1,expiresAt:row.expires_at,sourceId:row.source_id,deviceLimit:row.device_limit,quotaMode:row.quota_mode,dailyLimit:row.daily_limit_minutes,creditLimit:row.credit_limit,resetTime:row.daily_pending_reset_time||row.daily_reset_time})).codes[0];}
+ if(operation==='replace'){row.status='replaced';row.usage_online=0;return (await api('licenses',{note:row.note,count:1,expiresAt:row.expires_at,sourceId:row.source_id,deviceLimit:row.device_limit,quotaMode:row.quota_mode,dailyLimit:row.daily_limit_minutes,creditLimit:row.credit_limit,resetTime:row.daily_pending_reset_time||row.daily_reset_time,services:row.services})).codes[0];}
  return {ok:true};
 }
 `;
@@ -155,9 +165,11 @@ if (!adminStyle.test(html) || !adminScript.test(html)) throw Error('Cannot locat
 html = html.replace(adminStyle, () => '<style>'+css+'</style>').replace(adminScript, '');
 for (const [url, name] of [['/tokenx.svg','tokenx.svg'],['/tokenx-wordmark.svg','tokenx-wordmark.svg']]) {
   const data = 'data:image/svg+xml;base64,'+Buffer.from(read(name)).toString('base64');
-  html = html.split(url).join(data);
+  const references = html.match(new RegExp(url.replace(/\./g,'\\.')+'(?:\\?v=\\d+)?','g')) || [];
+  for (const reference of new Set(references)) html = html.split(reference).join(data);
 }
-html = html.replace('TokenX · Admin</title>', 'TokenX · Usage preview</title>');
+html = html.replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; connect-src \'none\'; base-uri \'none\'; form-action \'none\'">');
+html = html.replace('TokenX · Admin</title>', 'TokenX · Accounts preview</title>');
 html = html.replace('<p>Admin console</p>', '<p>Admin console · LOCAL PREVIEW</p>');
 html = html.replace('</body>', () => '<p class="preview-note" style="max-width:1280px;margin:0 auto;padding:0 20px 28px;color:#9493a8;font-size:11px">LOCAL PREVIEW · All accounts, credits and codes are simulated. Changes reset on reload.</p><script>'+js.replace(/<\/script/gi,'<\\/script')+'</script></body>');
 if (/<(?:script|iframe)\b[^>]*\bsrc\s*=|<link\b[^>]*\brel="stylesheet"/.test(html)) throw Error('Offline preview retained an external asset');

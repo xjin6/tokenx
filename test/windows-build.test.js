@@ -27,6 +27,7 @@ function sourceFixture(t) {
     'scripts/build-win.js', 'scripts/build-device-helper.js', 'scripts/set-icon.js',
     'scripts/tool-dependencies.js', 'scripts/archive-windows.ps1',
     'scripts/client-assets.js', 'scripts/check-client-branding.js',
+    'scripts/windows-cross-build.js',
     'src/usage-reporter.js', ...CLIENT_ASSETS,
   ]) {
     const filename = path.join(directory, name);
@@ -57,7 +58,7 @@ test('release provenance includes supporting build scripts but excludes other pl
   fs.mkdirSync(path.join(directory, 'dist'));
   fs.writeFileSync(path.join(directory, 'dist/TokenX_Mac.zip'), 'mac release');
   assert.doesNotThrow(() => assertSourcesMatch(before, releaseSources(directory)));
-  for (const name of ['build-device-helper.js', 'set-icon.js', 'tool-dependencies.js', 'archive-windows.ps1', 'client-assets.js', 'check-client-branding.js']) {
+  for (const name of ['build-device-helper.js', 'set-icon.js', 'tool-dependencies.js', 'archive-windows.ps1', 'client-assets.js', 'check-client-branding.js', 'windows-cross-build.js']) {
     const filename = path.join(directory, 'scripts', name);
     const source = fs.readFileSync(filename);
     fs.appendFileSync(filename, '\nchanged');

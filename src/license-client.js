@@ -5,9 +5,27 @@ const TERMINAL = new Set(['invalid_code', 'license_disabled', 'license_expired',
 const TRANSIENT = new Set(['verification_unavailable', 'verification_timeout', 'entry_upstream_unavailable', 'entry_upstream_timeout', 'entry_upstream_invalid_response', 'retry_later', 'source_switch_pending', 'upstream_busy', 'github_token_timeout', 'github_token_network_error']);
 const REQUEST_STARTED = Symbol('requestStarted');
 const REQUEST_USAGE_REVISION = Symbol('requestUsageRevision');
+const NO_SERVICES = Object.freeze({ codex: false, claude: false, grok: false });
+const LEGACY_SERVICES = Object.freeze({ codex: true, claude: false, grok: false });
+const serviceName = name => name === 'codex' || name === 'claude' || name === 'grok';
+const sameServices = (a, b) => a.codex === b.codex && a.claude === b.claude && a.grok === b.grok;
+const anyService = services => services.codex || services.claude || services.grok;
+function serviceSnapshot(response) {
+  if (!response || !['serviceProtocol', 'services', 'servicesVersion'].some(key => Object.hasOwn(response, key))) return null;
+  const { serviceProtocol, servicesVersion, services } = response;
+  const names = serviceProtocol === 2 ? ['codex','claude','grok'] : ['codex','claude'];
+  if (![1,2].includes(serviceProtocol) || !Number.isSafeInteger(servicesVersion) || servicesVersion < 0 ||
+      !services || typeof services !== 'object' || Array.isArray(services) ||
+      Object.keys(services).length !== names.length ||
+      names.some(name => !Object.hasOwn(services,name) || typeof services[name] !== 'boolean')) {
+    throw new LicenseError('invalid_service_policy');
+  }
+  return { version: servicesVersion, protocol: serviceProtocol,
+    services: Object.freeze({ codex: services.codex, claude: services.claude, grok: serviceProtocol === 2 && services.grok }) };
+}
 class LicenseError extends Error { constructor(code) { super(code); this.code = code; } }
 class LicenseClient {
-  constructor({ serviceUrl, previousServiceUrls = [], device, transport, onInvalid = () => {}, clock, monotonicClock, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+  constructor({ serviceUrl, previousServiceUrls = [], device, transport, onInvalid = () => {}, onServicesChanged = () => {}, clock, monotonicClock, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
     this.serviceUrl = serviceUrl; this.device = device; this.transport = transport; this.onInvalid = onInvalid;
     this.clock = clock || (() => Date.now() / 1000);
     this.monotonic = monotonicClock || clock || (() => performance.now() / 1000);
@@ -25,6 +43,62 @@ class LicenseClient {
     this.creditError = null;
     this.serverClockAnchor = null;
     this.timePolicyVersion = null;
+    this.onServicesChanged = onServicesChanged;
+    this.services = NO_SERVICES;
+    this.servicesVersion = null;
+    this.servicesProtocol = 0;
+    this.lastVersionedServices = null;
+  }
+  serviceStatus() { return this.hasSession() ? this.services : NO_SERVICES; }
+  allowsService(name) { return serviceName(name) && this.serviceStatus()[name]; }
+  updateServices(next) {
+    const previous = this.services;
+    this.services = next;
+    if (!sameServices(previous, next)) this.onServicesChanged(next, previous);
+  }
+  rejectServicePolicy() {
+    this.lastError = 'invalid_service_policy';
+    this.updateServices(NO_SERVICES);
+    throw new LicenseError('invalid_service_policy');
+  }
+  applyServices(snapshot) {
+    if (!snapshot) {
+      if (this.servicesVersion !== null || [1,2].includes(this.session?.serviceProtocol)) this.rejectServicePolicy();
+      this.updateServices(LEGACY_SERVICES);
+      return;
+    }
+    const { version, services, protocol } = snapshot;
+    if (protocol < this.servicesProtocol) return;
+    if (this.servicesVersion !== null && version < this.servicesVersion) return;
+    if (this.servicesVersion === version) {
+      const previous = this.lastVersionedServices;
+      if (previous.codex !== services.codex || previous.claude !== services.claude ||
+          (this.servicesProtocol === 2 && previous.grok !== services.grok)) this.rejectServicePolicy();
+    }
+    this.servicesVersion = version;
+    this.servicesProtocol = protocol;
+    this.lastVersionedServices = services;
+    if (this.grant) {
+      if (!anyService(services)) this.grant.copilotToken = null;
+      else if (!this.grant.copilotToken) this.renewDeadline = 0;
+    }
+    if (this.lastError === 'invalid_service_policy') this.lastError = null;
+    this.updateServices(services);
+  }
+  resetServices() {
+    this.servicesVersion = null;
+    this.servicesProtocol = 0;
+    this.lastVersionedServices = null;
+    this.updateServices(NO_SERVICES);
+  }
+  readServicePolicy(response, required) {
+    try {
+      const snapshot = serviceSnapshot(response);
+      if (required && !snapshot) throw new LicenseError('invalid_service_policy');
+      return snapshot;
+    } catch {
+      this.rejectServicePolicy();
+    }
   }
   configured() { try { const u = new URL(this.serviceUrl); return u.protocol === 'https:' && !u.username && !u.password && !u.search && !u.hash && u.pathname === '/'; } catch { return false; } }
   hasSession() { return !!this.session; }
@@ -33,6 +107,7 @@ class LicenseClient {
   isLimited() { return this.quota ? this.quota.mode !== 'none' : this.usage?.limitSeconds != null; }
   isAuthorized() {
     if (!this.hasAuthorization()) return false;
+    if (!anyService(this.services) || !this.grant.copilotToken) return false;
     if (this.isCreditLimited()) return this.creditDeadline > this.monotonic() && !this.creditError && !this.creditBlocked() && !this.creditReportingGuard?.();
     if (this.quota?.mode === 'none') return true;
     if (this.quota?.mode === 'time') return this.timePolicyVersion === this.quota.settingsVersion && this.usage?.limitSeconds != null && this.usageDeadline > this.monotonic();
@@ -68,15 +143,36 @@ class LicenseClient {
     const anchor = this.serverClockAnchor;
     return anchor ? anchor.server + Math.max(0, this.monotonic() - anchor.observed) : this.clock() - (this.clockSkewSeconds || 0);
   }
-  async request(route, body) {
+  async request(route, body, signedContext) {
     if (!this.configured()) throw new LicenseError('service_not_configured');
     const started = this.monotonic(), usageRevision = this.usageRevision;
+    // A reporter may enqueue a signed stop before disconnect but only send
+    // it after another account has connected. Attribute its ACK to the
+    // activation that signed the message, not the one dispatching the queue.
+    const generation = signedContext?.generation ?? this.generation;
+    const licenseId = signedContext?.licenseId ?? this.session?.licenseId;
+    const requestProtocol = signedContext ? signedContext.serviceProtocol || 0 : this.session?.serviceProtocol || 0;
     let response;
     try { response = await this.transport(this.serviceUrl.replace(/\/$/, '') + route, body); }
     catch (error) {
       // Keep the known timeout code for status diagnostics, never raw network
       // errors or response bodies. Existing retry/lease rules stay unchanged.
       throw new LicenseError(error?.code === 'verification_timeout' ? 'verification_timeout' : 'verification_unavailable');
+    }
+    if (route === '/v1/usage' && licenseId &&
+        (response.status === 200 && response.body?.ok || response.status === 403 && response.body?.error === 'service_not_enabled')) {
+      if (generation !== this.generation || licenseId !== this.session?.licenseId) throw new LicenseError('operation_cancelled');
+      // Handles signed status, heartbeat and denied preflight responses before
+      // reporters decide whether a stale run may update its time/credit ACK.
+      const required = [1,2].includes(requestProtocol) || this.servicesVersion !== null;
+      const snapshot = this.readServicePolicy(response.body, required || response.status === 403);
+      if (snapshot && requestProtocol && snapshot.protocol !== requestProtocol) this.rejectServicePolicy();
+      if (snapshot && !requestProtocol) {
+        // An old signed session can receive snapshots during server rollout.
+        // Renew its device proof before using a service-specific preflight.
+        this.renewDeadline = 0;
+        if (!snapshot.services.codex) this.updateServices(NO_SERVICES);
+      } else if (snapshot) this.applyServices(snapshot);
     }
     if (response.status !== 200 || !response.body?.ok && route !== '/v1/challenge') throw new LicenseError(response.body?.error || 'verification_unavailable');
     Object.defineProperty(response.body, REQUEST_STARTED, { value: started });
@@ -101,16 +197,38 @@ class LicenseClient {
   }
   async proofOnce(purpose, { code, force, generation }) {
     const identity = this.device.identity(purpose === 'activate');
-    const challenge = await this.request('/v1/challenge', { purpose, publicKey: identity.publicKey, ...(purpose === 'activate' ? { code } : { session: this.session.session }), force, usageProtocol: 2, creditQuotaProtocol: 2 });
+    const request = { purpose, publicKey: identity.publicKey, ...(purpose === 'activate' ? { code } : { session: this.session.session }),
+      force, usageProtocol: 2, creditQuotaProtocol: 2, serviceProtocol: 2 };
+    let challenge;
+    try { challenge = await this.request('/v1/challenge', request); }
+    catch (error) {
+      if (generation !== this.generation) throw new LicenseError('operation_cancelled');
+      if (error.code !== 'invalid_request') throw error;
+      if (purpose === 'renew' && this.session.serviceProtocol === 2) this.rejectServicePolicy();
+      // The two-service authority rejects an unknown negotiation version
+      // before allocating a proof. Retry only that explicit rejection.
+      challenge = await this.request('/v1/challenge', { ...request, serviceProtocol: 1 });
+    }
     if (generation !== this.generation) throw new LicenseError('operation_cancelled');
     if (typeof challenge.message !== 'string' || challenge.message.length > 4096) throw new LicenseError('invalid_service_response');
     let message; try { message = JSON.parse(challenge.message); } catch { throw new LicenseError('invalid_service_response'); }
     if (message.domain !== 'tokenx-device-proof-v1' || message.purpose !== purpose || message.id !== challenge.challengeId || message.publicKey?.x !== identity.publicKey.x || message.publicKey?.y !== identity.publicKey.y) throw new LicenseError('invalid_service_response');
+    if ((Object.hasOwn(message, 'serviceProtocol') && ![1,2].includes(message.serviceProtocol)) ||
+        (purpose === 'renew' && (this.session.serviceProtocol || 0) > (message.serviceProtocol || 0))) {
+      this.rejectServicePolicy();
+    }
     const signature = this.device.sign(challenge.message);
     const grant = await this.request('/v1/' + purpose, { challengeId: challenge.challengeId, signature });
     if (generation !== this.generation) throw new LicenseError('operation_cancelled');
     const serverNow = grant.usageProtocol === 2 ? grant.serverTime : this.clock();
-    if (typeof grant.session !== 'string' || typeof grant.copilotToken !== 'string' || typeof grant.licenseId !== 'string' || ![serverNow, grant.tokenExpiresAt, grant.leaseExpiresAt, grant.renewAfter].every(Number.isFinite) || Math.min(grant.tokenExpiresAt, grant.leaseExpiresAt) <= serverNow + 5) throw new LicenseError('invalid_service_response');
+    if (typeof grant.session !== 'string' || typeof grant.licenseId !== 'string' || ![serverNow, grant.tokenExpiresAt, grant.leaseExpiresAt, grant.renewAfter].every(Number.isFinite) || Math.min(grant.tokenExpiresAt, grant.leaseExpiresAt) <= serverNow + 5) throw new LicenseError('invalid_service_response');
+    const snapshot = this.readServicePolicy(grant, [1,2].includes(message.serviceProtocol));
+    if (snapshot && message.serviceProtocol !== snapshot.protocol) this.rejectServicePolicy();
+    if (snapshot && !anyService(snapshot.services)) {
+      if (grant.copilotToken !== null) this.rejectServicePolicy();
+    } else if (typeof grant.copilotToken !== 'string' || !grant.copilotToken) {
+      throw new LicenseError('invalid_service_response');
+    }
     return grant;
   }
   applyLicenseInfo(response) {
@@ -151,23 +269,32 @@ class LicenseClient {
     if (!this.isCreditLimited()) return;
     this.creditError = code || 'credit_usage_unavailable'; this.creditDeadline = 0;
   }
-  async checkCreditAccess(model) {
-    if (!this.isCreditLimited()) return;
+  async checkCreditAccess(model, service = 'codex') {
+    if (this.isCreditLimited()) return this.checkServiceAccess(service, model);
+  }
+  async checkServiceAccess(service, model) {
     if (!this.session) throw new LicenseError('not_activated');
+    if (!this.allowsService(service)) throw new LicenseError('service_not_enabled');
+    const negotiated = this.servicesVersion !== null;
+    // Legacy time/unlimited clients keep the published lease/heartbeat cadence.
+    // A legacy authority cannot authorize the new service.
+    if (!negotiated && !this.isCreditLimited()) return;
     const id = this.session.licenseId, generation = this.generation;
     const message = JSON.stringify({ domain: 'tokenx-usage-v2', session: this.session.session,
-      runId: randomUUID(), sequence: 1, event: 'status', creditQuotaProtocol: 2, model });
+      runId: randomUUID(), sequence: 1, event: 'status', creditQuotaProtocol: 2, model,
+      ...(negotiated ? { serviceProtocol: this.session.serviceProtocol, service } : {}) });
     let result;
     try { result = await this.request('/v1/usage', { message, signature: this.device.sign(message) }); }
     catch (error) {
       if (this.generation !== generation || this.session?.licenseId !== id) throw new LicenseError('operation_cancelled');
       if (TERMINAL.has(error.code)) this.invalidate(error.code);
-      else if (error.code !== 'model_pricing_unavailable') this.creditFailed(error.code);
+      else if (error.code !== 'model_pricing_unavailable' && error.code !== 'service_not_enabled') this.creditFailed(error.code);
       throw error;
     }
     if (this.generation !== generation || this.session?.licenseId !== id) throw new LicenseError('operation_cancelled');
     try { this.applyUsage(result, { event: 'status' }); }
     catch (error) { this.creditFailed(error.code || 'invalid_quota_response'); throw error; }
+    if (!this.allowsService(service)) throw new LicenseError('service_not_enabled');
     if (!this.isAuthorized()) throw new LicenseError(this.pauseReason());
     return result;
   }
@@ -218,11 +345,12 @@ class LicenseClient {
     // A background network hiccup cannot revoke an already confirmed balance
     // before its existing deadline. Preflight and unsettled credit reports
     // remain fail-closed; this never extends the server's authorization.
-    if (this.isCreditLimited() && !TRANSIENT.has(code)) this.creditFailed(code);
+    if (this.isCreditLimited() && !TRANSIENT.has(code) && code !== 'service_not_enabled') this.creditFailed(code);
     if (TERMINAL.has(code)) this.invalidate(code);
   }
   invalidate(code) {
     this.lastError = code; this.grant = null; this.session = null; this.generation++;
+    this.resetServices();
     this.pauseUsage();
     this.licenseExpiresAt = undefined; this.licenseInfoObservedAt = -Infinity;
     this.quota = null; this.creditDeadline = 0; this.quotaObservedAt = -Infinity; this.creditError = null; this.timePolicyVersion = null;
@@ -231,7 +359,10 @@ class LicenseClient {
   }
   commit(grant, generation) {
     if (generation !== this.generation) throw new LicenseError('operation_cancelled');
-    if (this.session?.licenseId !== grant.licenseId) {
+    const sameLicense = this.session?.licenseId === grant.licenseId;
+    const snapshot = this.readServicePolicy(grant, sameLicense && ([1,2].includes(this.session.serviceProtocol) || this.servicesVersion !== null));
+    if (!sameLicense) {
+      this.servicesVersion = null; this.servicesProtocol = 0; this.lastVersionedServices = null;
       this.licenseExpiresAt = undefined; this.licenseInfoObservedAt = -Infinity;
       this.quota = null; this.creditDeadline = 0; this.quotaObservedAt = -Infinity; this.creditError = null; this.timePolicyVersion = null;
     }
@@ -242,7 +373,6 @@ class LicenseClient {
       // requested before a pause or newer report may renew token permission,
       // but must never resurrect its old running state or replace newer totals.
       // An ordinal also protects changes within one monotonic clock tick.
-      const sameLicense = this.session?.licenseId === grant.licenseId;
       if (!sameLicense) this.usagePaused = true;
       if (!sameLicense || grant[REQUEST_USAGE_REVISION] === undefined || grant[REQUEST_USAGE_REVISION] === this.usageRevision) this.applyUsage(grant);
       this.authorizationDeadline = this.deadline(Math.min(grant.leaseExpiresAt, grant.tokenExpiresAt), grant);
@@ -252,9 +382,13 @@ class LicenseClient {
       this.authorizationDeadline = this.monotonic() + Math.min(grant.leaseExpiresAt, grant.tokenExpiresAt) - this.clock();
       this.renewDeadline = this.monotonic() + grant.renewAfter - this.clock();
     }
-    const session = { licenseId: grant.licenseId, session: grant.session, serviceUrl: this.serviceUrl };
+    const session = { licenseId: grant.licenseId, session: grant.session, serviceUrl: this.serviceUrl,
+      ...(snapshot ? { serviceProtocol: snapshot.protocol } : {}) };
     this.device.writeSession(session); this.session = session; this.grant = grant;
-    this.failures = 0; this.nextRetry = 0; this.lastError = null; return grant.copilotToken;
+    this.applyServices(snapshot);
+    if (!anyService(this.services)) this.grant.copilotToken = null;
+    if (anyService(this.services) && !this.grant.copilotToken) this.renewDeadline = 0;
+    this.failures = 0; this.nextRetry = 0; this.lastError = null; return this.grant.copilotToken;
   }
   async activate(code) {
     if (!/^TX-[0-9A-F\s-]{40,}$/i.test(String(code).trim())) throw new LicenseError('invalid_code');
@@ -286,21 +420,24 @@ class LicenseClient {
     })();
     this.pending = work; try { return await work; } finally { if (this.pending === work) this.pending = null; }
   }
-  async token({ force = false } = {}) {
+  async token({ force = false, service = 'codex' } = {}) {
+    if (!this.session) throw new LicenseError('not_activated');
+    if (!this.allowsService(service)) throw new LicenseError('service_not_enabled');
     if (force) this.grant = null;
     if (!force && this.hasAuthorization() && this.renewDeadline > this.monotonic()) {
       if (!this.isAuthorized()) throw new LicenseError(this.pauseReason());
       return this.grant.copilotToken;
     }
-    let token;
-    try { token = await this.renew(force); }
-    catch (error) { if (!force && this.isAuthorized() && !TERMINAL.has(error.code)) return this.grant.copilotToken; throw error; }
+    try { await this.renew(force); }
+    catch (error) { if (!force && this.allowsService(service) && this.isAuthorized() && !TERMINAL.has(error.code)) return this.grant.copilotToken; throw error; }
+    if (!this.allowsService(service)) throw new LicenseError('service_not_enabled');
     if (!this.isAuthorized()) throw new LicenseError(this.pauseReason());
-    return token;
+    return this.grant.copilotToken;
   }
   async tick() { if (this.session && this.nextRetry <= this.monotonic() && (!this.grant || this.renewDeadline <= this.monotonic())) await this.renew(); }
   disconnect() {
     this.device.deleteSession(); this.generation++; this.session = null; this.grant = null; this.nextRetry = 0; this.lastError = null;
+    this.resetServices();
     this.usage = null; this.usageDeadline = 0; this.usageError = null; this.usagePaused = true;
     this.licenseExpiresAt = undefined; this.licenseInfoObservedAt = -Infinity;
     this.quota = null; this.creditDeadline = 0; this.quotaObservedAt = -Infinity; this.creditError = null; this.timePolicyVersion = null;

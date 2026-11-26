@@ -1,6 +1,6 @@
 {
   "name": "tokenx",
-  "version": "2.4.3",
+  "version": "2.4.4",
   "description": "Unlimited tokens. The latest OpenAI models. All in Codex.",
   "main": "index.js",
   "bin": "index.js",

@@ -37,11 +37,18 @@ const { ClientInbox } = require("./src/client-inbox");
 const { AppUpdater } = require("./src/app-updater");
 const { createClientControl, createCodexPreferenceController } = require("./src/client-control");
 const { createCodexDesktopLauncher, createCodexOpenHandler } = require("./src/codex-desktop-launcher");
+const { createClaudeBridge } = require("./src/claude-bridge-lifecycle");
+const { createClaudeSettings } = require("./src/claude-settings");
+const { createClaudeDesktopLauncher, CLAUDE_LAUNCH_ERRORS } = require("./src/claude-desktop-launcher");
+const { createDesktopOpenHandler } = require("./src/desktop-open-handler");
+const { createGrokBridge } = require("./src/grok-bridge-lifecycle");
+const { GROK_LAUNCH_ERRORS } = require("./src/grok-desktop-launcher");
 const { createUsageObserver } = require("./src/ai-credit-usage");
 const { MAX_ERROR_BYTES, readProxyBody, writeProxyBody, smallerGzip, payloadComposition,
   isCompressionRejection, payloadTooLargeResponse } = require("./src/proxy-payload");
 const { createProxyDiagnostics } = require("./src/proxy-diagnostics");
-const { createWindowsEnvironment, powershellExecutable } = require("./src/windows-environment");
+const { createWindowsEnvironment } = require("./src/windows-environment");
+const { createWindowsDashboard } = require("./src/windows-dashboard");
 
 const DEBUG = process.argv.includes("--debug");
 const log = (...a) => console.log(...a);
@@ -95,29 +102,23 @@ function findBrowser() {
   return null;
 }
 
-const BROWSER_PATH = findBrowser();
+const BROWSER_PATH = process.platform === 'darwin' && findBrowser();
+const windowsDashboard = process.platform === 'win32' && createWindowsDashboard({
+  env: process.env, home: process.env.HOME || process.env.USERPROFILE,
+  pageAlive: () => Date.now() - lastHeartbeat < 5000,
+});
 
 function openAppWindow(url) {
   if (process.platform === "darwin") {
     if (BROWSER_PATH) {
-      spawn(BROWSER_PATH, [`--app=${url}`, "--window-size=400,560", "--no-default-browser-check"], {
+      spawn(BROWSER_PATH, [`--app=${url}`, "--window-size=400,616", "--no-default-browser-check"], {
         detached: true, stdio: "ignore",
       }).unref();
     } else {
       spawn("open", [url], { detached: true, stdio: "ignore" }).unref();
     }
-  } else {
-    if (BROWSER_PATH) {
-      // Anti-freeze flags: stop Edge/Chrome from throttling or suspending this
-      // window's timers when it's backgrounded/minimized/occluded, so the UI's
-      // status polling keeps running instead of the window going to 0 K working
-      // set. Best-effort (ignored if the browser is already running), which is
-      // why the real fix is the pagehide beacon + removal of the suicide watchdog.
-      const antiFreeze = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
-      execSync(`start "" "${BROWSER_PATH}" --app=${url} --window-size=400,560 ${antiFreeze}`, { stdio: "ignore", shell: true, windowsHide: true });
-    } else {
-      execSync(`start "" "${url}"`, { stdio: "ignore", shell: true, windowsHide: true });
-    }
+  } else if (windowsDashboard) {
+    windowsDashboard.open(url).catch(error => dbg('[TokenX] Dashboard open failed:',error.message));
   }
 }
 
@@ -834,6 +835,8 @@ const proxyDiagnostics = createProxyDiagnostics({ directory: path.join(TOKENX_DI
 let codexEnabled = false, copilotToken = null, copilotTokenExpiry = 0;
 let lastAuthError = null;
 let activationConfigured = false;
+let resumeClaude = false;
+let resumeGrok = false;
 let licenseServiceUrl = "";
 let previousLicenseServiceUrls = [];
 try {
@@ -846,16 +849,21 @@ const licenseClient = new LicenseClient({
   serviceUrl: licenseServiceUrl,
   previousServiceUrls: previousLicenseServiceUrls,
   device: deviceIdentity,
+  onServicesChanged: enforceServiceSelection,
   transport: async (url, body) => {
     const target = new URL(url);
     return httpsRequest({ hostname: target.hostname, port: target.port || 443, path: target.pathname,
       method: "POST", headers: { "Content-Type": "application/json" } }, JSON.stringify(body));
   },
   onInvalid: code => {
+    resumeClaude = false;
+    resumeGrok = false;
+    stopGrokLocally();
+    stopClaudeLocally();
     stopCodexRequests();
     lastAuthError = code;
     copilotToken = null; copilotTokenExpiry = 0;
-    if (codexEnabled) restoreCodexConfig();
+    if (codexEnabled || activationConfigured) restoreCodexConfig();
     codexEnabled = false;
     clearCopilotModelCache();
     saveSession();
@@ -870,13 +878,17 @@ function stopCodexRequests() {
 function enforceUsageAccess() {
   // Credit costs arrive when a response finishes. Let accepted in-flight work
   // finish and report its usage; only new requests are blocked by that quota.
-  if (licenseClient.isLimited?.() && !licenseClient.isCreditLimited?.() && !licenseClient.isAuthorized()) stopCodexRequests();
+  if (licenseClient.isLimited?.() && !licenseClient.isCreditLimited?.() && !licenseClient.isAuthorized()) {
+    stopCodexRequests();
+    claudeBridge.interrupt();
+    grokBridge.interrupt();
+  }
 }
 function scheduleUsageDeadline() {
   if (usageDeadlineTimer) clearTimeout(usageDeadlineTimer);
   usageDeadlineTimer = null;
   enforceUsageAccess();
-  if (!codexEnabled || !licenseClient.isLimited?.() || licenseClient.isCreditLimited?.() || !licenseClient.isAuthorized()) return;
+  if (!anyServiceEnabled() || !licenseClient.isLimited?.() || licenseClient.isCreditLimited?.() || !licenseClient.isAuthorized()) return;
   const delay = Math.max(1, Math.ceil((licenseClient.usageDeadline - licenseClient.monotonic()) * 1000));
   usageDeadlineTimer = setTimeout(enforceUsageAccess, delay);
   usageDeadlineTimer.unref?.();
@@ -887,6 +899,88 @@ const aiCreditReporter = new AiCreditReporter({ client: licenseClient, device: d
   directory: path.join(TOKENX_DIR, "ai-usage"),
   clock: () => licenseClient.serverNow(),
   onError: code => { dbg(`[AI credits] ${code}`); } });
+const claudeSettings = createClaudeSettings({home: path.dirname(TOKENX_DIR), stateDir: TOKENX_DIR,
+  platform: process.platform, env: process.env});
+const claudeBridge = createClaudeBridge({
+  client: licenseClient, reporter: aiCreditReporter, settings: claudeSettings, version: APP_VERSION,
+  syncUsage, persist: saveSession, createServer: handler => http.createServer(handler),
+  catalogToken: async () => {
+    // A catalog GET does not perform inference. Allow a pending usage ACK to
+    // settle before evaluating a credit-limited session for model discovery.
+    if (licenseClient.isCreditLimited() && aiCreditReporter.accessBlocked()) await aiCreditReporter.flush({force:true});
+    return tokenForBridge('claude');
+  },
+  fetchCatalog: async (token, identityHeaders) => {
+    const response = await requestCopilotModels(token, identityHeaders);
+    if (response.status !== 200) {
+      throw Object.assign(new Error('Claude catalog unavailable'),{code:'claude_models_unavailable',status:response.status});
+    }
+    const catalog = JSON.parse(response.raw);
+    if (!Array.isArray(catalog?.data)) throw Object.assign(new Error('Invalid Claude catalog'),{code:'claude_models_unavailable'});
+    return catalog.data;
+  },
+  modelToken: () => tokenForBridge('claude'),
+  invalidateToken: rejected => { if (copilotToken === rejected) { copilotToken = null; copilotTokenExpiry = 0; } },
+  request: upstreamHttpsRequest, isAuthFailure: isAuthFailureBody,
+});
+const grokBridge = createGrokBridge({
+  client: licenseClient, reporter: aiCreditReporter, stateDir: TOKENX_DIR,
+  userHome: path.dirname(TOKENX_DIR), platform: process.platform, version: APP_VERSION,
+  syncUsage, persist: saveSession, createServer: handler => http.createServer(handler),
+  catalogToken: async () => {
+    if (licenseClient.isCreditLimited() && aiCreditReporter.accessBlocked()) await aiCreditReporter.flush({force:true});
+    return tokenForBridge('grok');
+  },
+  fetchCatalog: async (token, identityHeaders) => {
+    const response = await requestCopilotModels(token, identityHeaders);
+    if (response.status !== 200) throw Object.assign(new Error('Grok catalog unavailable'),
+      {code:'catalog_unavailable',status:response.status});
+    const catalog = JSON.parse(response.raw);
+    if (!Array.isArray(catalog?.data)) throw Object.assign(new Error('Invalid Grok catalog'),{code:'catalog_unavailable'});
+    return catalog.data;
+  },
+  modelToken: () => tokenForBridge('grok'),
+  invalidateToken: rejected => { if (copilotToken === rejected) { copilotToken = null; copilotTokenExpiry = 0; } },
+  request: upstreamHttpsRequest, isAuthFailure: isAuthFailureBody,
+});
+function stopGrokLocally() {
+  try { grokBridge.stop(); }
+  catch (error) { dbg('[Grok] stop failed:',error.code); }
+}
+function stopClaudeLocally() {
+  try { claudeBridge.stop(); }
+  catch (error) { dbg('[Claude] profile restore failed:', error.code); }
+}
+function anyServiceEnabled() {
+  return (codexEnabled && licenseClient.allowsService('codex')) ||
+    (claudeBridge.enabled() && licenseClient.allowsService('claude')) ||
+    (grokBridge.enabled() && licenseClient.allowsService('grok'));
+}
+function enforceServiceSelection(services) {
+  let changed = false;
+  if (!services.grok && (grokBridge.enabled() || resumeGrok)) {
+    resumeGrok = false;
+    stopGrokLocally();
+    changed = true;
+  }
+  if (!services.claude && (claudeBridge.enabled() || resumeClaude)) {
+    resumeClaude = false;
+    stopClaudeLocally();
+    changed = true;
+  }
+  if (!services.codex && (codexEnabled || activationConfigured)) {
+    codexEnabled = false;
+    stopCodexRequests();
+    clearCopilotModelCache();
+    try { restoreCodexConfig(); } catch { lastAuthError = 'codex_configuration_unavailable'; }
+    changed = true;
+  }
+  if (changed) {
+    saveSession();
+    // A usage ACK can invoke this callback while its report is still queued.
+    void syncUsage().catch(() => {});
+  }
+}
 const clientInbox = new ClientInbox({ client: licenseClient, device: deviceIdentity,
   transport: async (url, body) => {
     const target = new URL(url);
@@ -906,6 +1000,9 @@ const appUpdater = new AppUpdater({ currentVersion: APP_VERSION, serviceUrl: lic
     return result.body;
   } });
 async function applyCodexEnabled(enabled) {
+  if (enabled && !licenseClient.allowsService('codex')) {
+    throw Object.assign(new Error('service_not_enabled'), {code:'service_not_enabled'});
+  }
   const generation = licenseClient.generation;
   const licenseId = licenseClient.session?.licenseId;
   try {
@@ -913,7 +1010,7 @@ async function applyCodexEnabled(enabled) {
     if (!enabled) {
       stopCodexRequests();
       // Local stop is immediate; a network report must not prevent turning off.
-      void usageReporter.stop().catch(() => {});
+      void syncUsage().catch(() => {});
       scheduleUsageDeadline();
       restoreCodexConfig();
     } else {
@@ -937,14 +1034,13 @@ async function applyCodexEnabled(enabled) {
       ? error.code : "codex_configuration_unavailable";
     codexEnabled = false;
     stopCodexRequests();
-    try { void usageReporter.stop().catch(() => {}); } catch {}
+    try { void syncUsage().catch(() => {}); } catch {}
     try { restoreCodexConfig(); } catch {}
     try { saveSession(); } catch {}
     throw Object.assign(new Error(lastAuthError), { code: lastAuthError });
   }
 }
-const codexControl = createCodexPreferenceController({
-  getEnabled: () => codexEnabled,
+const preferenceContext = {
   captureContext: () => ({ generation: licenseClient.generation, licenseId: licenseClient.session?.licenseId }),
   validate: context => {
     if (context.generation !== licenseClient.generation || context.licenseId !== licenseClient.session?.licenseId) {
@@ -953,37 +1049,65 @@ const codexControl = createCodexPreferenceController({
     if (!licenseClient.hasSession()) throw Object.assign(new Error("not_connected"), { code: "not_connected" });
     if (shuttingDown) throw Object.assign(new Error("operation_cancelled"), { code: "operation_cancelled" });
   },
-  applyEnabled: applyCodexEnabled,
+};
+const codexControl = createCodexPreferenceController({
+  ...preferenceContext, getEnabled: () => codexEnabled, applyEnabled: applyCodexEnabled,
+});
+const claudeControl = createCodexPreferenceController({
+  ...preferenceContext, preference:'claudeEnabled', getEnabled:claudeBridge.enabled,
+  applyEnabled: value => { resumeClaude = false; return claudeBridge.applyEnabled(value); },
+});
+const grokControl = createCodexPreferenceController({
+  ...preferenceContext, preference:'grokEnabled', getEnabled:grokBridge.enabled,
+  applyEnabled: value => { resumeGrok = false; return grokBridge.applyEnabled(value); },
 });
 const clientControl = createClientControl({ inbox: clientInbox, updater: appUpdater,
-  diagnostics: proxyDiagnostics, codexControl, port: UI_PORT, onInstallReady: () => shutdown() });
+  diagnostics: proxyDiagnostics, codexControl, claudeControl, grokControl, port: UI_PORT, onInstallReady: () => shutdown() });
 const codexDesktopLauncher = createCodexDesktopLauncher({ platform: process.platform,
   codexHome: CODEX_DIR, nativeAccount: readCodexNativeAuthPreference });
 const codexOpenHandler = createCodexOpenHandler({ launcher: codexDesktopLauncher, port: UI_PORT,
   // Opening the desktop never grants model access. Once configured, transient
   // verification pauses can still allow opening its history; inference keeps
   // using the existing license and quota checks.
-  ready: () => licenseClient.hasSession() && codexEnabled && activationConfigured && !shuttingDown });
+  ready: () => licenseClient.hasSession() && licenseClient.allowsService('codex') && codexEnabled && activationConfigured && !shuttingDown });
+const claudeDesktopLauncher = createClaudeDesktopLauncher({platform:process.platform});
+const claudeOpenHandler = createDesktopOpenHandler({
+  route:'/api/claude/open',launcher:claudeDesktopLauncher,port:UI_PORT,safeErrors:CLAUDE_LAUNCH_ERRORS,
+  ready:()=>licenseClient.hasSession() && licenseClient.allowsService('claude') && !shuttingDown,
+});
+const grokOpenHandler = createDesktopOpenHandler({
+  route:'/api/grok/open',launcher:grokBridge.launcher,port:UI_PORT,safeErrors:GROK_LAUNCH_ERRORS,
+  ready:()=>licenseClient.hasSession() && licenseClient.allowsService('grok') && grokBridge.enabled() && !shuttingDown,
+});
 function syncUsage() {
-  return usageReporter.update(codexEnabled).then(scheduleUsageDeadline);
+  return usageReporter.update(anyServiceEnabled()).then(scheduleUsageDeadline);
 }
 
 function saveSession() {
   fs.mkdirSync(TOKENX_DIR, { recursive: true });
   // No activation codes, private keys, session credentials or upstream tokens.
-  writeTextAtomic(SESSION_FILE, JSON.stringify({ version: 1, codexEnabled }) + "\n", 0o600);
+  writeTextAtomic(SESSION_FILE, JSON.stringify({ version: 1, codexEnabled,
+    ...(claudeBridge.enabled() || resumeClaude ? {claudeEnabled:true} : {}),
+    ...(grokBridge.enabled() || resumeGrok ? {grokEnabled:true} : {}) }) + "\n", 0o600);
 }
 async function loadSession() {
   try {
     let preferences = {};
     if (fs.existsSync(SESSION_FILE)) preferences = JSON.parse(fs.readFileSync(SESSION_FILE, "utf8"));
+    stopGrokLocally();
+    stopClaudeLocally();
     codexEnabled = preferences.codexEnabled !== false;
+    resumeClaude = preferences.claudeEnabled === true;
+    resumeGrok = preferences.grokEnabled === true;
     const restored = await licenseClient.restore();
-    if (!restored) { codexEnabled = false; return false; }
+    if (!restored) { codexEnabled = false; resumeClaude = false; resumeGrok = false; return false; }
+    enforceServiceSelection(licenseClient.serviceStatus());
     copilotToken = licenseClient.grant.copilotToken;
     copilotTokenExpiry = licenseClient.grant.tokenExpiresAt;
     await syncUsage();
     if (codexEnabled) await writeCodexConfig();
+    await resumeClaudeIfRequested();
+    await resumeGrokIfRequested();
     return true;
   } catch (error) {
     // Keep device/session credentials during a temporary outage for retry.
@@ -1008,18 +1132,36 @@ function httpsRequest(options, body, maxResponseBytes = 32768) {
 }
 
 async function ensureCopilotToken() {
-  if (!codexEnabled) throw Object.assign(new Error("Codex bridge not active"), { code: "codex_paused" });
+  return tokenForBridge('codex');
+}
+async function tokenForBridge(service) {
+  const enabled = () => service === 'codex' ? codexEnabled : service === 'claude' ? claudeBridge.enabled() : grokBridge.enabled();
+  if (!licenseClient.allowsService(service)) throw Object.assign(new Error('service_not_enabled'),{code:'service_not_enabled',status:403});
+  if (!enabled()) throw Object.assign(new Error("Bridge not active"), { code: service + "_paused" });
   const generation = licenseClient.generation;
   try { await licenseClient.tick(); }
   catch (error) { if (!(licenseClient.hasAuthorization?.() ?? licenseClient.isAuthorized())) throw error; }
   await syncUsage();
   const force = copilotToken === null && licenseClient.isAuthorized();
-  const token = await licenseClient.token({ force });
-  if (generation !== licenseClient.generation || !codexEnabled) throw new Error("Activation changed during token refresh");
+  const token = await licenseClient.token({ force, service });
+  if (generation !== licenseClient.generation || !enabled() || !licenseClient.allowsService(service)) throw new Error("Activation changed during token refresh");
   if (!licenseClient.isAuthorized()) throw Object.assign(new Error(licenseClient.pauseReason?.() || "verification_unavailable"), { code: licenseClient.pauseReason?.() || "verification_unavailable" });
   copilotToken = token;
   copilotTokenExpiry = licenseClient.grant?.tokenExpiresAt || 0;
   return copilotToken;
+}
+
+async function resumeClaudeIfRequested() {
+  if (!resumeClaude || shuttingDown || !licenseClient.allowsService('claude')) return;
+  resumeClaude = false;
+  try { await claudeControl.setEnabled(true); }
+  catch (error) { dbg('[Claude] resume failed:', error.code); }
+}
+async function resumeGrokIfRequested() {
+  if (!resumeGrok || shuttingDown || !licenseClient.allowsService('grok')) return;
+  resumeGrok = false;
+  try { await grokControl.setEnabled(true); }
+  catch (error) { dbg('[Grok] resume failed:',error.code); }
 }
 
 // This timer checks local deadlines; it does not call Cloudflare every 30s.
@@ -1030,6 +1172,8 @@ const licenseTimer = setInterval(() => {
       lastAuthError = null;
       copilotToken = licenseClient.grant.copilotToken;
       if (codexEnabled && !activationConfigured) await writeCodexConfig();
+      await resumeClaudeIfRequested();
+      await resumeGrokIfRequested();
     }
   })().catch(error => { lastAuthError = error.code || "verification_unavailable"; }).finally(() => { void syncUsage(); });
 }, 30000);
@@ -1062,7 +1206,7 @@ function clearCopilotModelCache() {
   codexCapabilities.setAccount(null);
 }
 
-async function requestCopilotModels(token) {
+async function requestCopilotModels(token, identityHeaders) {
   return new Promise((resolve, reject) => {
     let settled = false, request, response;
     const finish = (error, result) => {
@@ -1078,9 +1222,11 @@ async function requestCopilotModels(token) {
         hostname: COPILOT_API, path: "/models", method: "GET",
         headers: {
           Authorization: `Bearer ${token}`,
-          "Editor-Version": "vscode/1.110.1", "Editor-Plugin-Version": "copilot-chat/0.38.2",
-          "User-Agent": "GitHubCopilotChat/0.38.2", "Copilot-Integration-Id": "vscode-chat",
-          "X-GitHub-Api-Version": "2025-10-01", Accept: "application/json",
+          ...(identityHeaders || {
+            "Editor-Version": "vscode/1.110.1", "Editor-Plugin-Version": "copilot-chat/0.38.2",
+            "User-Agent": "GitHubCopilotChat/0.38.2", "Copilot-Integration-Id": "vscode-chat",
+            "X-GitHub-Api-Version": "2025-10-01",
+          }), Accept: "application/json",
         },
       }, incoming => {
         response = incoming;
@@ -1177,9 +1323,24 @@ function isAuthFailureBody(body) {
 }
 
 const proxy = http.createServer(async (req, res) => {
+  if (licenseClient.hasSession() && !licenseClient.allowsService('codex')) {
+    res.writeHead(403, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "service_not_enabled" }));
+    return;
+  }
   if (!licenseClient.hasSession() || !codexEnabled) {
     res.writeHead(401, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: "Codex bridge not active" }));
+    return;
+  }
+  // Each local service admits only its own protocol. A messages call belongs
+  // to the authenticated Claude gateway and its separate service entitlement.
+  const route = req.url.split('?',1)[0];
+  if (!(req.method === 'GET' && route === '/v1/models') &&
+      !(req.method === 'POST' && /^\/(?:v1\/)?(?:responses(?:\/compact)?|chat\/completions)$/.test(route))) {
+    const badCreditRoute = licenseClient.isCreditLimited?.() && req.method === 'POST';
+    res.writeHead(badCreditRoute ? 400 : 404, {'Content-Type':'application/json'});
+    res.end(JSON.stringify({error:badCreditRoute ? 'unsupported_credit_request' : 'route_unavailable'}));
     return;
   }
   try { if (!licenseClient.isCreditLimited?.()) await ensureCopilotToken(); }
@@ -1252,7 +1413,7 @@ const proxy = http.createServer(async (req, res) => {
     res.end(JSON.stringify(payloadTooLargeResponse({ requestBytes: bodyBuf.length, wireBytes, recovery, requestId })));
   };
   const requestFailed = error => {
-    const status = error.code === "credit_limit_reached" ? 429
+    const status = error.code === "service_not_enabled" ? 403 : error.code === "credit_limit_reached" ? 429
       : ["model_pricing_unavailable", "unsupported_credit_request"].includes(error.code) ? 400 : error.code ? 503 : 500;
     proxyDiagnostics.record({ requestId, kind: "transport_error", source: "local", path: req.url,
       model: creditModel, receivedBytes: received.receivedBytes, requestBytes: bodyBuf.length,
@@ -1302,14 +1463,14 @@ const proxy = http.createServer(async (req, res) => {
     }
     const wireBody = compressedBody || bodyBuf;
     const requestEncoding = compressedBody ? "gzip" : "identity";
-    let creditPreflightDone = false, creditPreflightVersion;
-    const needsCreditPreflight = () => req.method === "POST" && licenseClient.isCreditLimited?.()
-      && (!creditPreflightDone || creditPreflightVersion !== licenseClient.quota?.settingsVersion);
+    let checkedPolicy;
+    const requestPolicy = () => [licenseClient.servicesVersion, licenseClient.quota?.settingsVersion, !!licenseClient.isCreditLimited?.()].join('/');
+    const needsCreditPreflight = () => req.method === "POST" &&
+      (licenseClient.servicesVersion != null || licenseClient.isCreditLimited?.()) && checkedPolicy !== requestPolicy();
     const checkCreditRequest = async () => {
-      if (!/\/(?:responses|chat\/completions)(?:\?|$)/.test(req.url)) throw Object.assign(new Error("unsupported_credit_request"), { code: "unsupported_credit_request" });
-      await aiCreditReporter.beforeInference(creditModel);
-      creditPreflightDone = licenseClient.isCreditLimited?.() === true;
-      creditPreflightVersion = licenseClient.quota?.settingsVersion;
+      if (licenseClient.isCreditLimited?.() && !/\/(?:responses|chat\/completions)(?:\?|$)/.test(req.url)) throw Object.assign(new Error("unsupported_credit_request"), { code: "unsupported_credit_request" });
+      await aiCreditReporter.beforeInference(creditModel, 'codex');
+      checkedPolicy = requestPolicy();
     };
     // Stale credit access must refresh before token() can authorize it. Token
     // renewal can also discover a new credit policy, so check again afterwards.
@@ -1497,6 +1658,7 @@ const proxy = http.createServer(async (req, res) => {
     // flight. Complete any newly required preflight before writing model bytes.
     try {
       while (needsCreditPreflight()) await checkCreditRequest();
+      if (!licenseClient.allowsService('codex')) throw Object.assign(new Error('service_not_enabled'),{code:'service_not_enabled'});
       if (!codexEnabled || !licenseClient.isAuthorized() || licenseClient.generation !== requestGeneration || licenseClient.session?.licenseId !== requestLicenseId) throw new Error(licenseClient.pauseReason?.() || "codex_paused");
     } catch (error) { releaseRequest(); upstream.destroy(); throw error; }
     if (res.destroyed || res.writableEnded) { releaseRequest(); upstream.destroy(); return; }
@@ -1535,6 +1697,8 @@ const ui = http.createServer(async (req, res) => {
   // or heartbeat cancels the close notice before it can stop an active bridge.
   if (req.url !== "/api/closing") cancelWindowClose();
   if (await codexOpenHandler(req, res)) return;
+  if (await claudeOpenHandler(req, res)) return;
+  if (await grokOpenHandler(req, res)) return;
   if (await clientControl(req, res)) return;
   if (req.method === "POST" && req.url === "/api/token-login") {
     const chunks = []; for await (const c of req) chunks.push(c);
@@ -1547,13 +1711,17 @@ const ui = http.createServer(async (req, res) => {
 
     try {
       await licenseClient.activate(token);
+      resumeClaude = false;
+      resumeGrok = false;
+      stopGrokLocally();
+      stopClaudeLocally();
       clearCopilotModelCache();
       copilotToken = licenseClient.grant.copilotToken;
       copilotTokenExpiry = licenseClient.grant.tokenExpiresAt;
       lastAuthError = null;
-      codexEnabled = true;
+      codexEnabled = licenseClient.allowsService('codex');
       await syncUsage();
-      await writeCodexConfig();
+      if (codexEnabled) await writeCodexConfig();
       saveSession();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
@@ -1586,9 +1754,12 @@ const ui = http.createServer(async (req, res) => {
   if (req.url === "/api/status") {
     const verified = licenseClient.isAuthorized();
     const quotaBlocked = !!licenseClient.quotaBlocked?.();
-    const effectiveActive = codexEnabled && verified && !quotaBlocked;
+    const services = licenseClient.serviceStatus();
+    const effectiveActive = codexEnabled && services.codex && verified && !quotaBlocked;
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-    res.end(JSON.stringify({ connected: licenseClient.hasSession(), verified, effectiveActive, authError: licenseClient.lastError || lastAuthError, codexEnabled, desktopLaunchSupported: codexDesktopLauncher.supported, pauseReason: codexEnabled && !effectiveActive ? licenseClient.pauseReason?.() || "verification_unavailable" : null, usage: licenseClient.usageStatus?.() || null, quota: licenseClient.quotaStatus?.() || null, usageDiagnostics: usageReporter.diagnostics(), licenseExpiresAt: licenseClient.licenseExpiresAt, aiCreditDiagnostics: aiCreditReporter.diagnostics(), inbox: clientInbox.status(), update: appUpdater.status(), proxyPort: PROXY_PORT, version: APP_VERSION, releaseDate: APP_DATE })); return;
+    res.end(JSON.stringify({ connected: licenseClient.hasSession(), verified, effectiveActive, services,
+      ...claudeBridge.status(),...grokBridge.status(),claudeDesktopLaunchSupported:claudeDesktopLauncher.supported,
+      authError: licenseClient.lastError || lastAuthError, codexEnabled, desktopLaunchSupported: codexDesktopLauncher.supported, pauseReason: anyServiceEnabled() && !verified ? licenseClient.pauseReason?.() || "verification_unavailable" : null, usage: licenseClient.usageStatus?.() || null, quota: licenseClient.quotaStatus?.() || null, usageDiagnostics: usageReporter.diagnostics(), licenseExpiresAt: licenseClient.licenseExpiresAt, aiCreditDiagnostics: aiCreditReporter.diagnostics(), inbox: clientInbox.status(), update: appUpdater.status(), proxyPort: PROXY_PORT, version: APP_VERSION, releaseDate: APP_DATE })); return;
   }
   if (req.method === "POST" && req.url === "/api/toggle-codex") {
     const host = req.headers?.host;
@@ -1609,6 +1780,10 @@ const ui = http.createServer(async (req, res) => {
     // Enqueue a final report while this license's secure session still exists.
     void usageReporter.stop();
     stopCodexRequests();
+    resumeClaude = false;
+    resumeGrok = false;
+    stopGrokLocally();
+    stopClaudeLocally();
     void aiCreditReporter.flush({ force: true });
     try { licenseClient.disconnect(); }
     catch (error) { res.writeHead(503, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: error.code || "device_store_unavailable" })); return; }
@@ -1651,6 +1826,8 @@ const ui = http.createServer(async (req, res) => {
 });
 
 function cleanupOnExit() {
+  stopGrokLocally();
+  stopClaudeLocally();
   if (codexEnabled) restoreCodexConfig();
 }
 let shuttingDown = false;
@@ -1672,20 +1849,7 @@ process.on("SIGTERM", shutdown);
 let lastHeartbeat = 0;
 
 function focusAppWindow() {
-  if (process.platform === "win32") {
-    const ps = `
-      Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class W { [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h,int n); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); }'
-      Get-Process msedge,chrome,brave -ErrorAction SilentlyContinue |
-        Where-Object { $_.MainWindowTitle -like '*TokenX*' } |
-        ForEach-Object { [void][W]::ShowWindowAsync($_.MainWindowHandle,9); [void][W]::SetForegroundWindow($_.MainWindowHandle) }
-    `;
-    try {
-      execFileSync(powershellExecutable(), [
-        "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand",
-        Buffer.from(ps, "utf16le").toString("base64"),
-      ], { stdio: "ignore", windowsHide: true, timeout: 5000 });
-    } catch {}
-  }
+  if (windowsDashboard) openAppWindow(`http://127.0.0.1:${UI_PORT}`);
 }
 
 function openBrowser() {

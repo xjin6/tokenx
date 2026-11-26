@@ -224,10 +224,10 @@ th:nth-child(6),td:nth-child(6){padding-left:14px}
 @media(max-width:760px){.source-cards{grid-template-columns:1fr}.issue{grid-template-columns:1fr 1fr}.issue>.primary{align-self:end;margin-top:0;margin-bottom:10px}.source-tools{gap:8px}.source-intro{margin-top:5px}}
 
 /* Daily allowance and usage history. */
-.daily-create{grid-column:1/-1;border-top:1px solid var(--line);padding-top:14px;display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+.daily-create{grid-column:1/-1;border-top:1px solid var(--line);padding-top:14px;display:flex;align-items:flex-start;gap:20px;flex-wrap:wrap}
 .daily-create .limit-check,.limit-check{display:flex;align-items:center;gap:8px;font-size:12px;white-space:nowrap}.limit-check input{width:15px;height:15px;margin:0!important;accent-color:#a371f7}
 .daily-controls{display:flex;gap:10px;align-items:center}.daily-controls label{font-size:10px;color:var(--muted)}.daily-controls input{width:64px;height:34px;padding:5px 8px;margin:5px 0 0!important;font-size:12px;text-align:center;font-variant-numeric:tabular-nums}.daily-controls input[type=text]{width:130px}.daily-controls input:disabled{opacity:.4}.timezone{font-size:10px;color:var(--muted);margin-top:19px}.daily-divider{height:26px;width:1px;background:var(--line);margin:18px 5px 0}
-#daily-create-summary{font-size:11px;margin:0;flex-basis:100%}.issue>.primary{grid-row:1;grid-column:5}
+#daily-create-error{grid-column:1/-1;font-size:11px;margin:0}.issue>.primary{grid-row:1;grid-column:5}
 .badge.quota{background:#31251e;color:#e2bd90;border-color:#634c36;font-size:9px}
 .daily-usage-link{display:inline-flex;align-items:center;gap:4px;color:#d5c8f4;padding:4px 0;border:0;border-bottom:1px dotted #65557b;border-radius:0;background:transparent!important;font-size:11px;font-variant-numeric:tabular-nums}.daily-usage-link:hover{color:#eadfff;border-color:#bd9bfa}.daily-usage-link .usage-dot{margin:0 1px 0 0}.daily-usage-link .usage-chevron{font-size:13px;color:#9184a8}
 #daily-dialog{max-width:680px;max-height:90vh;overflow:auto;padding:26px}#daily-dialog h2{margin:0}.daily-dialog-heading{display:flex;align-items:center;justify-content:space-between}.daily-dialog-heading>button{border:0;padding:4px 8px;font-size:16px}.daily-subtitle{font-size:11px;margin:9px 0 20px}
@@ -299,6 +299,24 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 .table-wrap>table col:nth-child(1){width:14.5%}.table-wrap>table col:nth-child(2){width:26%}.table-wrap>table col:nth-child(3){width:7%}.table-wrap>table col:nth-child(4){width:10%}.table-wrap>table col:nth-child(5){width:17%}.table-wrap>table col:nth-child(6){width:11%}.table-wrap>table col:nth-child(7){width:14.5%}
 .user-inline{display:grid;grid-template-columns:16px 18px minmax(0,1fr) 22px;gap:5px;width:100%}
 .user-inline .edit-user{justify-self:end}
+.user-inline .user-name{display:block;min-width:0;padding:3px 0;background:transparent;border:0;border-radius:3px;color:inherit;text-align:left;font:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.user-inline .user-name:hover{text-decoration:underline;text-underline-offset:3px;color:var(--accent)}
+.service-options{display:flex;align-items:center;flex-wrap:wrap;gap:7px 12px;min-width:0;border:0;padding:0;margin:0}
+.service-options legend{padding:0;margin:0 0 5px;font-size:10px;color:var(--muted)}
+.service-options label{display:inline-flex;gap:6px;align-items:center;color:var(--fg);font-size:12px;line-height:20px;cursor:pointer}
+.service-icon-defs{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
+.service-icon{display:block;width:12px;height:12px;flex:0 0 12px;fill:currentColor}
+.service-icon.claude{color:#d97757}
+.service-options input:disabled~.service-icon{filter:grayscale(1);opacity:.5}
+.service-options input[type=checkbox]{display:block;flex:none;accent-color:var(--accent);width:14px;height:14px;margin:0;padding:0;cursor:pointer}
+.service-options input[type=checkbox]:focus:not(:focus-visible){outline:none;box-shadow:none}
+.daily-create .service-options label{min-height:38px}
+.service-options .no-services,#account-services-result{font-size:11px;color:var(--muted)}
+/* Preserve the service-group width without showing an empty-selection message. */
+.service-options .no-services{display:inline!important;visibility:hidden}
+.daily-create .no-services{display:none!important}
+.service-policy{display:flex;gap:8px 16px;align-items:flex-end;flex-wrap:wrap;padding:8px 0 12px;border-bottom:1px solid var(--line);margin:0 0 12px}
+.service-policy button{padding:4px 9px;font-size:11px}.service-policy #account-services-result.error{color:var(--danger)}
 .drag-handle{width:16px;height:30px;padding:0!important;border:0!important;background:transparent!important;color:#756e86;cursor:grab;touch-action:none;display:grid;place-items:center;user-select:none}
 .drag-handle:hover,.drag-handle:focus-visible{color:#cfb5fa}.drag-handle svg{width:12px;height:18px}
 #rows tr.dragging{background:#a371f713;outline:1px solid #9a74d5;outline-offset:-1px}#rows tr.dragging .drag-handle{cursor:grabbing;color:#d7bbff}
@@ -413,6 +431,28 @@ html.admin-modal-open{overflow:hidden;overscroll-behavior:none;scrollbar-gutter:
 .badge.accounting{color:#e2bd90;background:#31251e;border-color:#634c36;font-size:9px}
 @media(max-width:760px){.daily-create{align-items:start;gap:14px}.quota-mode-field{flex-basis:100%}.quota-controls{flex-wrap:wrap;gap:12px 18px}.quota-modes span{padding:5px 12px}.quota-reset-fields .timezone{margin-bottom:8px}}
 @media(max-width:420px){.quota-controls{gap:12px}.quota-time-fields,.quota-reset-fields{gap:8px}.quota-modes span{padding:5px 10px}.quota-reset-fields .timezone{font-size:9px}.quota-credit-field input{width:110px!important}}
+/* Keep service, allowance and time controls on one row above the phone layout. */
+@media(min-width:761px){
+  .daily-create{flex-wrap:nowrap;align-items:flex-start;gap:12px}
+  .daily-create>.service-options,.daily-create>.quota-mode-field,.daily-create>.quota-controls{flex-shrink:0}
+  .daily-create .service-options,.daily-create .quota-controls{flex-wrap:nowrap}
+  .daily-create .quota-controls{gap:12px}
+  .daily-create .quota-time-fields{gap:8px}
+  .daily-create .quota-time-fields input{width:52px}
+  .daily-create .quota-reset-fields{gap:8px}
+  .daily-create .quota-reset-fields input{width:100px}
+}
+@media(min-width:761px) and (max-width:900px){
+  .daily-create{gap:8px}
+  .daily-create .service-options{column-gap:8px}
+  .daily-create .service-options label{gap:4px}
+  .daily-create .quota-modes span{padding-left:6px;padding-right:6px}
+  .daily-create .quota-controls{gap:8px}
+  .daily-create .quota-time-fields,.daily-create .quota-reset-fields{gap:6px}
+  .daily-create .quota-time-fields input{width:44px}
+  .daily-create .quota-reset-fields input{width:90px}
+  .daily-create .quota-reset-fields .timezone{font-size:9px}
+}
 /* Give source names the space previously reserved for the user reference. */
 @media(min-width:1101px){.issue{grid-template-columns:minmax(150px,1fr) 300px 78px 72px 248px auto}}
 @media(min-width:761px) and (max-width:1100px){.issue{grid-template-columns:minmax(80px,1fr) minmax(190px,1.6fr) 58px 58px 204px auto}}

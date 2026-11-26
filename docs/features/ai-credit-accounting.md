@@ -8,15 +8,17 @@ The local TokenX proxy observes usage counters in successful inference responses
 
 Every activation code receives a cumulative **estimated** AI-credit total across its devices. Existing connected-time accounting remains independent. Credits begin with the updated client; old activity cannot be reconstructed and old clients remain untracked. Model discovery/probes bypass this inference accounting path, so their possible upstream cost is not attributed to a customer.
 
-The server uses the versioned GitHub price table in `services/shared/ai-credit-pricing.json`, retrieved on 2026-10-21:
+As of 2026-11-26 the Worker checks GitHub's Copilot price list daily. It can fetch the same official data from the GitHub documentation repository if the first source fails. On failure it keeps the last valid snapshot and retries the check the next hour. The bundled starting catalog is in `services/shared/ai-credit-pricing.json`.
 
 - https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
 - https://docs.github.com/en/copilot/concepts/billing-and-usage/organizations-and-enterprises/billing
 - Usage schema: https://developers.openai.com/api/reference/resources/responses/methods/create.md
 
-1 AI credit = USD 0.01. Rates are USD per million tokens. Normal input is total input minus cached reads and cache writes; cache writes for a model without a separate write rate remain ordinary input. Reasoning tokens are included in output and never added a second time. The server selects the long-context tier per request. Historical totals retain the price used when the batch was accepted, rather than being recalculated when the table changes.
+1 AI credit = USD 0.01. Rates are USD per million tokens. Normal input excludes cached reads and separately priced cache writes. Reasoning tokens are already included in output. The server selects the context tier per request. Settled requests retain their original official price.
 
-Unknown models or missing input/output counters are counted as unpriced requests. Missing cache breakdown is treated as zero for that missing component to obtain a rough estimate, and marked incomplete. Admin distinguishes these states from an observed zero. The visible approximate total is not GitHub's invoice and can differ because of missing usage, interruptions, discounts, special account terms, price changes, or activity outside TokenX. The optional credit quota now uses these estimates to pause new requests in the supported client; client-reported counters are not tamper-proof or a billing-grade hard spending ceiling.
+For an unlisted but recognizable OpenAI model the server chooses a comparable rate and marks its usage **Provisional**. The five-minute reconciliation task processes up to 32 pending batch/model/day groups per run. Once GitHub lists an exact price, it replaces the reference amount with the new per-request calculation, applying the signed difference to the original day and the account's credit usage. An identifiable model with complete counters but no initial reference is also eligible for later settlement. Missing input or output counts can still yield **Unpriced**. Missing cache details produce a partial estimate. Admin credit amounts are estimates of GitHub list-price usage.
+
+The one-time November adjustment used the old reports for Beijing dates from 2026-11-18 through the server cutover. For each account and day, the reference uses ordinary input, cached input, cache writes and output at GPT‑6.2 Sol standard rates. The estimate assigns the fraction of those costs represented by unpriced requests, assuming similar average token use per request within each day. This adds a distinct **Historical estimate** to Admin reports only. The frozen daily amounts can be audited through `scripts/historical-credit-adjustment.mjs`. User allowances use the regular credit ledger.
 
 ## Reporting and storage
 

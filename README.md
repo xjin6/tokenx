@@ -2,13 +2,13 @@
 
 Unlimited tokens. The latest OpenAI models. All in Codex.
 
-TokenX connects the Codex desktop app or CLI to models available through the configured GitHub Copilot source. Users connect with a TokenX activation code. The local client manages the Codex connection; the hosted service manages codes, devices, expiration, usage limits and customer support.
+TokenX connects Codex, Claude and Grok through the configured account source. Users connect with a TokenX activation code. The local client manages the service bridges; the hosted service manages service permissions, codes, devices, expiration, shared usage limits and customer support.
 
-The current source version is **2.4.3**. Native ChatGPT login alongside the model gateway now works by default on clean installs and upgrades, including recovery from the old bridge placeholder authentication. The existing Codex icon opens the official desktop and the bridge switch retains its saved state during verification pauses. macOS packages are built outside OneDrive. Windows package checks verify native-account configuration and legacy-auth migration as well as the bundled device helper. It has not been published to the hosted update feed.
+The current source version is **2.4.4**. The client presents Codex, Claude and Grok controls with a shared account allowance. Services that an administrator has not enabled are unavailable. Service icons open their applications, and their hover glow follows the corresponding switch. Native ChatGPT login and the stable enabled-preference behavior are retained. The Admin and server permissions are deployed; building these client packages does not publish them to the hosted update feed.
 
 ## What the product includes
 
-- A dark desktop interface with the TokenX wordmark, a centered Codex control, plan expiration and the account's usage mode.
+- A dark desktop interface with the TokenX wordmark, Codex/Claude/Grok controls, plan expiration and the account's shared usage mode.
 - Administrator-configured device allowance for each code. Device usage is added together: two devices used for four hours each consume eight hours.
 - One allowance mode per code: no limit, daily connected time, or a total AI-credit allowance. Daily time resets at the user's configured Beijing-time boundary; total credits do not reset daily.
 - AI-credit estimates derived from returned model usage and the versioned price table. Estimates are not the provider's invoice, and older activity cannot be reconstructed.
@@ -16,7 +16,7 @@ The current source version is **2.4.3**. Native ChatGPT login alongside the mode
 - Verified model discovery, native reasoning capability matching and streaming compatibility. Version 2.3.1 preserves supported old provider IDs so existing Codex conversations can reconnect after an upgrade.
 - Native ChatGPT account/workspace authentication by default while model requests remain on the TokenX gateway. Exiting restores the prior provider without rolling back the native account.
 - A stable enabled-preference switch: temporary verification or quota pauses update status and activity indicators without flipping the user's saved choice.
-- Click the existing Codex icon to open or activate the official desktop; its size and the existing layout remain unchanged.
+- Click a service icon to open its application. Mac and Windows use a 400 × 576 logical content size, with a full pixel-animation footer and consistent spacing.
 
 ## Repository map
 
@@ -49,6 +49,8 @@ npm run build:win
 `npm start` runs the client and still requires a valid activation. The proxy listens on `127.0.0.1:18921`; the client interface uses `127.0.0.1:18922`.
 
 Use `npm run build:mac` on macOS to produce `dist/TokenX_Mac.zip` and its SHA-256 sidecar. Source stamping, compiler output, the unpacked app, and ZIP extraction checks stay in a disposable local directory outside OneDrive. Use `npm run build:win` on Windows x64 to produce `dist/tokenx.exe` and the matching `dist/TokenX_Windows.zip`. The Windows native helper is embedded in the EXE. Existing historical build records remain in `output/`; they do not describe a new build automatically.
+
+On macOS, `npm run build:win -- --cross` can package the current Windows client when a verified native Windows EXE/build record and unchanged helper source are available. It preserves that native evidence outside OneDrive, verifies the official Windows runtime and all embedded files, and records that the new EXE has not been executed on Windows. A changed native helper requires a Windows build. Cross trial records use `output/last-windows-cross-build.json`; `--no-publish` leaves current distribution files and their canonical build record untouched.
 
 Build tools are installed and reused in a per-machine temporary cache outside OneDrive. Do not run a separate `npm ci` in this checkout. `npm run tools:prepare` prepares the build-tool cache, and `npm run tools:path` prints its location. Source manifests and lockfiles stay in the repository.
 

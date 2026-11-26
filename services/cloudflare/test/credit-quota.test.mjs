@@ -178,6 +178,19 @@ test('preflight rejects an unknown model without changing counters; a mode-chang
   const result=await app.report(g,dev,{model:'unknown-model'});assert.equal(result.body.error,'model_pricing_unavailable');assert.equal(raced,true);
 });
 
+test('credit-mode preflight accepts a comparable new model and the report enforces its provisional cost', async t => {
+  const app = setup(t), dev = await device(), issued = await app.issue(creditPolicy(1));
+  const grant = (await app.grant(issued,dev)).body, model = 'gpt-13.7-sol';
+  const admission = await app.report(grant,dev,{model});
+  assert.equal(admission.status,200); assert.equal(admission.body.quota.usedCredits,0);
+  const settled = await app.credits(grant,dev,[app.record({model})]);
+  assert.equal(settled.status,200); assert.equal(settled.body.quota.accountingBlocked,false);
+  assert.ok(settled.body.quota.usedCredits>1); assert.equal(settled.body.quota.exhausted,true);
+  assert.equal(settled.body.quota.remainingCredits,0);
+  const detail=(await app.call('/admin/api/upstream-check',{action:'license-credit-history',id:issued.id,days:7},true)).body;
+  assert.equal(detail.total.provisionalRequests,1); assert.equal(detail.total.provisionalCredits,settled.body.quota.usedCredits);
+});
+
 test('quota-setting races retry one receipt and lifetime increment, while daily-history write errors roll back everything',async t=>{
   const app=setup(t),dev=await device(),issued=await app.issue(creditPolicy()),g=(await app.grant(issued,dev)).body;
   app.DB.beforeBatch=async()=>{const r=await app.set(issued.id,creditPolicy(400));assert.equal(r.status,200);};

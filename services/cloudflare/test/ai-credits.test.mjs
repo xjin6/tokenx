@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import worker from '../src/worker.js';
-import {creditRecords,estimateCreditRecord,creditSummary,cleanupCredits,CREDIT_MAX_AGE} from '../src/ai-credits.js';
+import {creditRecords,estimateCreditRecord,creditSummary,cleanupCredits,reconcileCreditRates,CREDIT_MAX_AGE} from '../src/ai-credits.js';
+import {bundledCreditRates} from '../src/credit-rates.js';
 
 function database(){
   const db=new DatabaseSync(':memory:');
@@ -292,4 +293,137 @@ test('credit history reads stored cost and pricing version without applying the 
     assert.equal(summary.estimatedCredits,1.234567);assert.equal(summary.pricingVersion,'historical-fixture');
   }
   assert.equal(app.env.DB.raw.prepare('SELECT total_changes() AS n').get().n,before);
+});
+
+async function publishFixturePrices(env, version, rates) {
+  const models = {...bundledCreditRates.models, ...rates};
+  await env.DB.prepare(`INSERT INTO credit_rate_catalog VALUES(1,?,?,1)
+    ON CONFLICT(id) DO UPDATE SET version=excluded.version, models_json=excluded.models_json`)
+    .bind(version, JSON.stringify(models)).run();
+  return {...bundledCreditRates, models, version};
+}
+
+const flatRate = (input, cachedInput, cacheWrite, output) => ({input, cachedInput, cacheWrite, output});
+
+test('provisional prices settle by model and individual tier, with a refund and an increase on their original days', async t => {
+  const app = setup(t), dev = await device(), issued = await app.issue(), granted = await app.grant(issued, dev);
+  const model = 'gpt-15.7-astra';
+  const start = Math.floor((app.now + 28800) / 86400) * 86400 - 28800;
+  const y = start - 1;
+  const records = [sample(y, {model, inputTokens: 30, outputTokens: 40, cachedInputTokens: 1, cacheWriteTokens: null}),
+    sample(y, {model, inputTokens: 30, outputTokens: 40, cachedInputTokens: 1, cacheWriteTokens: null}),
+    sample(start, {model, inputTokens: 501, outputTokens: 123, cacheWriteTokens: null})];
+  const packet = await app.payload(granted, dev, records);
+  const [first, duplicate] = await Promise.all([app.call('/v1/credits', packet), app.call('/v1/credits', packet)]);
+  assert.equal(first.status, 200); assert.equal(duplicate.status, 200);
+  const history = async () => (await app.call('/admin/api/upstream-check', {action:'license-credit-history', id:issued.id, days:7}, true)).body;
+  const before = await history();
+  assert.equal(before.total.pricedRequests, 3); assert.equal(before.total.provisionalRequests, 3);
+  assert.equal(before.total.provisionalCredits, before.total.estimatedCredits);
+  assert.equal(before.total.incompleteRequests, 3);
+  assert.equal((await app.env.DB.prepare('SELECT COUNT(*) AS n FROM credit_repricing_groups').first()).n, 2);
+  // Still unpublished at the same price version. A cron tick has no work.
+  assert.deepEqual(await reconcileCreditRates(app.env), {checked:0, settled:0});
+  const official = await publishFixturePrices(app.env, 'fixture-official', {[model]: {contextThreshold:500,
+    default:flatRate(.017, .0025, 0, .0075), longContext:flatRate(80, 20, 40, 200)}});
+  const expected = records.map(record => estimateCreditRecord(record, official));
+  const [run1, run2] = await Promise.all([reconcileCreditRates(app.env), reconcileCreditRates(app.env)]);
+  assert.equal(run1.settled + run2.settled, 2);
+  const after = await history();
+  assert.ok(after.history[1].estimatedCredits < before.history[1].estimatedCredits);
+  assert.ok(after.today.estimatedCredits > before.today.estimatedCredits);
+  assert.equal(after.history[1].estimatedCredits, (expected[0].microcredits + expected[1].microcredits) / 1000000);
+  assert.equal(after.today.estimatedCredits, expected[2].microcredits / 1000000);
+  for (const sum of [after.total, after.range]) {
+    assert.equal(sum.provisionalRequests, 0); assert.equal(sum.provisionalCredits, 0);
+    assert.equal(sum.pricedRequests, 3); assert.equal(sum.reportedRequests, 3); assert.equal(sum.incompleteRequests, 1);
+    assert.equal(sum.estimatedCredits, expected.reduce((a, r) => a + r.microcredits, 0) / 1000000);
+    assert.equal(sum.inputTokens, before.total.inputTokens);
+  }
+  assert.ok(after.quota.revision > before.quota.revision);
+  const settled = (await app.env.DB.prepare('SELECT samples,reference_model,official_model FROM credit_repricing_groups').all()).results;
+  assert.ok(settled.every(r => r.samples === null && r.reference_model && r.official_model === model));
+  assert.equal((await app.call('/v1/credits', packet)).body.duplicate, true);
+  assert.equal((await history()).quota.revision, after.quota.revision);
+});
+
+test('a previously unknown model can settle later; records missing primary counts stay unpriced', async t => {
+  const app = setup(t), dev = await device(), issued = await app.issue(), granted = await app.grant(issued, dev);
+  const model = 'new-vendor-model';
+  const records = [sample(app.now, {model}), sample(app.now, {model, inputTokens:null})];
+  await app.call('/v1/credits', await app.payload(granted, dev, records));
+  const history = async () => (await app.call('/admin/api/upstream-check', {action:'license-credit-history', id:issued.id, days:7}, true)).body;
+  const before = await history();
+  assert.equal(before.total.estimatedCredits, null); assert.equal(before.total.unpricedRequests, 2);
+  await publishFixturePrices(app.env, 'still-unpublished', {});
+  assert.deepEqual(await reconcileCreditRates(app.env), {checked:1, settled:0});
+  assert.deepEqual(await reconcileCreditRates(app.env), {checked:0, settled:0});
+  const official = await publishFixturePrices(app.env, 'newly-published', {[model]: {contextThreshold:null, default:flatRate(1,.1,0,2)}});
+  const amount = estimateCreditRecord(records[0], official).microcredits;
+  assert.deepEqual(await reconcileCreditRates(app.env), {checked:1, settled:1});
+  const after = await history();
+  assert.equal(after.total.estimatedCredits, amount / 1000000);
+  assert.equal(after.total.reportedRequests, 2); assert.equal(after.total.unpricedRequests, 1);
+  assert.equal(after.total.pricedRequests, 1); assert.equal(after.total.provisionalRequests, 0);
+  assert.ok(after.quota.revision > before.quota.revision);
+});
+
+test('the original receipt guard and catalog version cover pending detail, concurrent publication and failed settlement', async t => {
+  const app = setup(t), dev = await device(), issued = await app.issue(), granted = await app.grant(issued, dev);
+  const model = 'gpt-17.9-sol';
+  const record = sample(app.now, {model});
+  const packet = await app.payload(granted, dev, [record]);
+  app.env.DB.raw.exec("CREATE TRIGGER reject_pending BEFORE INSERT ON credit_repricing_groups BEGIN SELECT RAISE(ABORT,'test-only'); END;");
+  assert.equal((await app.call('/v1/credits', packet)).status, 503);
+  assert.equal((await app.env.DB.prepare('SELECT COUNT(*) AS n FROM license_credit_batches').first()).n, 0);
+  assert.equal((await app.env.DB.prepare('SELECT COUNT(*) AS n FROM license_credit_totals').first()).n, 0);
+  app.env.DB.raw.exec('DROP TRIGGER reject_pending');
+  assert.equal((await app.call('/v1/credits', packet)).status, 200);
+  await publishFixturePrices(app.env, 'official-v1', {[model]:{contextThreshold:null, default:flatRate(1,.1,0,2)}});
+  const run = app.env.DB.batch.bind(app.env.DB);
+  let change = true;
+  const officialRate = {contextThreshold:null, default:flatRate(3,.25,0,9)};
+  t.mock.method(app.env.DB,'batch',async statements => {
+    if (change) { change = false; await publishFixturePrices(app.env, 'official-v2', {[model]:officialRate}); }
+    return run(statements);
+  });
+  assert.equal((await reconcileCreditRates(app.env)).settled, 0);
+  app.env.DB.raw.exec("CREATE TRIGGER reject_settlement BEFORE UPDATE ON license_credit_totals BEGIN SELECT RAISE(ABORT,'test-only'); END;");
+  await assert.rejects(reconcileCreditRates(app.env), /test-only/);
+  assert.equal((await app.env.DB.prepare('SELECT provisional_requests FROM license_credit_days').first()).provisional_requests, 1);
+  assert.equal((await app.env.DB.prepare('SELECT official_microcredits FROM credit_repricing_groups').first()).official_microcredits, null);
+  app.env.DB.raw.exec('DROP TRIGGER reject_settlement');
+  assert.equal((await reconcileCreditRates(app.env)).settled, 1);
+  assert.equal((await app.env.DB.prepare('SELECT microcredits FROM license_credit_totals').first()).microcredits, 39000000);
+});
+
+test('a new catalog winning an in-flight batch uses the new official rate exactly once', async t => {
+  const app = setup(t), dev = await device(), issued = await app.issue(), granted = await app.grant(issued, dev);
+  const model = 'gpt-17.7-terra', run = app.env.DB.batch.bind(app.env.DB);
+  let raced = false;
+  t.mock.method(app.env.DB, 'batch', async statements => {
+    if (!raced) { raced = true; await publishFixturePrices(app.env, 'before-commit', {[model]:{contextThreshold:null, default:flatRate(3,.25,0,9)}}); }
+    return run(statements);
+  });
+  const packet = await app.payload(granted, dev, [sample(app.now, {model})]);
+  assert.equal((await app.call('/v1/credits', packet)).body.pricingVersion, 'before-commit');
+  const sum = await app.env.DB.prepare('SELECT * FROM license_credit_totals').first();
+  assert.equal(sum.priced_requests, 1); assert.equal(sum.microcredits, 39000000); assert.equal(sum.provisional_requests, 0);
+  assert.equal((await app.env.DB.prepare('SELECT COUNT(*) AS n FROM credit_repricing_groups').first()).n, 0);
+});
+
+test('a historical display estimate is visible in the list, daily, range and total but preserves quota and real request counts', async t => {
+  const app = setup(t), dev = await device(), issued = await app.issue(), granted = await app.grant(issued, dev);
+  await app.call('/v1/credits', await app.payload(granted, dev, [sample(app.now,{inputTokens:null})]));
+  for (const table of ['license_credit_days','license_credit_totals']) {
+    await app.env.DB.prepare(`UPDATE ${table} SET historical_microcredits=12345,historical_estimated_requests=1 WHERE license_id=?`).bind(issued.id).run();
+  }
+  const h = (await app.call('/admin/api/upstream-check',{action:'license-credit-history',id:issued.id,days:7},true)).body;
+  const list = (await app.call('/admin/api/licenses',undefined,true)).body;
+  for (const summary of [list.licenses[0].ai_credits,h.total,h.today,h.range]) {
+    assert.equal(summary.reportedRequests,1);assert.equal(summary.pricedRequests,0);assert.equal(summary.unpricedRequests,1);
+    assert.equal(summary.estimatedCredits,0.012345);assert.equal(summary.historicalEstimatedRequests,1);
+    assert.equal(summary.historicalEstimateCredits,0.012345);
+  }
+  assert.equal(h.quota.usedCredits,0);assert.equal(list.licenses[0].quota.usedCredits,0);assert.equal(h.quota.revision,1);
 });

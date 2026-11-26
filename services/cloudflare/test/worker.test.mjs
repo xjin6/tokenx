@@ -48,6 +48,211 @@ test('administrator authentication, encrypted code retrieval, secret redaction a
   assert.equal((await app.call('/admin/api/licenses',{note:'x'.repeat(9000)},true)).status,413);
 });
 
+const codexOnly = {codex:true,claude:false}, claudeOnly = {codex:false,claude:true};
+const allServices = {codex:true,claude:true}, noServices = {codex:false,claude:false};
+const adminServices = services => ({...services,grok:false});
+
+async function serviceGrant(app, dev, issued, options = {}) {
+  await app.resetRate(issued.id);
+  const purpose = options.session ? 'renew' : 'activate';
+  const challenge = await app.call('/v1/challenge', {
+    purpose, publicKey:dev.publicKey, usageProtocol:2, creditQuotaProtocol:2,
+    ...(options.legacy ? {} : {serviceProtocol:options.serviceProtocol??1}),
+    ...(options.session ? {session:options.session} : {code:issued.code}),
+  });
+  if(challenge.status!==200)return challenge;
+  assert.equal(JSON.parse(challenge.body.message).serviceProtocol,options.legacy?undefined:options.serviceProtocol??1);
+  return app.prove(dev,challenge.body,purpose);
+}
+const editServices = (app,id,services,expectedServicesVersion) =>
+  app.call('/admin/api/licenses',{action:'set-services',id,services,expectedServicesVersion},true);
+async function serviceReport(app,dev,grant,fields={}){
+  const message=JSON.stringify({domain:'tokenx-usage-v2',session:grant.session,runId:crypto.randomUUID(),sequence:1,
+    creditQuotaProtocol:2,event:'status',...fields});
+  return app.call('/v1/usage',{message,signature:await dev.sign(message)});
+}
+
+test('service masks default to Codex, support any subset, are versioned and survive replacement',async t=>{
+  const app=setup(t),issued=await app.issue();
+  assert.deepEqual(issued.services,adminServices(codexOnly));assert.equal(issued.servicesVersion,0);
+  for(const invalid of [null,[],{}, {codex:true},{codex:1,claude:false},{...allServices,other:false}]){
+    assert.equal((await app.call('/admin/api/licenses',{note:'Invalid',services:invalid},true)).body.error,'invalid_services');
+  }
+  const bulk=await app.call('/admin/api/licenses',{note:'Bulk',count:2,services:claudeOnly},true);
+  assert.equal(bulk.status,201);assert.deepEqual(bulk.body.codes.map(c=>c.services),[adminServices(claudeOnly),adminServices(claudeOnly)]);
+  assert.equal((await app.call('/admin/api/licenses',{action:'set-services',id:issued.id,services:allServices,expectedServicesVersion:0})).status,401);
+  const [a,b]=await Promise.all([editServices(app,issued.id,allServices,0),editServices(app,issued.id,claudeOnly,0)]);
+  assert.deepEqual([a.status,b.status].sort(),[200,409]);
+  const winner=a.status===200?a:b, other=a.status===409?a:b;
+  assert.equal(other.body.error,'services_changed');
+  assert.deepEqual(other.body.services,winner.body.services);
+  const retry=await editServices(app,issued.id,winner.body.services,0);
+  assert.equal(retry.body.changed,false);assert.equal(retry.body.servicesVersion,1);
+  assert.equal((await app.env.DB.prepare("SELECT COUNT(*) AS n FROM admin_events WHERE action='set-services' AND license_id=?").bind(issued.id).first()).n,1);
+  const codeRow=(await app.call('/admin/api/licenses',undefined,true)).body.licenses.find(row=>row.id===issued.id);
+  assert.deepEqual(codeRow.services,winner.body.services);assert.equal(codeRow.servicesVersion,1);
+  const replaced=await app.call('/admin/api/licenses/'+issued.id+'/replace',{},true);
+  assert.equal(replaced.status,200);assert.deepEqual(replaced.body.services,winner.body.services);
+  assert.equal((await editServices(app,issued.id,noServices,1)).body.error,'already_replaced');
+});
+
+test('a metadata-only session can connect offline upstream, receive a grant edit, and settle shared time',async t=>{
+  const app=setup(t),dev=await device(),issued=(await app.call('/admin/api/licenses',{note:'No services',services:noServices},true)).body.codes[0];
+  const first=await serviceGrant(app,dev,issued);assert.equal(first.status,200);
+  assert.equal(first.body.copilotToken,null);assert.deepEqual(first.body.services,noServices);
+  assert.ok(first.body.session);assert.equal(app.upstreamCalls,0);
+  const plain=await serviceReport(app,dev,first.body);
+  assert.equal(plain.status,200);assert.deepEqual(plain.body.services,noServices);
+  const denied=await serviceReport(app,dev,first.body,{service:'claude'});
+  assert.equal(denied.status,403);assert.equal(denied.body.error,'service_not_enabled');
+  assert.deepEqual(denied.body.services,noServices);assert.equal(denied.body.servicesVersion,0);
+  assert.equal((await serviceReport(app,dev,first.body,{event:'start'})).body.error,'service_not_enabled');
+  assert.equal(app.upstreamCalls,0);
+  assert.equal((await editServices(app,issued.id,claudeOnly,0)).status,200);
+  const refreshed=await serviceReport(app,dev,first.body);
+  assert.deepEqual(refreshed.body.services,claudeOnly);assert.equal(refreshed.body.servicesVersion,1);
+  const granted=await serviceGrant(app,dev,issued,{session:first.body.session});assert.equal(granted.body.copilotToken,'temporary-test-token');
+  const run=crypto.randomUUID();
+  const start=await serviceReport(app,dev,granted.body,{runId:run,event:'start'});
+  assert.equal(start.status,200);assert.equal(start.body.usage.active,true);
+  assert.equal((await editServices(app,issued.id,noServices,1)).status,200);
+  assert.equal((await serviceReport(app,dev,granted.body,{runId:run,event:'heartbeat',sequence:2})).status,403);
+  const stopped=await serviceReport(app,dev,granted.body,{runId:run,event:'stop',sequence:3});
+  assert.equal(stopped.status,200);assert.equal(stopped.body.usage.active,false);assert.deepEqual(stopped.body.services,noServices);
+  assert.equal((await serviceGrant(app,dev,issued,{session:granted.body.session})).body.copilotToken,null);
+  assert.equal((await app.env.DB.prepare('SELECT count(*) AS n FROM license_devices WHERE license_id=?').bind(issued.id).first()).n,1);
+});
+
+test('legacy proofs cannot grant removed Codex on activation, renewal or after an edit during the challenge',async t=>{
+  const app=setup(t),dev=await device(),issued=await app.issue();
+  const first=await serviceGrant(app,dev,issued,{legacy:true});assert.equal(first.status,200);
+  assert.equal((await serviceReport(app,dev,first.body,{service:'claude',serviceProtocol:1})).body.error,'invalid_request');
+  await app.resetRate(issued.id);
+  const pending=await app.call('/v1/challenge',{purpose:'renew',session:first.body.session,publicKey:dev.publicKey,usageProtocol:2});
+  assert.equal((await editServices(app,issued.id,claudeOnly,0)).status,200);
+  assert.equal((await app.prove(dev,pending.body,'renew')).body.error,'authorization_changed');
+  assert.equal((await serviceGrant(app,dev,issued,{legacy:true,session:first.body.session})).body.error,'authorization_changed');
+  assert.equal((await serviceGrant(app,dev,issued,{legacy:true})).status,426);
+  assert.equal((await serviceReport(app,dev,first.body)).body.error,'authorization_changed');
+  const updated=await serviceGrant(app,dev,issued,{session:first.body.session});assert.equal(updated.status,200);
+  assert.deepEqual(updated.body.services,claudeOnly);
+});
+
+test('service preflights enforce the current code in all quota modes without adding a run or credits',async t=>{
+  const app=setup(t),dev=await device();
+  for(const policy of [{},{dailyLimit:30},{quotaMode:'credits',creditLimit:50}]){
+    const issued=(await app.call('/admin/api/licenses',{note:'Preflight',services:claudeOnly,...policy},true)).body.codes[0];
+    const g=(await serviceGrant(app,dev,issued)).body;
+    const args={serviceProtocol:1,model:'gpt-6-astra'};
+    assert.equal((await serviceReport(app,dev,g,{...args,service:'codex'})).body.error,'service_not_enabled');
+    const allowed=await serviceReport(app,dev,g,{...args,service:'claude'});
+    assert.equal(allowed.status,200);assert.deepEqual(allowed.body.services,claudeOnly);
+    assert.equal(allowed.body.usage.totalSeconds,0);assert.equal(allowed.body.quota.usedCredits,0);
+    assert.equal((await serviceReport(app,dev,g,{...args,service:'invalid'})).status,400);
+    assert.equal((await serviceReport(app,dev,g,args)).status,400);
+    const changed=await editServices(app,issued.id,allServices,0);assert.equal(changed.status,200);
+    assert.equal((await serviceReport(app,dev,g,{...args,service:'codex'})).body.servicesVersion,1);
+    assert.equal((await editServices(app,issued.id,codexOnly,1)).status,200);
+    assert.equal((await serviceReport(app,dev,g,{...args,service:'claude'})).status,403);
+  }
+});
+
+test('an upstream token arriving after both services were turned off is withheld',async t=>{
+  const app=setup(t),dev=await device(),issued=await app.issue();
+  t.mock.method(globalThis,'fetch',async()=>{
+    assert.equal((await editServices(app,issued.id,noServices,0)).status,200);
+    return Response.json({token:'must-not-escape',expires_at:Math.floor(Date.now()/1000)+1800});
+  });
+  const grant=await serviceGrant(app,dev,issued);
+  assert.equal(grant.status,200);assert.equal(grant.body.copilotToken,null);
+  assert.deepEqual(grant.body.services,noServices);assert.equal(grant.body.servicesVersion,1);
+});
+
+test('Grok uses negotiated v2 grants while a v1 client sees its original two services',async t=>{
+  const app=setup(t),dev=await device(),onlyGrok={codex:false,claude:false,grok:true};
+  const issued=(await app.call('/admin/api/licenses',{note:'Grok',services:onlyGrok},true)).body.codes[0];
+  assert.deepEqual(issued.services,onlyGrok);
+  const old=(await serviceGrant(app,dev,issued)).body;
+  assert.equal(old.serviceProtocol,1);assert.deepEqual(old.services,noServices);
+  assert.equal(old.copilotToken,null);assert.equal(app.upstreamCalls,0);
+  assert.equal((await serviceReport(app,dev,old,{service:'grok',serviceProtocol:1})).status,400);
+  assert.equal((await serviceReport(app,dev,old,{service:'grok',serviceProtocol:2})).status,400);
+  const fresh=(await serviceGrant(app,dev,issued,{session:old.session,serviceProtocol:2})).body;
+  assert.equal(fresh.serviceProtocol,2);assert.deepEqual(fresh.services,onlyGrok);
+  assert.equal(fresh.copilotToken,'temporary-test-token');
+  const status=await serviceReport(app,dev,fresh,{service:'grok',serviceProtocol:2,model:'grok-4.7'});
+  assert.equal(status.status,200);assert.deepEqual(status.body.services,onlyGrok);
+  const denied=await serviceReport(app,dev,fresh,{service:'codex',serviceProtocol:2});
+  assert.equal(denied.status,403);assert.equal(denied.body.serviceProtocol,2);assert.deepEqual(denied.body.services,onlyGrok);
+  const legacy=await serviceGrant(app,dev,issued,{legacy:true});
+  assert.equal(legacy.status,426);
+});
+
+test('an older Admin edit preserves Grok and code replacement inherits all three rights',async t=>{
+  const app=setup(t),all={codex:true,claude:true,grok:true};
+  const issued=(await app.call('/admin/api/licenses',{note:'Three services',services:all},true)).body.codes[0];
+  const changed=await editServices(app,issued.id,claudeOnly,0);
+  assert.equal(changed.status,200);assert.deepEqual(changed.body.services,{...claudeOnly,grok:true});
+  const retry=await editServices(app,issued.id,claudeOnly,0);
+  assert.equal(retry.body.changed,false);assert.equal(retry.body.servicesVersion,1);
+  const replacement=await app.call('/admin/api/licenses/'+issued.id+'/replace',{},true);
+  assert.deepEqual(replacement.body.services,{...claudeOnly,grok:true});
+  const full=await editServices(app,replacement.body.id,{...noServices,grok:false},0);
+  assert.equal(full.status,200);assert.deepEqual(full.body.services,{...noServices,grok:false});
+});
+
+test('a Grok grant revoked while its upstream credential is minted returns only metadata',async t=>{
+  const app=setup(t),dev=await device();
+  const issued=(await app.call('/admin/api/licenses',{note:'Grok race',services:{...noServices,grok:true}},true)).body.codes[0];
+  t.mock.method(globalThis,'fetch',async()=>{
+    assert.equal((await editServices(app,issued.id,{...noServices,grok:false},0)).status,200);
+    return Response.json({token:'must-not-escape',expires_at:Math.floor(Date.now()/1000)+1800});
+  });
+  const grant=await serviceGrant(app,dev,issued,{serviceProtocol:2});
+  assert.equal(grant.status,200);assert.equal(grant.body.copilotToken,null);
+  assert.deepEqual(grant.body.services,{...noServices,grok:false});
+});
+
+test('Grok migration adds a disabled service without rewriting the existing mask or license data',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const dir=new URL('../migrations/',import.meta.url),target='0024_grok_service.sql';
+  for(const file of readdirSync(dir).filter(f=>f.endsWith('.sql')&&f<target).sort())db.exec(readFileSync(new URL(file,dir),'utf8'));
+  db.prepare("INSERT INTO licenses(id,code_digest,prefix,note,source_id,created_at,status,service_mask,services_version,daily_limit_seconds) VALUES('old','old','old','Existing','default',10,'disabled',3,7,7200)").run();
+  const before={...db.prepare("SELECT * FROM licenses WHERE id='old'").get()};
+  db.exec(readFileSync(new URL(target,dir),'utf8'));
+  const {grok_enabled,...after}=db.prepare("SELECT * FROM licenses WHERE id='old'").get();
+  assert.equal(grok_enabled,0);assert.deepEqual(after,before);
+  assert.throws(()=>db.prepare("UPDATE licenses SET grok_enabled=2 WHERE id='old'").run(),/CHECK/);
+  assert.throws(()=>db.prepare("UPDATE licenses SET service_mask=4 WHERE id='old'").run(),/CHECK/);
+});
+
+test('a signed model preflight rechecks an admin service change during upstream verification',async t=>{
+  const app=setup(t),dev=await device(),issued=(await app.call('/admin/api/licenses',{note:'Race',services:claudeOnly},true)).body.codes[0];
+  const grant=(await serviceGrant(app,dev,issued)).body;
+  let now=Date.now();t.mock.method(Date,'now',()=>now);now+=61000;
+  t.mock.method(globalThis,'fetch',async()=>{
+    await editServices(app,issued.id,codexOnly,0);
+    return Response.json({token:'fresh-upstream-token',expires_at:now/1000+1800});
+  });
+  const check=await serviceReport(app,dev,grant,{service:'claude',model:'gpt-6-astra',serviceProtocol:1});
+  assert.equal(check.status,403);assert.equal(check.body.error,'service_not_enabled');
+  assert.deepEqual(check.body.services,codexOnly);assert.equal(check.body.servicesVersion,1);
+});
+
+test('service migration preserves previously issued IDs, bindings, counters and quota mode',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const dir=new URL('../migrations/',import.meta.url),target='0023_license_services.sql';
+  for(const name of readdirSync(dir).filter(n=>n.endsWith('.sql')&&n<target).sort())db.exec(readFileSync(new URL(name,dir),'utf8'));
+  db.prepare("INSERT INTO licenses(id,code_digest,prefix,note,source_id,created_at,device_hash,device_key,credit_limit_microcredits) VALUES('legacy','digest','pre','Existing','default',1,'hash','key',12000000)").run();
+  db.prepare("INSERT INTO license_usage(license_id,total_seconds,active,run_id,sequence,binding_version,last_seen_at,sent_at) VALUES('legacy',345,0,'run',5,1,1000,1000)").run();
+  const originalLicense=db.prepare("SELECT * FROM licenses WHERE id='legacy'").get();
+  const originalUsage=db.prepare("SELECT * FROM license_usage WHERE license_id='legacy'").get();
+  db.exec(readFileSync(new URL(target,dir),'utf8'));
+  const {service_mask,services_version,...migrated}=db.prepare("SELECT * FROM licenses WHERE id='legacy'").get();
+  assert.deepEqual(migrated,{...originalLicense});assert.equal(service_mask,1);assert.equal(services_version,0);
+  assert.deepEqual(db.prepare("SELECT * FROM license_usage WHERE license_id='legacy'").get(),originalUsage);
+});
+
 test('only the first device binds; a replay or copied session cannot authorize another device',async t=>{
   const app=setup(t),a=await device(),b=await device(),issued=await app.issue();
   const c=await app.challenge(a,issued.code);const first=await app.prove(a,c);

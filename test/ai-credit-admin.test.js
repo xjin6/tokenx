@@ -8,6 +8,27 @@ const source=fs.readFileSync(path.join(__dirname,'../services/cloudflare/public/
 const context=vm.createContext({});
 vm.runInContext(source.slice(source.indexOf('function aiCreditView('),source.indexOf('function aiCreditCell(')),context);
 const view=usage=>context.aiCreditView(usage);
+vm.runInContext(source.slice(source.indexOf('function creditCoverage('),source.indexOf('function creditMetric(')),context);
+
+test('the historical add-on is visible even on an otherwise fully unpriced day',()=>{
+  const day={estimatedCredits:42,historicalEstimateCredits:42,historicalEstimatedRequests:8,
+    reportedRequests:8,pricedRequests:0,unpricedRequests:8};
+  assert.equal(view(day).text,'42');
+  assert.equal(context.creditCoverage(day),'Historical estimate');
+  assert.match(view(day).title,/reporting only/);
+  assert.doesNotMatch(view(day).title,/excluded/);
+  const mixed={...day,historicalEstimatedRequests:6};
+  assert.equal(context.creditCoverage(mixed),'Partial');
+  assert.match(view(mixed).title,/2 requests are excluded/);
+});
+
+test('the report distinguishes comparable model estimates until official settlement',()=>{
+  const pending={estimatedCredits:12.5,reportedRequests:2,pricedRequests:2,provisionalCredits:8,provisionalRequests:1};
+  assert.equal(context.creditCoverage(pending),'Provisional');
+  assert.match(view(pending).title,/1 request priced at published rates/);
+  assert.match(view(pending).title,/8 credits/);
+  assert.equal(context.creditCoverage({...pending,provisionalRequests:0}),'Estimated');
+});
 
 test('credit display distinguishes unreported, unpriced, and a reported zero',()=>{
   assert.equal(view(undefined).text,'—');

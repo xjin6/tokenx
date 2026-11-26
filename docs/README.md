@@ -42,6 +42,8 @@ status.
 
 ## Release and implementation records
 
+- [TokenX 2.4.4 Mac and Windows packages](releases/client-packages-2.4.4.md)
+- [Admin and three-service permissions, November 26](releases/admin-services-20261126.md)
 - [2.3.1 provider compatibility fix](releases/provider-compatibility-fix-2.3.1.md)
 - [2.3.0 credits, messages and updater release](releases/release-2.3.0.md)
 - [Windows 2.3.0](releases/windows-release-2.3.0.md)

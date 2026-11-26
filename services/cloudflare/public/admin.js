@@ -45,6 +45,8 @@ const errors={
   invalid_credit_limit:'Choose 0.01 to 1,000,000 AI credits, with at most two decimal places.',
   invalid_quota_mode:'Choose one usage limit mode: No limit, Time, or AI credits.',
   invalid_reset_time:'Use a 24-hour reset time, such as 00:00 or 04:00.',
+  services_changed:'The service selection changed elsewhere. Check the current selection and try again.',
+  invalid_services:'Choose a valid service selection.',
   invalid_request:'Check the information you entered and try again.'
 };
 let messageOwner='',messageRevision=0;
@@ -59,7 +61,7 @@ async function api(path,body,method){
     throw Error('The service returned an invalid response (HTTP '+r.status+'). Please try again.');
   }
   if(secret!==authorization)throw Error('Your administrator session has changed.');
-  if(!r.ok)throw Error(errors[d.error]||'The operation could not be completed (HTTP '+r.status+'). Please try again.');
+  if(!r.ok)throw Object.assign(Error(errors[d.error]||'The operation could not be completed (HTTP '+r.status+'). Please try again.'),{code:d.error});
   return d;
 }
 async function action(fn){if(busy)return;busy=true;try{await fn();}catch(e){message(e.message,true);}finally{busy=false;}}
@@ -74,17 +76,25 @@ function aiCreditView(usage){
   const unpriced=Number.isSafeInteger(usage?.unpricedRequests)&&usage.unpricedRequests>0?usage.unpricedRequests:0;
   const incomplete=Number.isSafeInteger(usage?.incompleteRequests)&&usage.incompleteRequests>0?usage.incompleteRequests:0;
   const priced=Number.isSafeInteger(usage?.pricedRequests)&&usage.pricedRequests>0?usage.pricedRequests:0;
+  const historical=Math.min(unpriced,Math.max(0,usage?.historicalEstimatedRequests||0));
+  const provisional=Math.min(priced,Math.max(0,usage?.provisionalRequests||0));
+  const excluded=unpriced-historical;
   const value=usage?.estimatedCredits;
-  const known=reported>0&&priced>0&&typeof value==='number'&&Number.isFinite(value)&&value>=0;
-  const partial=reported>0&&(unpriced>0||incomplete>0);
+  const known=reported>0&&(priced>0||historical>0)&&typeof value==='number'&&Number.isFinite(value)&&value>=0;
+  const partial=reported>0&&(excluded>0||incomplete>0||provisional>0||historical>0);
   if(!known)return {text:'—',partial,title:reported>0
     ? 'No estimate available. '+reported.toLocaleString('en-US')+' reported '+(reported===1?'request has':'requests have')+' no usable token count or model price.'
     : 'No AI usage reported yet. Tracking begins in the updated TokenX client.'};
   const exact=value.toLocaleString('en-US',{maximumFractionDigits:6});
   const text=value>0&&value<0.01?'< 0.01':value.toLocaleString('en-US',value>=1000000?{notation:'compact',maximumFractionDigits:2}:{maximumFractionDigits:2});
-  const coverage=priced.toLocaleString('en-US')+' '+(priced===1?'request':'requests')+' priced';
+  const covered=priced-provisional;
+  const coverage=covered.toLocaleString('en-US')+' '+(covered===1?'request':'requests')+' priced at published rates';
   const details=[];
-  if(unpriced)details.push(unpriced.toLocaleString('en-US')+' '+(unpriced===1?'request is':'requests are')+' excluded because usage or pricing is missing.');
+  if(provisional)details.push('Provisional: '+provisional.toLocaleString('en-US')+' using comparable model rates ('+
+    Number(usage.provisionalCredits||0).toLocaleString('en-US',{maximumFractionDigits:2})+' credits).');
+  if(historical)details.push('Historical estimate: '+historical.toLocaleString('en-US')+' previously unpriced ('+
+    Number(usage.historicalEstimateCredits||0).toLocaleString('en-US',{maximumFractionDigits:2})+' credits, reporting only).');
+  if(excluded)details.push(excluded.toLocaleString('en-US')+' '+(excluded===1?'request is':'requests are')+' excluded because usage or pricing is missing.');
   if(incomplete)details.push(incomplete.toLocaleString('en-US')+' priced '+(incomplete===1?'request has':'requests have')+' incomplete cache details; unspecified cache tokens were treated as ordinary input.');
   return {text,partial,title:'Estimated AI credits: '+exact+' · '+coverage+' · '+(details.length?details.join(' · '):'Based on reported tokens and published model prices.')};
 }
@@ -253,9 +263,10 @@ $('issue-form').onsubmit=e=>{
     const deviceLimit=Number($('device-count').value);if(!Number.isInteger(deviceLimit)||deviceLimit<1||deviceLimit>100)throw Error(errors.invalid_device_limit);
     const total=Number($('count').value);if(!Number.isInteger(total)||total<1||total>100)throw Error(errors.invalid_count);
     const daily=dailyCreateValues();
+    const services=readServiceChoices('issue');
     const generated=[];
     for(let start=0;start<total;start+=10){
-      const d=await api('licenses',{note:$('note').value.trim()+(total>10?' '+(start+1)+'–'+Math.min(start+10,total):''),count:Math.min(10,total-start),expiresAt,sourceId:selectedSource,deviceLimit,...daily});
+      const d=await api('licenses',{note:$('note').value.trim()+(total>10?' '+(start+1)+'–'+Math.min(start+10,total):''),count:Math.min(10,total-start),expiresAt,sourceId:selectedSource,deviceLimit,services,...daily});
       generated.push(...d.codes);codes(generated);
     }
     offset=0;await refresh();message('Created '+generated.length+' activation code'+(generated.length===1?'':'s')+'.');
@@ -266,7 +277,7 @@ $('renew-unlimited').onchange=()=>{syncRenewFields();$('renew-error').textConten
 // Also accept 4 digits from mobile number keyboards, then normalize on blur.
 for(const id of ['expiry-time','renew-time','daily-reset','edit-daily-reset']){
   $(id).onfocus=()=>$(id).select();
-  $(id).onblur=()=>{const value=$(id).value.trim();if(/^\d{4}$/.test(value))$(id).value=value.slice(0,2)+':'+value.slice(2);if(id==='daily-reset')updateCreateSummary();};
+  $(id).onblur=()=>{const value=$(id).value.trim();if(/^\d{4}$/.test(value))$(id).value=value.slice(0,2)+':'+value.slice(2);if(id==='daily-reset')updateCreateLimit();};
 }
 $('renew-form').onsubmit=e=>{
   e.preventDefault();action(async()=>{
@@ -330,7 +341,9 @@ function sourceUserCell(row){
   const td=cell('','user-cell'),line=document.createElement('div');line.className='user-inline';
   const source=sources.find(s=>s.id===row.source_id);
   const tag=document.createElement('span');tag.className='source-key';tag.textContent=source?.key||'?';tag.title='Token source: '+(source?.name||row.source_id);tag.setAttribute('aria-label',tag.title);
-  const name=document.createElement('span');name.className='user-name';name.textContent=row.note||'No name';name.title=row.note||'No name';
+  const name=button(row.note||'No name',()=>openDaily(row));
+  name.className='user-name';name.title=row.note||'No name';
+  name.setAttribute('aria-label','View account details for '+(row.note||row.prefix));
   const edit=button('',()=>{editingUserId=row.id;$('edit-user-name').setCustomValidity('');$('edit-user-name').value=row.note||'';$('edit-user-dialog').showModal();$('edit-user-name').focus();});
   edit.className='edit-user';edit.innerHTML=editSVG;edit.title='Edit user name';edit.setAttribute('aria-label','Edit user name for '+(row.note||row.prefix));
   line.append(tag,name,edit);td.append(line);return td;
@@ -570,16 +583,14 @@ function toggleDailyInputs(prefix){
   $(prefix+'reset').disabled=mode!=='time';$(prefix+'reset').required=mode==='time';
   if(prefix==='edit-daily-')$('edit-credit-note').hidden=mode!=='credits';
 }
-function updateCreateSummary(){
+function updateCreateLimit(){
   toggleDailyInputs('daily-');
+  const error=$('daily-create-error');
   try{
-    const value=dailyCreateValues();
-    $('daily-create-summary').textContent=value.quotaMode==='none'?'No usage limit. The code expiration still applies.':
-      value.quotaMode==='credits'?creditAmount(value.creditLimit)+' total AI credits assigned · No automatic reset.':
-      usageDuration(value.dailyLimit*60)+' per day · Resets at '+value.resetTime+' Beijing.';
-  }catch(e){$('daily-create-summary').textContent=e.message;}
+    dailyCreateValues();error.textContent='';error.hidden=true;
+  }catch(e){error.textContent=e.message;error.hidden=false;}
 }
-for(const suffix of ['mode-none','mode-time','mode-credits','hours','minutes','credits','reset'])$('daily-'+suffix).addEventListener('input',updateCreateSummary);
+for(const suffix of ['mode-none','mode-time','mode-credits','hours','minutes','credits','reset'])$('daily-'+suffix).addEventListener('input',updateCreateLimit);
 function dailyUsageButton(row){
   const b=button('',()=>openDaily(row));b.className='daily-usage-link';b.setAttribute('aria-label','View daily usage for '+(row.note||row.prefix));
   const dot=document.createElement('span');dot.className='usage-dot'+(row.usage_online?' online':'');dot.setAttribute('aria-label',row.usage_tracked?(row.usage_online?'Online':'Offline'):'No usage reports');
@@ -590,6 +601,8 @@ function dailyUsageButton(row){
   return b;
 }
 function openDaily(row,mode='time'){
+  serviceDraft=null;
+  $('account-services-result').textContent='';
   resetDailySource();
   dailyRow=row;dailyRange=7;selectedDay=null;dailyHistory=[];dailyCredits=null;dailyMode=mode==='credits'?'credits':'time';
   $('daily-settings').hidden=true;$('daily-error').hidden=true;$('daily-edit-error').textContent='';
@@ -637,6 +650,7 @@ const historyKey=day=>String(day.periodStart??day.date);
 const historyLabel=day=>Number.isFinite(day.periodStart)?beijingDate(day.periodStart):day.date;
 function renderDaily(){
   if(!dailyRow)return;
+  renderAccountServices();
   renderDailySource();
   const row=dailyRow,usage=dailyValues(row),quota=quotaValues(row),tracked=usage.tracked===true||usage.tracked===1;
   $('daily-user').textContent=row.note||row.prefix||'Unnamed user';
@@ -686,13 +700,83 @@ function renderDaily(){
     $('history-rows').append(tr);
   }
 }
+let serviceDraft=null;
+function readServiceChoices(prefix){
+  return {codex:$(prefix+'-service-codex').checked,claude:$(prefix+'-service-claude').checked,grok:$(prefix+'-service-grok').checked};
+}
+function grantsFor(row){return row.services?{codex:row.services.codex===true,claude:row.services.claude===true,grok:row.services.grok===true}:{codex:true,claude:false,grok:false};}
+function renderAccountServices(){
+  const row=dailyRow;
+  if(!row)return;
+  if(!serviceDraft||serviceDraft.row!==row){
+    serviceDraft={row,version:row.servicesVersion??0,dirty:false,saving:false};
+  }
+  if(!serviceDraft.dirty){
+    const grants=grantsFor(row);
+    $('account-service-codex').checked=grants.codex===true;
+    $('account-service-claude').checked=grants.claude===true;
+    $('account-service-grok').checked=grants.grok===true;
+    serviceDraft.version=row.servicesVersion??0;
+  }
+  const selected=readServiceChoices('account');
+  const disabled=row.status==='replaced'||serviceDraft.saving;
+  $('account-service-codex').disabled=disabled;
+  $('account-service-claude').disabled=disabled;
+  $('account-service-grok').disabled=disabled;
+  $('account-no-services').hidden=selected.codex||selected.claude||selected.grok;
+  $('save-services').hidden=!serviceDraft.dirty;
+  $('save-services').disabled=disabled;
+}
+for(const app of ['codex','claude','grok']){
+  $('issue-service-'+app).onchange=()=>{
+    const choices=readServiceChoices('issue');
+    $('issue-no-services').hidden=choices.codex||choices.claude||choices.grok;
+  };
+  $('account-service-'+app).onchange=()=>{
+    if(!dailyRow||!serviceDraft||serviceDraft.saving)return;
+    const selected=readServiceChoices('account'),saved=grantsFor(dailyRow);
+    serviceDraft.dirty=selected.codex!==saved.codex||selected.claude!==saved.claude||selected.grok!==saved.grok;
+    $('account-services-result').textContent='';
+    renderAccountServices();
+  };
+}
+$('account-services').onsubmit=async event=>{
+  event.preventDefault();
+  if(!dailyRow||!serviceDraft?.dirty||serviceDraft.saving||dailyRow.status==='replaced')return;
+  const row=dailyRow,draft=serviceDraft,services=readServiceChoices('account');
+  const current=()=>!!secret&&dailyRow===row&&serviceDraft===draft;
+  const feedback=$('account-services-result');
+  draft.saving=true;feedback.classList.remove('error');feedback.textContent='Saving…';renderAccountServices();
+  try{
+    const result=await api('licenses',{action:'set-services',id:row.id,services,expectedServicesVersion:draft.version});
+    if(!Number.isSafeInteger(result.servicesVersion)||result.services?.codex!==services.codex||result.services?.claude!==services.claude||result.services?.grok!==services.grok){
+      throw Error('The service selection could not be confirmed. Reopen account details and try again.');
+    }
+    row.services=result.services;row.servicesVersion=result.servicesVersion;
+    if(!current())return;
+    draft.dirty=false;feedback.textContent='Saved';
+  }catch(error){
+    if(!current())return;
+    if(error.code==='services_changed'){
+      try{await refresh();}catch{}
+      if(!current())return;
+      draft.dirty=false;
+    }
+    feedback.textContent=error.message;feedback.classList.add('error');
+  }finally{
+    if(current()){draft.saving=false;renderAccountServices();}
+  }
+};
 function setHistoryColumns(labels){
   $('history-columns').replaceChildren();for(const label of labels){const th=document.createElement('th');th.textContent=label;$('history-columns').append(th);}
 }
 function creditCoverage(summary){
   if(!summary?.reportedRequests)return 'No report';
-  if(!summary.pricedRequests)return 'Unpriced';
-  return summary.unpricedRequests||summary.incompleteRequests?'Partial':'Estimated';
+  if(!summary.pricedRequests&&!summary.historicalEstimatedRequests)return 'Unpriced';
+  if((summary.unpricedRequests||0)>(summary.historicalEstimatedRequests||0)||summary.incompleteRequests)return 'Partial';
+  if(summary.provisionalRequests)return 'Provisional';
+  if(summary.historicalEstimatedRequests)return 'Historical estimate';
+  return 'Estimated';
 }
 function creditMetric(id,summary){
   const view=aiCreditView(summary);$(id).textContent=view.text;$(id).title=view.title;
@@ -716,7 +800,7 @@ function renderCreditHistory(){
   }
   setHistoryColumns(['Date','AI credits','Requests','Coverage']);
   $('daily-chart').setAttribute('aria-label','Daily estimated AI credits');
-  $('history-footnote').textContent='Estimated from reported tokens and published model prices. Calendar dates use Beijing (UTC+8) and never reset the assigned credit allowance. “Partial” indicates missing usage, pricing, or cache details; “No report” is unknown, not zero.';
+  $('history-footnote').textContent='Provisional estimates use comparable model rates until GitHub publishes a price. Historical estimates appear in reports only. Partial coverage indicates missing price or token details. Beijing calendar dates never reset the assigned credit allowance.';
   $('daily-chart').replaceChildren();$('daily-chart').classList.toggle('month',dailyRange===30);
   const maximum=Math.max(1,...days.map(d=>Number.isFinite(d.estimatedCredits)?d.estimatedCredits:0));
   for(const [i,d] of [...days].reverse().entries()){
@@ -733,7 +817,7 @@ function renderCreditHistory(){
   for(const d of days){
     const view=aiCreditView(d),coverage=creditCoverage(d),tr=document.createElement('tr');tr.dataset.period=d.date;tr.classList.toggle('selected',d.date===selectedDay);
     const credits=cell(view.text);credits.title=view.title;
-    const result=cell(coverage,'daily-result'+(coverage==='Partial'||coverage==='Unpriced'?' partial':''));result.title=view.title;
+    const result=cell(coverage,'daily-result'+(view.partial?' partial':''));result.title=view.title;
     tr.append(cell(d.date),credits,cell(d.reportedRequests?d.reportedRequests.toLocaleString('en-US'):'—'),result);$('history-rows').append(tr);
   }
 }
@@ -763,7 +847,7 @@ $('daily-settings').onsubmit=async e=>{
   }catch(error){if(dailyRow?.id===row.id){const target=$('daily-settings').hidden?$('daily-error'):$('daily-edit-error');target.textContent=error.message;target.hidden=false;}}
   finally{dailySaving=false;$('save-daily').disabled=false;if(dailyRow)renderDaily();}
 };
-updateCreateSummary();
+updateCreateLimit();
 
 // Account device allowance and persisted manual order.
 let orderRevision=null;
