@@ -460,6 +460,33 @@ html.admin-modal-open{overflow:hidden;overscroll-behavior:none;scrollbar-gutter:
 .source-token code{font-size:12px;letter-spacing:1px}
 #source-trigger{height:auto;min-height:42px}
 
+/* Phone layout: keep service and quota choices aligned to the same content
+   width, and keep the selected source on one line. */
+@media(max-width:760px){
+  #source-trigger{height:42px;min-height:42px;overflow:hidden}
+  #source-value{display:block;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal;line-height:1.4}
+  #source-trigger>span:last-child{flex:none}
+  .issue>.expiry-create{max-width:none;width:100%}
+  .daily-create{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;width:100%}
+  .daily-create .service-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px 6px;width:100%}
+  .daily-create .service-options legend{grid-column:1/-1;margin-bottom:0}
+  .daily-create .service-options label{min-width:0;min-height:38px;gap:4px;justify-content:flex-start;white-space:nowrap}
+  .daily-create .service-options label>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .daily-create .quota-mode-field,.daily-create .quota-controls{width:100%}
+  .daily-create .quota-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+  .daily-create .quota-modes span{padding:5px 4px;text-align:center}
+  .daily-create .quota-controls{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+  .daily-create .quota-time-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;width:100%}
+  .daily-create .quota-reset-fields{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;width:100%;align-items:end}
+  .daily-create .quota-time-fields label,.daily-create .quota-reset-fields label,.daily-create .quota-credit-field{min-width:0;width:100%}
+  .daily-create .quota-time-fields input,.daily-create .quota-reset-fields input,.daily-create .quota-credit-field input{width:100%!important}
+  .issue>.primary{grid-column:1/-1;width:100%;margin:0 0 10px}
+}
+@media(max-width:360px){
+  .daily-create .service-options label{font-size:11px;gap:3px}
+  .daily-create .service-icon{width:11px;height:11px;flex-basis:11px}
+}
+
 /* Revealing a token never changes the card or input dimensions. */
 .source-token{height:39px;min-height:39px;box-sizing:border-box}
 .source-token code{white-space:nowrap;overflow-wrap:normal;overflow:hidden;text-overflow:clip;line-height:23px}
