@@ -1,6 +1,6 @@
 # Client messages and updates
 
-Status on 2026-11-26: signed TokenX 2.4.4 updates are published for Mac universal and Windows x64 through the existing Tencent entry. Both public artifacts passed full GET, exact-length and SHA-256 verification before the feed was published. Older clients discover 2.4.4 as available; the current version reports up to date. See [the 2.4.4 client release](../releases/client-packages-2.4.4.md). No installed desktop application or real client configuration was changed during publication.
+Status on 2026-11-28: signed TokenX 2.5.0 updates are published for Mac universal and Windows x64 through the existing Tencent entry. Both public artifacts passed full GET, exact-length and SHA-256 verification before the feed was published. Version 2.4.4 clients discover 2.5.0 as available; the current version reports up to date. See [the 2.5.0 client release](../releases/client-packages-2.5.0.md). No installed desktop application or real client configuration was changed during publication.
 
 ## Message flow
 

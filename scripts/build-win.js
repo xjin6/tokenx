@@ -70,6 +70,14 @@ function sha256(filename) {
   return crypto.createHash('sha256').update(fs.readFileSync(filename)).digest('hex');
 }
 
+function writeWindowsChecksums(directory, hashes) {
+  const single = name => hashes[name] + '  ' + name + '\n';
+  fs.writeFileSync(path.join(directory, 'tokenx.exe.sha256'), single('tokenx.exe'));
+  fs.writeFileSync(path.join(directory, 'TokenX_Windows.zip.sha256'), single('TokenX_Windows.zip'));
+  fs.writeFileSync(path.join(directory, 'TokenX_Windows.sha256'),
+    single('tokenx.exe') + single('TokenX_Windows.zip'));
+}
+
 function sourceFiles(directory, prefix = '') {
   const files = {};
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
@@ -357,6 +365,7 @@ if (process.argv.includes('--self-test')) {
     // Never delete or rename dist/, which also holds the macOS application.
     fs.copyFileSync(exe, path.join(dist, 'tokenx.exe'));
     fs.copyFileSync(archive, path.join(dist, 'TokenX_Windows.zip'));
+    writeWindowsChecksums(dist, binaryHashes);
     archivedLegacyHelper = archiveLegacyHelper();
   }
   const buildRecord = JSON.stringify({
@@ -379,4 +388,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { releaseSources, assertSourcesMatch };
+module.exports = { releaseSources, assertSourcesMatch, writeWindowsChecksums };

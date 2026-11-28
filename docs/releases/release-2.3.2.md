@@ -1,5 +1,7 @@
 # TokenX 2.3.2 — Mac release
 
+> Retention update, November 28, 2026. The Mac and Windows installers were hash-verified and archived outside OneDrive, then removed from the active Tencent download directory. Their signed release record remains in D1 and this document remains the historical record.
+
 Published 2026-10-29, 15:04 Beijing time. This release improves activation and
 usage verification on slow or unstable networks. The detailed findings and
 regression cases are in [the reliability review](client-verification-reliability-20261029.md).

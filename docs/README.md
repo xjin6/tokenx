@@ -43,6 +43,7 @@ status.
 
 ## Release and implementation records
 
+- [TokenX 2.5.0 Codex Fast and image tooling](releases/client-packages-2.5.0.md)
 - [TokenX 2.4.4 Mac and Windows packages](releases/client-packages-2.4.4.md)
 - [Admin and three-service permissions, November 26](releases/admin-services-20261126.md)
 - [2.3.1 provider compatibility fix](releases/provider-compatibility-fix-2.3.1.md)

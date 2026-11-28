@@ -1,94 +1,36 @@
 {
-  "TokenX-2.3.0-mac.zip": {
-    "size": 36863464,
-    "sha256": "39dfe4f08addf063ce78e0fd1bb89a2c2a75f67714fc244f3079f4939ffe59fd",
-    "parts": [
-      {
-        "path": "/releases/2.3.0/mac/39dfe4f08addf063ce78-part-001.bin",
-        "size": 20971520
-      },
-      {
-        "path": "/releases/2.3.0/mac/39dfe4f08addf063ce78-part-002.bin",
-        "size": 15891944
-      }
-    ]
-  },
-  "TokenX-2.3.1-mac.zip": {
-    "size": 36870812,
-    "sha256": "67ef6e040701893ede2b8410962376d3e8fa3587d13700b960036539f945bc13",
-    "parts": [
-      {
-        "path": "/releases/2.3.1/mac/67ef6e040701893ede2b-part-001.bin",
-        "size": 20971520
-      },
-      {
-        "path": "/releases/2.3.1/mac/67ef6e040701893ede2b-part-002.bin",
-        "size": 15899292
-      }
-    ]
-  },
-  "TokenX-2.3.2-mac.zip": {
-    "size": 36879009,
-    "sha256": "f7f70f37fa4ca0f632585a134bdaf3649db97d2eec28bab7de2a4242876fa61f",
-    "parts": [
-      {
-        "path": "/releases/2.3.2/mac/f7f70f37fa4ca0f632-part-001.bin",
-        "size": 20971520
-      },
-      {
-        "path": "/releases/2.3.2/mac/f7f70f37fa4ca0f632-part-002.bin",
-        "size": 15907489
-      }
-    ]
-  },
-  "TokenX-2.3.2-windows.exe": {
-    "size": 57931805,
-    "sha256": "d8e66220641d0b37db4f36f5075210c7b32914bd8f1b40b04e30956deb83628d",
-    "parts": [
-      {
-        "path": "/releases/2.3.2/windows/d8e66220641d0b37db4f-part-001.bin",
-        "size": 20971520
-      },
-      {
-        "path": "/releases/2.3.2/windows/d8e66220641d0b37db4f-part-002.bin",
-        "size": 20971520
-      },
-      {
-        "path": "/releases/2.3.2/windows/d8e66220641d0b37db4f-part-003.bin",
-        "size": 15988765
-      }
-    ]
-  },
   "TokenX-2.4.4-mac.zip": {
     "size": 37312725,
     "sha256": "a4d131b90a2cf55939a5a04942fa4fd7c2b752dc902700a39b300c443e1db2dc",
     "parts": [
-      {
-        "path": "/releases/2.4.4/mac/a4d131b90a2cf55939-part-001.bin",
-        "size": 20971520
-      },
-      {
-        "path": "/releases/2.4.4/mac/a4d131b90a2cf55939-part-002.bin",
-        "size": 16341205
-      }
+      {"path": "/releases/2.4.4/mac/a4d131b90a2cf55939-part-001.bin", "size": 20971520},
+      {"path": "/releases/2.4.4/mac/a4d131b90a2cf55939-part-002.bin", "size": 16341205}
     ]
   },
   "TokenX-2.4.4-windows.exe": {
     "size": 58194744,
     "sha256": "b590dc14017f8e70f4f36eeef15ecd6e41742e9691de5428a8138e0a93b7f167",
     "parts": [
-      {
-        "path": "/releases/2.4.4/windows/b590dc14017f8e70f4f3-part-001.bin",
-        "size": 20971520
-      },
-      {
-        "path": "/releases/2.4.4/windows/b590dc14017f8e70f4f3-part-002.bin",
-        "size": 20971520
-      },
-      {
-        "path": "/releases/2.4.4/windows/b590dc14017f8e70f4f3-part-003.bin",
-        "size": 16251704
-      }
+      {"path": "/releases/2.4.4/windows/b590dc14017f8e70f4f3-part-001.bin", "size": 20971520},
+      {"path": "/releases/2.4.4/windows/b590dc14017f8e70f4f3-part-002.bin", "size": 20971520},
+      {"path": "/releases/2.4.4/windows/b590dc14017f8e70f4f3-part-003.bin", "size": 16251704}
+    ]
+  },
+  "TokenX-2.5.0-mac.zip": {
+    "size": 37459768,
+    "sha256": "9b708a80c3aea21d078dbc7674f1e6f5f55740a0bc32874e1ed17cfe5af1a350",
+    "parts": [
+      {"path": "/releases/2.5.0/mac/9b708a80c3aea21d07-part-001.bin", "size": 20971520},
+      {"path": "/releases/2.5.0/mac/9b708a80c3aea21d07-part-002.bin", "size": 16488248}
+    ]
+  },
+  "TokenX-2.5.0-windows.exe": {
+    "size": 58254749,
+    "sha256": "7be650f68bd4ec87c771e08e712c6e2133a814c4e5098298de9ff85665335e7c",
+    "parts": [
+      {"path": "/releases/2.5.0/windows/7be650f68bd4ec87c771-part-001.bin", "size": 20971520},
+      {"path": "/releases/2.5.0/windows/7be650f68bd4ec87c771-part-002.bin", "size": 20971520},
+      {"path": "/releases/2.5.0/windows/7be650f68bd4ec87c771-part-003.bin", "size": 16311709}
     ]
   }
 }

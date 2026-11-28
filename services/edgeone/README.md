@@ -1,6 +1,6 @@
 # TokenX 免费访问入口
 
-状态：2026-10-22 已发布 credits、客户端消息与更新元数据的转发路径，正式域名自检通过。项目 `makers-2kccyarjztfk`，名称 `tokenx-access-entry`，中国区账号，全球（不含中国大陆）区域。正式入口 `https://auth.tokenx.dns.army`，后台 `/admin`，客户支持 `/support`。Mac 安装包下载适配的最终部署 ID 与完整下载验收状态见 [2.3.0 发布记录](../../docs/releases/release-2.3.0.md)。数据库仍为原 Cloudflare D1，本轮未新增云服务。
+状态：2026-11-28 已发布 2.5.0 双平台更新并保留 2.4.4，正式域名自检通过。项目 `makers-2kccyarjztfk`，名称 `tokenx-access-entry`，中国区账号，全球（不含中国大陆）区域。正式入口 `https://auth.tokenx.dns.army`，后台 `/admin`，客户支持 `/support`。当前下载部署为 `dpwe6y8oxklx`；完整下载、签名 feed 和归档验收见 [2.5.0 发布记录](../../docs/releases/client-packages-2.5.0.md)。数据库仍为原 Cloudflare D1，本轮未新增云服务。
 
 现有 Worker `tokenx-licenses` 和 D1 数据库保持为唯一授权来源，无数据库迁移或副本，无需复制长期 GitHub Token 或管理员口令到腾讯。腾讯入口负责受限 API 转发，并复用同一项目的静态文件服务提供已签名版本的安装包。
 
