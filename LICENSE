@@ -1,0 +1,108 @@
+TokenX Proprietary Software License Agreement
+Version 1.0 — November 29, 2026
+
+Copyright (c) 2026 xjin6. All rights reserved.
+
+This TokenX Proprietary Software License Agreement (the "Agreement") governs
+your access to and use of TokenX, including its executable files, source code,
+assets, documentation, updates, and related materials (collectively, the
+"Software"). By downloading, installing, accessing, or using the Software, you
+agree to this Agreement.
+
+1. Limited License
+
+Subject to this Agreement, the copyright holder grants you a limited,
+non-exclusive, non-transferable, and non-sublicensable license to download,
+install, and use unmodified official binary releases of the Software for your
+personal use or your organization's internal use.
+
+The source code in this repository may be viewed and downloaded solely for
+personal review and evaluation. No license is granted to compile, execute,
+modify, reuse, or distribute the source code, except with the copyright
+holder's prior written permission.
+
+2. Restrictions
+
+You may not, directly or indirectly:
+
+a. modify, adapt, translate, patch, alter, or create derivative works based on
+   the Software;
+b. compile or build the Software from its source code;
+c. copy or redistribute the Software, except for a reasonable backup copy for
+   your own authorized use;
+d. publish, upload, sublicense, sell, resell, rent, lease, lend, transfer, or
+   otherwise make the Software available to another person or entity;
+e. remove, obscure, or alter any copyright, trademark, attribution, or other
+   proprietary notice;
+f. reverse engineer, decompile, disassemble, decrypt, decode, or otherwise
+   attempt to discover or derive the source code, structure, algorithms,
+   protocols, or internal operation of any binary component of the Software;
+g. bypass, disable, interfere with, or circumvent any activation, licensing,
+   usage, access-control, update, security, or technical protection mechanism;
+h. repackage the Software, represent a modified copy as an official release,
+   or use the TokenX name, logo, or branding for another product; or
+i. use the Software to provide a hosted, managed, shared, or resale service to
+   third parties without the copyright holder's prior written permission.
+
+The restrictions in this section apply only to the maximum extent permitted by
+applicable law. A restriction does not apply where, and only to the extent
+that, applicable law expressly prohibits that restriction from being enforced.
+
+3. Ownership
+
+The Software is licensed, not sold. The copyright holder retains all rights,
+title, and interest in and to the Software, including all intellectual property
+rights, except for the limited rights expressly granted in this Agreement. No
+rights are granted by implication, estoppel, or otherwise.
+
+4. Third-Party Components
+
+The Software may include third-party components governed by separate license
+terms. Those third-party terms apply to the corresponding components and are
+not replaced by this Agreement. Nothing in this Agreement limits rights that a
+third-party license expressly grants to you for those components.
+
+5. Updates and Services
+
+Updates, upgrades, and replacement versions are part of the Software and are
+governed by this Agreement unless they include different license terms. The
+copyright holder is not required to provide maintenance, support, updates, or
+continued access to any online feature or service.
+
+6. Termination
+
+This Agreement terminates automatically if you breach any of its terms. Upon
+termination, you must stop using the Software and delete all copies in your
+possession or control. Sections concerning restrictions, ownership,
+disclaimers, liability, and general terms survive termination.
+
+7. Disclaimer of Warranty
+
+THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE," WITHOUT WARRANTIES OF ANY
+KIND, WHETHER EXPRESS, IMPLIED, OR STATUTORY, INCLUDING WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, NON-INFRINGEMENT,
+ACCURACY, AVAILABILITY, OR SECURITY. YOU USE THE SOFTWARE AT YOUR OWN RISK.
+
+8. Limitation of Liability
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE COPYRIGHT HOLDER WILL NOT
+BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR
+PUNITIVE DAMAGES, OR FOR ANY LOSS OF DATA, PROFITS, REVENUE, BUSINESS, OR
+GOODWILL, ARISING FROM OR RELATED TO THE SOFTWARE OR THIS AGREEMENT, EVEN IF
+ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE COPYRIGHT HOLDER'S TOTAL
+LIABILITY ARISING FROM OR RELATED TO THE SOFTWARE OR THIS AGREEMENT WILL NOT
+EXCEED THE AMOUNT YOU PAID DIRECTLY FOR THE SOFTWARE DURING THE TWELVE MONTHS
+BEFORE THE EVENT GIVING RISE TO THE CLAIM.
+
+9. General Terms
+
+If any provision of this Agreement is held unenforceable, that provision will
+be enforced to the maximum extent permitted and the remaining provisions will
+remain in effect. A failure to enforce a provision is not a waiver. You may not
+assign or transfer this Agreement or any rights under it without the copyright
+holder's prior written permission.
+
+For permissions not granted by this Agreement, contact the copyright holder
+through the official TokenX repository.

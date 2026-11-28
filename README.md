@@ -32,4 +32,10 @@ This command removes the download quarantine attribute from TokenX only. It does
 
 ## License
 
-MIT
+TokenX is proprietary software. You may download, install, and use unmodified
+official binary releases. Modification, derivative works, redistribution,
+resale, decompilation, disassembly, and reverse engineering are prohibited,
+except where applicable law does not permit such restrictions.
+
+See the [TokenX Proprietary Software License Agreement](LICENSE) for the full
+terms.

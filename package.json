@@ -2,6 +2,7 @@
   "name": "tokenx",
   "version": "2.5.0",
   "description": "Unlimited tokens. The latest OpenAI models. All in Codex.",
+  "license": "SEE LICENSE IN LICENSE",
   "main": "index.js",
   "bin": "index.js",
   "scripts": {
