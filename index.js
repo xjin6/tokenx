@@ -1,9 +1,30 @@
+const fs = require("fs");
+const path = require("path");
+const { codexImageMcpLaunchConfig, runCodexImageMcp } = require("./src/codex-image-mcp");
+
+// Both desktop and stdio entry points report the same packaged version.
+let APP_VERSION = "0.0.0", APP_DATE = "";
+/* BUILD_STAMP */
+if (APP_VERSION === "0.0.0") {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf-8"));
+    APP_VERSION = pkg.version || APP_VERSION;
+  } catch {}
+}
+if (process.argv.includes("--image-mcp")) {
+  runCodexImageMcp({ version: APP_VERSION }).catch(error => {
+    console.error("[TokenX Image MCP]", error.message);
+    process.exitCode = 1;
+  });
+  return;
+}
+
 const http = require("http");
 const https = require("https");
 const net = require("net");
 const tls = require("tls");
-const fs = require("fs");
-const path = require("path");
+const { imageEndpointForPath } = require("./src/codex-image-generation");
+const { createCodexImageGateway } = require("./src/codex-image-gateway");
 const { execSync, execFileSync, spawn } = require("child_process");
 const {
   injectCodexConfig,
@@ -16,13 +37,15 @@ const { migrateNativeAuth } = require("./src/codex-native-auth");
 const {
   EMPTY_CATALOG_MODEL_ID,
   buildTokenXModelCatalog,
+  migrateLegacyTokenXModelCatalog,
   loadBundledCodexModelCatalog,
   writeModelCatalogAtomic,
   getTokenXModelCatalogPath,
   selectCopilotOpenAIModels,
 } = require("./src/codex-model-catalog");
-const { createResponsesSseNormalizer } = require("./src/responses-sse-normalizer");
+const { createResponsesSseNormalizer, normalizeModelAliasHeaders } = require("./src/responses-sse-normalizer");
 const { normalizeCodexRequest, retryCodexRequest } = require("./src/codex-request-compat");
+const { resolveCodexServiceTier } = require("./src/codex-service-tier");
 const { CodexModelCapabilities } = require("./src/codex-model-capabilities");
 const { CodexClientLifecycle } = require("./src/codex-client-lifecycle");
 const { probeCodexModel } = require("./src/codex-model-probe");
@@ -123,17 +146,6 @@ function openAppWindow(url) {
 }
 
 const COPILOT_API = "api.githubcopilot.com";
-// Build metadata is available to diagnostics through /api/status; the interface
-// intentionally omits it. package.json is the version source, stamped into
-// packaged binaries by scripts/build-*.sh.
-let APP_VERSION = "0.0.0", APP_DATE = "";
-/* BUILD_STAMP */
-if (APP_VERSION === "0.0.0") {
-  try {
-    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf-8"));
-    APP_VERSION = pkg.version || APP_VERSION;
-  } catch {}
-}
 const PROXY_PORT = 18921;
 const UI_PORT = 18922;
 const windowsEnvironment = createWindowsEnvironment({ proxyPort: PROXY_PORT, manageCredentials: false });
@@ -466,7 +478,8 @@ let codexConfigGeneration = 0;
 let codexBundledCatalog = { models: [] };
 function currentCodexAccount() {
   const session = licenseClient.session;
-  return session ? JSON.stringify({ serviceUrl: licenseClient.serviceUrl, licenseId: session.licenseId }) : null;
+  return session ? JSON.stringify({ serviceUrl: licenseClient.serviceUrl, licenseId: session.licenseId,
+    modelCatalogScope: licenseClient.modelCatalogScope }) : null;
 }
 const requestCodexProbe = createCodexProbeTransport({
   request: upstreamHttpsRequest, token: ensureCopilotToken, hostname: COPILOT_API,
@@ -588,9 +601,7 @@ function publishCodexModelCatalog() {
   const before = readCodexModelCatalog();
   const catalog = codexCapabilities.hasSnapshot
     ? buildTokenXModelCatalog(codexBundledCatalog, codexCapabilities.models())
-    // v2.1.5 saved verdicts without discovery metadata. Migrate only entries
-    // proven for this account; never preserve another account's picker.
-    : { models: (before?.models || []).filter(model => codexCapabilities.wasVerified(model.slug)) };
+    : migrateLegacyTokenXModelCatalog(before, id => codexCapabilities.wasVerified(id));
   writeModelCatalogAtomic(CODEX_MODEL_CATALOG, catalog);
   const result = { catalogPath: CODEX_MODEL_CATALOG, catalog };
   const changed = JSON.stringify(before) !== JSON.stringify(catalog);
@@ -605,6 +616,10 @@ function publishCodexModelCatalog() {
 
 function stopCodexClientWatch() {
   codexClientWatcher.stop();
+  resetCodexModelSession();
+}
+
+function resetCodexModelSession() {
   codexModelSessionGeneration++;
   codexModelSessionStarted = false;
   codexModelSessionAwaitingClient = false;
@@ -701,6 +716,7 @@ async function writeCodexConfig() {
     CODEX_CONFIG,
     injectCodexConfig(src, PROXY_PORT, {
       platform: process.platform, modelCatalogPath, compatibilitySources, chatgptAuth,
+      imageMcp: typeof codexImageMcpLaunchConfig === "function" ? codexImageMcpLaunchConfig() : null,
       // The authenticated grant supplies historical IDs even after a clean
       // upgrade removed every old local definition. It never supplies URLs,
       // credentials or arbitrary TOML; the injector validates IDs and preserves
@@ -850,6 +866,7 @@ const licenseClient = new LicenseClient({
   previousServiceUrls: previousLicenseServiceUrls,
   device: deviceIdentity,
   onServicesChanged: enforceServiceSelection,
+  onModelCatalogScopeChanged: () => clearCopilotModelCache({ sourceChanged: true }),
   transport: async (url, body) => {
     const target = new URL(url);
     return httpsRequest({ hostname: target.hostname, port: target.port || 443, path: target.pathname,
@@ -1146,6 +1163,9 @@ async function tokenForBridge(service) {
   const token = await licenseClient.token({ force, service });
   if (generation !== licenseClient.generation || !enabled() || !licenseClient.allowsService(service)) throw new Error("Activation changed during token refresh");
   if (!licenseClient.isAuthorized()) throw Object.assign(new Error(licenseClient.pauseReason?.() || "verification_unavailable"), { code: licenseClient.pauseReason?.() || "verification_unavailable" });
+  if (token !== licenseClient.grant?.copilotToken) {
+    throw Object.assign(new Error("A newer grant replaced the upstream credential"), {code: "operation_cancelled"});
+  }
   copilotToken = token;
   copilotTokenExpiry = licenseClient.grant?.tokenExpiresAt || 0;
   return copilotToken;
@@ -1197,13 +1217,22 @@ let copilotModelsRequest = null;
 const COPILOT_MODELS_TTL = 60 * 1000;
 let copilotModelsGeneration = 0;
 
-function clearCopilotModelCache() {
+function clearCopilotModelCache({ sourceChanged = false } = {}) {
   copilotModelsCache = null;
   copilotModelsCacheAt = 0;
   copilotModelsRequest = null;
   copilotModelsGeneration++;
-  stopCodexClientWatch();
-  codexCapabilities.setAccount(null);
+  stopCodexRequests();
+  if (sourceChanged) {
+    copilotToken = licenseClient.grant?.copilotToken || null;
+    copilotTokenExpiry = licenseClient.grant?.tokenExpiresAt || 0;
+  }
+  // A grant can change sources while the same Codex process stays open. Keep
+  // its process watcher and let the next normal model session do validation.
+  if (sourceChanged) resetCodexModelSession();
+  else stopCodexClientWatch();
+  codexCapabilities.setAccount(sourceChanged && codexEnabled && licenseClient.allowsService("codex")
+    ? currentCodexAccount() : null);
 }
 
 async function requestCopilotModels(token, identityHeaders) {
@@ -1251,23 +1280,28 @@ async function requestCopilotModels(token, identityHeaders) {
 }
 
 async function getCopilotModelsRaw(options = {}) {
-  const now = Date.now();
-  if (!options.force && copilotModelsCache &&
-      now - copilotModelsCacheAt < COPILOT_MODELS_TTL) return copilotModelsCache;
-  if (copilotModelsRequest) return copilotModelsRequest;
-
-  const previous = copilotModelsCache;
+  const account = currentCodexAccount();
+  if (!account) throw new Error("No active Copilot account for discovery");
   const generation = copilotModelsGeneration;
-  const request = (async () => {
+  const previous = copilotModelsCache?.account === account ? copilotModelsCache.models : null;
+  let request = copilotModelsRequest?.account === account ? copilotModelsRequest : null;
+  if (!request && !options.force && previous && Date.now() - copilotModelsCacheAt < COPILOT_MODELS_TTL) return previous;
+  const current = () => generation === copilotModelsGeneration && currentCodexAccount() === account;
+  const assertCurrent = () => {
+    if (!current()) throw new Error("Copilot account changed during discovery");
+  };
+  async function fetchModels() {
     let token = await ensureCopilotToken();
+    assertCurrent();
     let response = await requestCopilotModels(token);
-    if (generation !== copilotModelsGeneration) throw new Error("Copilot account changed during discovery");
+    assertCurrent();
     if (response.status === 401 ||
         (response.status === 400 && isAuthFailureBody(response.raw))) {
-      copilotToken = null;
-      copilotTokenExpiry = 0;
+      if (copilotToken === token) { copilotToken = null; copilotTokenExpiry = 0; }
       token = await ensureCopilotToken();
+      assertCurrent();
       response = await requestCopilotModels(token);
+      assertCurrent();
     }
 
     if (response.status !== 200) {
@@ -1282,17 +1316,23 @@ async function getCopilotModelsRaw(options = {}) {
     if (!data || !Array.isArray(data.data)) {
       throw new Error("Copilot model list did not contain a data array");
     }
-    if (generation !== copilotModelsGeneration) throw new Error("Copilot account changed during discovery");
-    copilotModelsCache = data.data;
+    copilotModelsCache = { account, models: data.data };
     copilotModelsCacheAt = Date.now();
-    return copilotModelsCache;
-  })();
-  copilotModelsRequest = request;
+    return data.data;
+  }
+  if (!request) {
+    request = { account, promise: fetchModels() };
+    copilotModelsRequest = request;
+  }
 
   try {
-    return await request;
+    const models = await request.promise;
+    assertCurrent();
+    return models;
   } catch (error) {
-    if (previous && generation === copilotModelsGeneration) {
+    // Only the live fetch is shared. Each caller chooses whether it can
+    // accept this account's stale snapshot when that fetch fails.
+    if (options.allowStale !== false && previous && current()) {
       dbg("[Models] live refresh failed; using stale cache:", error.message);
       return previous;
     }
@@ -1303,6 +1343,53 @@ async function getCopilotModelsRaw(options = {}) {
 }
 
 // ─── Codex proxy server (OpenAI passthrough) ──────────────────────────────
+
+const codexImageGateway = createCodexImageGateway({
+  active: () => !shuttingDown && codexEnabled && licenseClient.hasSession() && licenseClient.allowsService('codex') &&
+    JSON.stringify([currentCodexAccount(), licenseClient.generation, codexConfigGeneration, copilotModelsGeneration]),
+  activeRequests: activeCodexRequests,
+  models: async () => {
+    // Let pending charges settle before asking for the catalog credential.
+    if (licenseClient.isCreditLimited() && aiCreditReporter.accessBlocked()) {
+      await aiCreditReporter.flush({ force: true });
+    }
+    return getCopilotModelsRaw({ allowStale: false });
+  },
+  token: async model => {
+    // The catalog selects the billable endpoint. Renewal can replace the policy
+    // while obtaining the upstream credential, so recheck that revision too.
+    const policy = () => [licenseClient.servicesVersion, licenseClient.quota?.settingsVersion, licenseClient.isCreditLimited()].join('/');
+    await aiCreditReporter.beforeInference(model, 'codex');
+    let checked = policy();
+    const bearer = await ensureCopilotToken();
+    while (checked !== policy()) {
+      checked = policy();
+      await aiCreditReporter.beforeInference(model, 'codex');
+    }
+    return bearer;
+  },
+  invalidateToken: rejected => {
+    if (copilotToken === rejected) { copilotToken = null; copilotTokenExpiry = 0; }
+  },
+  captureUsage: () => {
+    const identity = aiCreditReporter.capture();
+    const reportModalities = licenseClient.grant?.imageUsageReporting === 1;
+    return record => {
+      // Older servers validate a strict four-counter schema. Freeze the wire
+      // format before queuing so retries keep the same signed batch contents.
+      if (!reportModalities) {
+        const { imageInputTokens, cachedImageInputTokens, ...aggregate } = record;
+        aiCreditReporter.record(identity, aggregate);
+      } else {
+        aiCreditReporter.record(identity, record);
+      }
+    };
+  },
+  clock: () => licenseClient.serverNow(),
+  hostname: COPILOT_API,
+  request: upstreamHttpsRequest,
+  isAuthFailure: isAuthFailureBody,
+});
 
 // Copilot signals a dead/expired token in two different ways: HTTP 401, or HTTP
 // 400 whose body says the key is invalid. Only the latter is ambiguous — plenty
@@ -1336,6 +1423,18 @@ const proxy = http.createServer(async (req, res) => {
   // Each local service admits only its own protocol. A messages call belongs
   // to the authenticated Claude gateway and its separate service entitlement.
   const route = req.url.split('?',1)[0];
+  if (imageEndpointForPath(route)) {
+    const port = req.socket.localPort;
+    const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+    if (!hosts.includes(req.headers.host) || req.headers.origin && !hosts.some(host => req.headers.origin === 'http://' + host) ||
+        req.headers['sec-fetch-site'] === 'cross-site') {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'invalid_origin' }));
+      return;
+    }
+    await codexImageGateway(req, res);
+    return;
+  }
   if (!(req.method === 'GET' && route === '/v1/models') &&
       !(req.method === 'POST' && /^\/(?:v1\/)?(?:responses(?:\/compact)?|chat\/completions)$/.test(route))) {
     const badCreditRoute = licenseClient.isCreditLimited?.() && req.method === 'POST';
@@ -1355,7 +1454,7 @@ const proxy = http.createServer(async (req, res) => {
     }
     // This is the same verified registry used to write the native picker.
     // Disk files from older versions/accounts never bypass online validation.
-    const models = codexCapabilities.models();
+    const models = codexCapabilities.models().filter(model => !model.id.endsWith("-fast"));
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({
       object: "list",
@@ -1393,9 +1492,13 @@ const proxy = http.createServer(async (req, res) => {
   let currentRequest = null;
   let parsedRequest = null;
   let capabilityToken = null;
+  let modelAlias;
   const creditIdentity = aiCreditReporter.capture();
   const requestGeneration = licenseClient.generation;
   const requestLicenseId = licenseClient.session?.licenseId;
+  const requestScope = licenseClient.modelCatalogScope;
+  const currentGrant = () => licenseClient.generation === requestGeneration &&
+    licenseClient.session?.licenseId === requestLicenseId && licenseClient.modelCatalogScope === requestScope;
   let creditModel = "unknown";
   try { parsedRequest = JSON.parse(bodyBuf.toString()); creditModel = parsedRequest?.model || "unknown"; } catch {}
   const composition = payloadComposition(parsedRequest);
@@ -1423,30 +1526,43 @@ const proxy = http.createServer(async (req, res) => {
   };
   // Keep wire compatibility separate from the picker: a supported model may
   // still reject a newer client's optional parameter (e.g. GPT-5 mini context).
-  if (req.method === "POST" && bodyBuf.length && req.url.includes("/responses")) {
+  // Malformed JSON and non-object bodies go to upstream validation verbatim.
+  if (req.method === "POST" && /\/responses(?:\/compact)?$/.test(route) &&
+      parsedRequest && typeof parsedRequest === "object" && !Array.isArray(parsedRequest)) {
     try {
-      const body = parsedRequest || JSON.parse(bodyBuf.toString());
-      try {
-        await ensureCodexModelSession();
-      } catch (error) {
-        dbg("[Codex] startup capability lookup failed:", error.message);
+      await ensureCodexModelSession();
+    } catch (error) {
+      dbg("[Codex] startup capability lookup failed:", error.message);
+    }
+    try {
+      const routed = resolveCodexServiceTier(parsedRequest, codexCapabilities.models());
+      if (routed.error) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: routed.error }));
+        return;
       }
+      modelAlias = routed.modelAlias;
+      creditModel = routed.body.model || "unknown";
       const copilotModels = codexCapabilities.rawModels();
-      capabilityToken = codexCapabilities.token(body.model);
-      const normalized = normalizeCodexRequest(body, {
-        copilotModels, constraints: codexCapabilities.constraints(body.model),
+      // Rejections, retries, credit preflight and usage belong to the endpoint
+      // Copilot actually receives, including when Codex selected a base + Fast.
+      capabilityToken = codexCapabilities.token(routed.body.model);
+      const normalized = normalizeCodexRequest(routed.body, {
+        copilotModels, constraints: codexCapabilities.constraints(routed.body.model),
       });
       currentRequest = normalized.body;
-      if (normalized.body !== body) {
+      if (normalized.body !== parsedRequest) {
         bodyBuf = Buffer.from(JSON.stringify(normalized.body));
-        for (const change of normalized.changes) {
+        for (const change of [...routed.changes, ...normalized.changes]) {
           log(`[Codex] ${change.field} ${JSON.stringify(change.from)} → ${JSON.stringify(change.to)} (${change.reason})`);
         }
       }
     } catch (error) {
-      // Invalid JSON remains an upstream validation error, without retrying it
-      // as an authentication failure or changing the original request bytes.
-      dbg("[Codex] request normalization skipped:", error.message);
+      dbg("[Codex] request preparation failed:", error.message);
+      res.writeHead(502, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { type: "server_error", code: "request_preparation_failed",
+        message: "Unable to prepare the Copilot request. Please retry." } }));
+      return;
     }
   }
   try {
@@ -1477,7 +1593,7 @@ const proxy = http.createServer(async (req, res) => {
     while (needsCreditPreflight()) await checkCreditRequest();
     const token = await ensureCopilotToken();
     while (needsCreditPreflight()) await checkCreditRequest();
-    if (licenseClient.generation !== requestGeneration || licenseClient.session?.licenseId !== requestLicenseId) throw new Error("Activation changed during model request");
+    if (!currentGrant()) throw new Error("Activation changed during model request");
     const p = req.url.startsWith("/v1") ? req.url : `/v1${req.url}`;
     const headers = {
       "Content-Type": "application/json",
@@ -1605,7 +1721,14 @@ const proxy = http.createServer(async (req, res) => {
           && /\/(?:responses|chat\/completions)(?:\?|$)/.test(p)) {
         const usage = createUsageObserver({ model: creditModel, contentType, contentEncoding,
           clock: () => licenseClient.serverNow(),
-          onUsage: record => aiCreditReporter.record(creditIdentity, record) });
+          onUsage: record => {
+            // Copilot sometimes reports the Standard ID for a Fast inference.
+            // Preserve observed counters and unexpected upstream model IDs.
+            if (modelAlias && (record.model === modelAlias.from || record.model === modelAlias.to)) {
+              record.model = creditModel;
+            }
+            aiCreditReporter.record(creditIdentity, record);
+          } });
         upstreamRes.on("data", chunk => usage.write(chunk));
         upstreamRes.once("end", usage.finish);
         upstreamRes.once("close", usage.finish);
@@ -1616,11 +1739,12 @@ const proxy = http.createServer(async (req, res) => {
         && p.includes("/responses")
         && contentType.includes("text/event-stream")
         && (!contentEncoding || contentEncoding === "identity");
-      const responseHeaders = { ...upstreamRes.headers };
+      const responseHeaders = { ...(normalizeResponsesSse
+        ? normalizeModelAliasHeaders(upstreamRes.headers, modelAlias) : upstreamRes.headers) };
       if (normalizeResponsesSse) delete responseHeaders["content-length"];
       res.writeHead(upstreamRes.statusCode, responseHeaders);
       if (normalizeResponsesSse) {
-        const normalizer = createResponsesSseNormalizer({ onEvent: event => {
+        const normalizer = createResponsesSseNormalizer({ modelAlias, onEvent: event => {
           if (!currentRequest || (!["error", "response.failed"].includes(event.type) &&
               !event.error && !event.response?.error)) return;
           const error = { error: event.error || event.response?.error || event };
@@ -1659,7 +1783,7 @@ const proxy = http.createServer(async (req, res) => {
     try {
       while (needsCreditPreflight()) await checkCreditRequest();
       if (!licenseClient.allowsService('codex')) throw Object.assign(new Error('service_not_enabled'),{code:'service_not_enabled'});
-      if (!codexEnabled || !licenseClient.isAuthorized() || licenseClient.generation !== requestGeneration || licenseClient.session?.licenseId !== requestLicenseId) throw new Error(licenseClient.pauseReason?.() || "codex_paused");
+      if (!codexEnabled || !licenseClient.isAuthorized() || !currentGrant()) throw new Error(licenseClient.pauseReason?.() || "codex_paused");
     } catch (error) { releaseRequest(); upstream.destroy(); throw error; }
     if (res.destroyed || res.writableEnded) { releaseRequest(); upstream.destroy(); return; }
     await writeProxyBody(upstream, wireBody, () => responseReceived || res.destroyed || res.writableEnded);

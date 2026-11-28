@@ -42,6 +42,23 @@ function setup(t){
 async function device(){const pair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);return {publicKey:await crypto.subtle.exportKey('jwk',pair.publicKey),async sign(message){return Buffer.from(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},pair.privateKey,new TextEncoder().encode(message))).toString('base64url');}};}
 const creditPolicy=(limit=200,resetTime='00:00')=>({quotaMode:'credits',dailyLimit:null,creditLimit:limit,resetTime});
 
+test('signed Flare generation and edit usage exhausts the lifetime quota used by the next preflight',async t=>{
+  const app=setup(t),dev=await device(),issued=await app.issue(creditPolicy(2)),grant=(await app.grant(issued,dev)).body;
+  const model='gpt-image-2.5-flare';
+  assert.equal((await app.report(grant,dev,{model})).status,200);
+  // The generation and edit observations from the upstream 1024x1024 low-quality fixtures.
+  const common={model,outputTokens:196,cachedInputTokens:0,cacheWriteTokens:null,cachedImageInputTokens:null};
+  const generation=await app.credits(grant,dev,[app.record({...common,inputTokens:30,imageInputTokens:0})]);
+  assert.equal(generation.status,200);assert.equal(generation.body.quota.usedCredits,0.603);
+  const edit=await app.credits(grant,dev,[app.record({...common,inputTokens:1066,imageInputTokens:1024})]);
+  assert.equal(edit.status,200);assert.equal(edit.body.quota.usedCredits,2.0312);
+  assert.equal(edit.body.quota.exhausted,true);
+  const next=await app.report(grant,dev,{model});
+  assert.equal(next.status,200);assert.equal(next.body.quota.remainingCredits,0);
+  assert.equal(next.body.quota.exhausted,true);
+  assert.equal((await app.report(grant,dev,{event:'start'})).body.usage.active,false);
+});
+
 test('quota modes are exclusive in API and database; decimal credit limits validate without rounding away input',async t=>{
   const app=setup(t);
   for(const fields of [

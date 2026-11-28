@@ -38,6 +38,19 @@ test('admin same-origin checks happen before Origin is translated for the existi
   assert.equal(calls,1);
 });
 
+test('administrator capability discovery crosses the existing entry after login', async () => {
+  const { relay, ORIGIN } = await load();let calls=0;
+  const response=await relay(new Request(ENTRY+'/admin/api/capabilities',{
+    headers:{Origin:ENTRY,Authorization:'Bearer test-admin'},
+  }),{fetchImpl:async(url,options)=>{
+    calls++;assert.equal(url,ORIGIN+'/admin/api/capabilities');
+    assert.equal(options.headers.get('Authorization'),'Bearer test-admin');
+    return Response.json({role:'full',records:true});
+  }});
+  assert.equal(calls,1);assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{role:'full',records:true});
+});
+
 test('unknown paths and methods cannot create an open proxy or trigger unsupported endpoints', async () => {
   const { relay } = await load();const fetchImpl=()=>assert.fail('Upstream must not be contacted');
   for (const [path,method] of [['/v1/responses','POST'],['/proxy?url=https://evil.invalid','GET'],['/admin/api/secrets','GET'],['/health','DELETE'],['/v1/activate','OPTIONS']]) {
@@ -65,6 +78,29 @@ test('signed AI-credit batches cross the existing entry unchanged and retry with
   assert.equal(calls,2);assert.equal(response.status,200);assert.equal((await response.json()).duplicate,true);
   const oversized=await relay(new Request(ENTRY+'/v1/credits',{method:'POST',headers:{'Content-Type':'application/json'},body:'x'.repeat(65537)}),{fetchImpl:()=>assert.fail('Oversized batch reached origin')});
   assert.equal(oversized.status,413);
+});
+
+test('bounded signed conversation records and their admin views cross the existing entry',async()=>{
+  const {relay,ORIGIN}=await load();
+  const id='11111111-1111-4111-8111-111111111111';
+  const bytes=JSON.stringify({message:JSON.stringify({domain:'tokenx-conversation-record-v1',requestId:id,requestText:'Q'.repeat(70000),responseText:'A'}),signature:'fixture-only'});
+  let uploads=0;
+  const uploaded=await relay(new Request(ENTRY+'/v1/records',{method:'POST',headers:{'Content-Type':'application/json'},body:bytes}),{retryDelayMs:0,fetchImpl:async(url,options)=>{
+    uploads++;assert.equal(url,ORIGIN+'/v1/records');assert.equal(Buffer.from(options.body).toString(),bytes);
+    if(uploads===1)throw Error('lost acknowledgement');
+    return Response.json({ok:true,duplicate:true});
+  }});
+  assert.equal(uploaded.status,200);assert.equal(uploads,2);
+  const tooLarge=await relay(new Request(ENTRY+'/v1/records',{method:'POST',headers:{'Content-Type':'application/json'},body:'x'.repeat(256*1024+1)}),{fetchImpl:()=>assert.fail('Oversized transcript reached origin')});
+  assert.equal(tooLarge.status,413);
+  for(const path of [`/admin/api/licenses/${id}/records`,`/admin/api/records/${id}`,`/admin/api/records/${id}/markdown`]){
+    const result=await relay(new Request(ENTRY+path,{headers:{Origin:ENTRY,Authorization:'Bearer fixture-admin'}}),{fetchImpl:async(url,options)=>{
+      assert.equal(url,ORIGIN+path);assert.equal(options.headers.get('Authorization'),'Bearer fixture-admin');
+      return path.endsWith('/markdown')?new Response('# Conversation',{headers:{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':'attachment; filename="record.md"'}}):Response.json({ok:true});
+    }});
+    assert.equal(result.status,200,path);
+    if(path.endsWith('/markdown')){assert.equal(await result.text(),'# Conversation');assert.equal(result.headers.get('Content-Disposition'),'attachment; filename="record.md"');}
+  }
 });
 
 test('entry accepts the documented edge Request API without assuming a Node stream reader', async () => {

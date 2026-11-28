@@ -23,6 +23,21 @@ const header = '| Model | Release status | Category | Tier | Threshold (input to
 const row = (model, tier = 'Default', threshold = 'Not applicable', rate = '$2') =>
   `| ${model} | GA | Powerful | ${tier} | ${threshold} | ${rate} | $0.10 | Not applicable | $5 |`;
 const sampleClaude = [row('Claude Sonnet 4.6')];
+const imageMarkdown = `### Image generation models
+| Model               | Release status | Text input | Cached text input | Image input | Cached image input | Image output |
+| ------------------- | -------------- | ---------: | ----------------: | ----------: | -----------------: | -----------: |
+|                     |                |            |                   |             |                    |              |
+| GPT Image 2.5 Flare | Public preview |      $5.00 |             $1.25 |       $8.00 |              $2.00 |       $30.00 |
+|                     |                |            |                   |             |                    |              |`;
+const imageYAML = `# Prices are per 1 million tokens.
+- model: GPT Image 2.5 Flare
+  provider: openai
+  release_status: Public preview
+  text_input: $5.00
+  cached_text_input: $1.25
+  image_input: $8.00
+  cached_image_input: $2.00
+  image_output: $30.00`;
 const xaiHeader = header.replace(' Cache write |','');
 const xaiRow = (name='Grok 4.7',tier='Default',threshold='Not applicable',input='$2') =>
   `| ${name} | GA | Versatile | ${tier} | ${threshold} | ${input} | $0.50 | $6 |`;
@@ -33,6 +48,7 @@ const source = (rows, claudeRows = sampleClaude, xaiRows = [xaiRow()]) => [
   '### Anthropic', header, '| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |',
   ...claudeRows, '### Google', row('Gemini 99 Ignored'),
   '### xAI',xaiHeader,'| --- | --- | --- | --- | --- | ---: | ---: | ---: |',...xaiRows,'### Moonshot AI',
+  imageMarkdown, '## Code completions',
 ].join('\n');
 const overlapRows = ['GPT-6.2 Astra', 'GPT-6.2 Sol', 'GPT-6.1 Sol', 'GPT-6 Luna', 'GPT-6 Sol', 'GPT-6.1 Terra'].map(name => row(name));
 function official(markdown) {
@@ -84,7 +100,7 @@ test('reads official units and both supported provider tables without importing 
     row('GPT-6.3 Astra', 'Long context', '> 272K', '$16.50'),
     row('GPT-6.3 Astra', 'Default', '≤ 272K', '$8.25'), row('GPT-7 nano'),
   ]));
-  assert.deepEqual(Object.keys(models), ['gpt-6.3-astra', 'gpt-7-nano', 'claude-sonnet-4.6','grok-4.7']);
+  assert.deepEqual(Object.keys(models), ['gpt-6.3-astra', 'gpt-7-nano', 'claude-sonnet-4.6','grok-4.7','gpt-image-2.5-flare']);
   assert.deepEqual(models['gpt-6.3-astra'], {contextThreshold: 272000,
     longContext: {input: 16.5, cachedInput: 0.1, cacheWrite: 0, output: 5},
     default: {input: 8.25, cachedInput: 0.1, cacheWrite: 0, output: 5}});
@@ -101,6 +117,56 @@ test('partial data, ambiguous units, unknown tier, changed columns and conflicti
     one.replace('Default | Not applicable', 'Default | 200K')]) {
     assert.throws(() => parseOfficialCreditRates(input), /credit_rate_source_invalid/);
   }
+});
+
+test('Flare uses the published image table in Markdown and repository YAML, independently of text prices', async t => {
+  const id = 'gpt-image-2.5-flare';
+  const expected = {contextThreshold: null, default: {
+    input: 5, cachedInput: 1.25, cacheWrite: 0, imageInput: 8, cachedImageInput: 2, output: 30,
+  }};
+  const published = source(overlapRows);
+  assert.deepEqual(bundledCreditRates.models[id], expected);
+  assert.deepEqual(parseOfficialCreditRates(published)[id], expected);
+  assert.deepEqual(parseRepositoryCreditRates(repositoryYAML, creditVariable, imageYAML)[id], expected);
+  assert.equal(parseOfficialCreditRates(published.replace(imageMarkdown, ''))[id], undefined);
+  for (const bad of [published.replace('Cached image input', 'Cached input'),
+    published.replace('$1.25 |       $8.00', '$1.25 |       missing'), published.replace(imageMarkdown, imageMarkdown + '\n' + imageMarkdown.split('\n')[4])]) {
+    assert.throws(() => parseOfficialCreditRates(bad), /source_invalid/);
+  }
+  for (const bad of [imageYAML.replace('1 million', '1000'), imageYAML.replace('provider: openai', 'provider: other'),
+    imageYAML.replace('cached_image_input:', 'other:'), imageYAML.replace('image_output: $30.00', 'image_output: $300/day')]) {
+    assert.throws(() => parseRepositoryCreditRates(repositoryYAML, creditVariable, bad), /source_invalid/);
+  }
+  const env = setup(t);
+  const oldModels = {...bundledCreditRates.models};
+  delete oldModels[id];
+  await env.DB.prepare('INSERT INTO credit_rate_catalog VALUES(1,?,?,?)').bind('pre-images', JSON.stringify(oldModels), 100).run();
+  assert.equal(await creditModelPriced(id, env), true);
+  assert.equal(await creditModelPriced('gpt-image-new-variant', env), false);
+  assert.deepEqual(resolveCreditRate('openai/' + id, await loadCreditRates(env)).rate, expected);
+  const revised = published.replace(imageMarkdown, imageMarkdown.replace('$8.00', '$9.50'));
+  await refreshCreditRates(env, {now: 200, fetchImpl: official(revised)});
+  assert.equal((await loadCreditRates(env)).models[id].default.imageInput, 9.5);
+  const missing = await refreshCreditRates(env, {now: 300, fetchImpl: async url => {
+    if (url === OFFICIAL_RATE_URL || url.endsWith('/image-models-and-pricing.yml')) return new Response('', {status: 404});
+    return new Response(url.endsWith('/product.yml') ? creditVariable : repositoryYAML, {headers: {'content-type': 'text/plain'}});
+  }});
+  assert.equal(missing.source, 'github-raw');
+  assert.ok(missing.diagnostics.some(item => item.source === 'github-raw-images' && item.reason === 'http_404'));
+  const retained = await loadCreditRates(env);
+  assert.equal(retained.models[id].default.imageInput, 9.5);
+  assert.deepEqual(retained.models['gpt-6.3-astra'], bundledCreditRates.models['gpt-6.2-astra']);
+  const malformed = await refreshCreditRates(env, {now: 400, fetchImpl: async url => {
+    if (url === OFFICIAL_RATE_URL) return new Response('', {status: 403});
+    const body = url.endsWith('/product.yml') ? creditVariable
+      : url.endsWith('/image-models-and-pricing.yml') ? imageYAML.replace('image_input: $8.00','image_input: unknown')
+      : repositoryYAML.replace('input: $8.00','input: $7.00');
+    return new Response(body, {headers: {'content-type': 'text/plain'}});
+  }});
+  assert.ok(malformed.diagnostics.some(item => item.source === 'github-raw-images' && item.reason === 'invalid_document'));
+  const refreshed = await loadCreditRates(env);
+  assert.equal(refreshed.models[id].default.imageInput, 9.5);
+  assert.equal(refreshed.models['gpt-6.3-astra'].default.input, 7);
 });
 
 test('refresh promotes a proxy to its exact published price, keeps retired rates, and skips fresh reads', async t => {
@@ -228,16 +294,17 @@ const repositoryYAML = `# Prices are per 1 million tokens.
 const creditVariable = "prodname_ai_credits_value: '$0.01 USD'";
 
 test('repository fallback validates the USD conversion, provider, long tier and token units', () => {
-  assert.deepEqual(parseRepositoryCreditRates(repositoryYAML, creditVariable), {
+  assert.deepEqual(parseRepositoryCreditRates(repositoryYAML, creditVariable, imageYAML), {
     'gpt-6.3-astra': bundledCreditRates.models['gpt-6.2-astra'],
     'claude-opus-4.8-fast': bundledCreditRates.models['claude-opus-4.8-fast'],
     'grok-4.7': bundledCreditRates.models['grok-4.7'],
+    'gpt-image-2.5-flare': bundledCreditRates.models['gpt-image-2.5-flare'],
   });
   for (const invalid of [repositoryYAML.replace('1 million', '1000'),repositoryYAML.replace('provider: openai','provider: other'),
     repositoryYAML.replace('> 272K','> 500K'),repositoryYAML.replace('category: Powerful','category: Powerful\n  input: $1')]) {
-    assert.throws(() => parseRepositoryCreditRates(invalid, creditVariable), /source_invalid/);
+    assert.throws(() => parseRepositoryCreditRates(invalid, creditVariable, imageYAML), /source_invalid/);
   }
-  assert.throws(() => parseRepositoryCreditRates(repositoryYAML, "prodname_ai_credits_value: '$0.02 USD'"), /source_invalid/);
+  assert.throws(() => parseRepositoryCreditRates(repositoryYAML, "prodname_ai_credits_value: '$0.02 USD'", imageYAML), /source_invalid/);
 });
 
 test('when Docs denies a request the raw repository or official REST mirror can refresh the rates', async t => {
@@ -251,12 +318,12 @@ test('when Docs denies a request the raw repository or official REST mirror can 
       if (url === OFFICIAL_RATE_URL) return new Response('private body omitted', {status: 403});
       const raw = new URL(url).host === 'raw.githubusercontent.com';
       if (raw && !rawOK) return new Response('', {status: 429});
-      return new Response(url.endsWith('product.yml') ? creditVariable : repositoryYAML,
+      return new Response(url.endsWith('product.yml') ? creditVariable : url.endsWith('/image-models-and-pricing.yml') ? imageYAML : repositoryYAML,
         {headers: {'Content-Type': raw ? 'text/plain' : 'application/vnd.github.raw+json'}});
     }});
     assert.equal(result.source, rawOK ? 'github-raw' : 'github-api');
     assert.equal(result.status, 'updated');
-    assert.equal(attempts.length, rawOK ? 3 : 4);
+    assert.equal(attempts.length, rawOK ? 4 : 5);
     assert.deepEqual(result.diagnostics, rawOK ? [{source:'github-docs',reason:'http_403'}] :
       [{source:'github-docs',reason:'http_403'},{source:'github-raw',reason:'http_429'}]);
     assert.equal((await loadCreditRates(env)).models['gpt-6.3-astra'].longContext.output, 60);
@@ -312,7 +379,7 @@ test('both markdown/YAML provider sections are required with complete long and f
   for (const bad of [repositoryYAML.replace('provider: anthropic','provider: openai'),
     repositoryYAML.replace('  input: $10.00','  threshold: "> 200K"\n  input: $10.00'),
     repositoryYAML.replace('# Anthropic','# Other'),repositoryYAML.split('# Google')[0]]) {
-    assert.throws(() => parseRepositoryCreditRates(bad,creditVariable), /source_invalid/);
+    assert.throws(() => parseRepositoryCreditRates(bad,creditVariable,imageYAML), /source_invalid/);
   }
 });
 
@@ -338,7 +405,7 @@ test('missing xAI source rows or incomplete context tiers keep the prior source 
   for(const bad of [source(overlapRows,sampleClaude,[]),source(overlapRows,sampleClaude,[grok[0]]),
     source(overlapRows,sampleClaude,[xaiRow('GPT-8')]), source(overlapRows,sampleClaude,grok).replace('### xAI','### Other'),
     repositoryYAML.replace('provider: xai','provider: other')]){
-    assert.throws(()=>bad.startsWith('# Prices')?parseRepositoryCreditRates(bad,creditVariable):parseOfficialCreditRates(bad));
+    assert.throws(()=>bad.startsWith('# Prices')?parseRepositoryCreditRates(bad,creditVariable,imageYAML):parseOfficialCreditRates(bad));
   }
 });
 

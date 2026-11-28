@@ -4,6 +4,7 @@ export const ORIGIN = 'https://tokenx-licenses.tokenx-access-5934.workers.dev';
 const MAX_BODY = 8192;
 const SUPPORT_MAX_BODY = 16384;
 const CREDIT_MAX_BODY = 65536;
+const RECORD_MAX_BODY = 256 * 1024;
 const RELEASE_MAX_BODY = 32768;
 const MAX_RESPONSE = 2 * 1024 * 1024;
 const TRANSIENT_STATUS = new Set([502, 503, 504, 520, 521, 522, 523, 524]);
@@ -13,15 +14,18 @@ const ACTION_PATH = /^\/admin\/api\/licenses\/[a-f0-9-]{36}\/(disable|enable|rep
 const SUPPORT_TICKET = /^\/(support\/api|admin\/api\/support)\/tickets(?:\/TXS-[a-f0-9-]{36})?$/;
 const SUPPORT_ACTION = /^\/support\/api\/tickets\/TXS-[a-f0-9-]{36}\/(messages|resolve|reopen|reset|withdraw)$/;
 const ADMIN_SUPPORT_ACTION = /^\/admin\/api\/support\/tickets\/TXS-[a-f0-9-]{36}\/(messages|resolve|reopen|approve|decline)$/;
+const ADMIN_LICENSE_RECORDS = /^\/admin\/api\/licenses\/[a-f0-9-]{36}\/records$/;
+const ADMIN_RECORD = /^\/admin\/api\/records\/[a-f0-9-]{36}(?:\/markdown)?$/;
 
 function allowed(method, path) {
   if (['GET', 'HEAD'].includes(method)) {
-    return path === '/health' || STATIC_PATHS.has(path) || path === '/admin/api/licenses' || path === '/support/api/profile'
-      || path === '/admin/api/support/recipients' || path === '/v1/releases/latest' || path === '/admin/api/releases' || SUPPORT_TICKET.test(path);
+    return path === '/health' || STATIC_PATHS.has(path) || path === '/admin/api/licenses' || path === '/admin/api/capabilities' || path === '/support/api/profile'
+      || path === '/admin/api/support/recipients' || path === '/v1/releases/latest' || path === '/admin/api/releases'
+      || ADMIN_LICENSE_RECORDS.test(path) || ADMIN_RECORD.test(path) || SUPPORT_TICKET.test(path);
   }
   if (method === 'DELETE') return LICENSE_PATH.test(path) || path === '/support/api/session';
   if (method !== 'POST') return false;
-  return ['/v1/challenge', '/v1/activate', '/v1/renew', '/v1/usage', '/v1/credits', '/v1/inbox', '/admin/api/releases', '/admin/api/support/outbound',
+  return ['/v1/challenge', '/v1/activate', '/v1/renew', '/v1/usage', '/v1/credits', '/v1/inbox', '/v1/records', '/admin/api/releases', '/admin/api/support/outbound',
     '/admin/api/licenses', '/admin/api/upstream-check', '/support/api/session', '/support/api/tickets'].includes(path) || ACTION_PATH.test(path) || SUPPORT_ACTION.test(path) || ADMIN_SUPPORT_ACTION.test(path);
 }
 
@@ -56,7 +60,7 @@ function replaySafe(method, path, body) {
   if (method !== 'POST') return false;
   // Both usage protocols deduplicate signed reports by run ID and sequence.
   // Activation/renewal proofs are single-use and MUST NOT be replayed here.
-  if (path === '/v1/usage' || path === '/v1/credits' || path === '/v1/inbox') return true;
+  if (path === '/v1/usage' || path === '/v1/credits' || path === '/v1/inbox' || path === '/v1/records') return true;
   if (path !== '/admin/api/upstream-check') return false;
   try {
     const action = JSON.parse(new TextDecoder().decode(body)).action;
@@ -94,7 +98,7 @@ export async function relay(request, { fetchImpl = (url, options) => globalThis.
   if (request.method === 'POST') {
     if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) return failure('invalid_request', 415);
     const supportApi=url.pathname.startsWith('/support/api/')||url.pathname.startsWith('/admin/api/support/');
-    try { body = await readBody(request,url.pathname==='/v1/credits'?CREDIT_MAX_BODY:url.pathname==='/admin/api/releases'?RELEASE_MAX_BODY:supportApi?SUPPORT_MAX_BODY:MAX_BODY); } catch { return failure('invalid_request', 400); }
+    try { body = await readBody(request,url.pathname==='/v1/records'?RECORD_MAX_BODY:url.pathname==='/v1/credits'?CREDIT_MAX_BODY:url.pathname==='/admin/api/releases'?RELEASE_MAX_BODY:supportApi?SUPPORT_MAX_BODY:MAX_BODY); } catch { return failure('invalid_request', 400); }
     if (body === null) return failure('invalid_request', 413);
     headers.set('Content-Type', 'application/json');
   }
@@ -108,7 +112,8 @@ export async function relay(request, { fetchImpl = (url, options) => globalThis.
     timer = setTimeout(() => { controller.abort(); reject(new Error('entry_upstream_timeout')); }, timeoutMs);
   });
   const maxAttempts = replaySafe(request.method, url.pathname, body) ? 3 : 1;
-  const api = url.pathname === '/health' || url.pathname.startsWith('/v1/') || url.pathname.includes('/api/');
+  const markdown = ADMIN_RECORD.test(url.pathname) && url.pathname.endsWith('/markdown');
+  const api = !markdown && (url.pathname === '/health' || url.pathname.startsWith('/v1/') || url.pathname.includes('/api/'));
   try {
     while (attempts < maxAttempts) {
       attempts++;
@@ -167,7 +172,7 @@ export async function relay(request, { fetchImpl = (url, options) => globalThis.
         const outgoing = responseHeaders();
         outgoing.set('X-TokenX-Entry-Attempts', String(attempts));
         if(['/support','/support/','/support.html'].includes(url.pathname))outgoing.set('X-Frame-Options','SAMEORIGIN');
-        for (const name of ['Content-Type', 'Content-Security-Policy', 'Retry-After']) {
+        for (const name of ['Content-Type', 'Content-Disposition', 'Content-Security-Policy', 'Retry-After']) {
           if (upstream.headers.has(name)) outgoing.set(name, upstream.headers.get(name));
         }
         return new Response(bytes, { status: upstream.status, headers: outgoing });

@@ -41,6 +41,47 @@ function setup(t){
 }
 const sample=(t,overrides={})=>({model:'gpt-6-astra',inputTokens:100000,outputTokens:10000,cachedInputTokens:0,cacheWriteTokens:0,completedAt:t,...overrides});
 
+test('image estimates separate cached text, cached images, ordinary inputs and image outputs', () => {
+  const record=sample(1,{model:'gpt-image-2.5-flare',inputTokens:10000,cachedInputTokens:2000,
+    imageInputTokens:4000,cachedImageInputTokens:1000,outputTokens:100,cacheWriteTokens:null});
+  const price=extra=>estimateCreditRecord({...record,...extra});
+  assert.deepEqual(price({}),{microcredits:5525000,priced:true,incomplete:false});
+  // Both the cached-image and cached-text allocations fit the aggregate.
+  // Fully assigning the cache to images costs less at the published rates.
+  assert.deepEqual(price({cachedImageInputTokens:null}),{microcredits:5300000,priced:true,incomplete:true});
+  assert.deepEqual(price({imageInputTokens:0,cachedImageInputTokens:null}),
+    {microcredits:4550000,priced:true,incomplete:false});
+  assert.deepEqual(price({imageInputTokens:10000,cachedImageInputTokens:null}),
+    {microcredits:7100000,priced:true,incomplete:false});
+  assert.deepEqual(price({imageInputTokens:10000,cachedInputTokens:null,cachedImageInputTokens:2000}),
+    {microcredits:7100000,priced:true,incomplete:false});
+  assert.deepEqual(price({cachedInputTokens:null,cachedImageInputTokens:null}),
+    {microcredits:6500000,priced:true,incomplete:true});
+  assert.deepEqual(price({imageInputTokens:undefined,cachedImageInputTokens:undefined}),
+    {microcredits:4550000,priced:true,incomplete:true});
+  assert.equal(price({inputTokens:null}).priced,false);
+  assert.equal(price({outputTokens:null}).priced,false);
+});
+
+test('signed modality counts are bounded for any routed ID and only image rates use them', () => {
+  const t=1000;
+  const image=sample(t,{model:'gpt-image-next',inputTokens:100,cachedInputTokens:40,imageInputTokens:70,
+    cachedImageInputTokens:30,cacheWriteTokens:null});
+  assert.deepEqual(creditRecords([image],t)[0],image);
+  const unknown={...image,model:'fixture-image-alias'};
+  assert.deepEqual(creditRecords([unknown],t)[0],unknown);
+  const text={...image,model:'gpt-6-sol'};
+  assert.deepEqual(estimateCreditRecord(creditRecords([text],t)[0]),estimateCreditRecord({...text,imageInputTokens:null,cachedImageInputTokens:null}));
+  for(const extra of [{imageInputTokens:101},
+    {imageInputTokens:'70'},{cachedImageInputTokens:-1},{cachedImageInputTokens:41},
+    {imageInputTokens:29},{cachedImageInputTokens:9},{cachedInputTokens:null,cachedImageInputTokens:60,cacheWriteTokens:50},
+    {cacheWriteTokens:101},{imageInputTokens:100000001},{imageOutputTokens:1}]){
+    assert.throws(()=>creditRecords([{...image,...extra}],t),{code:'invalid_credit_report'});
+  }
+  const legacy=sample(t,{model:image.model});
+  assert.deepEqual(creditRecords([legacy],t)[0],legacy,'old clients retain their original canonical receipt hash');
+});
+
 test('published rates split cached input once and select the long-context rate per request',()=>{
   assert.equal(estimateCreditRecord(sample(1)).microcredits,150000000);
   assert.equal(estimateCreditRecord(sample(1,{cachedInputTokens:25000,cacheWriteTokens:10000})).microcredits,130000000);
@@ -366,6 +407,26 @@ test('a previously unknown model can settle later; records missing primary count
   assert.equal(after.total.reportedRequests, 2); assert.equal(after.total.unpricedRequests, 1);
   assert.equal(after.total.pricedRequests, 1); assert.equal(after.total.provisionalRequests, 0);
   assert.ok(after.quota.revision > before.quota.revision);
+});
+
+test('a newly published image rate settles the original mixed-input samples only once', async t => {
+  const app=setup(t),dev=await device(),issued=await app.issue(),grant=await app.grant(issued,dev);
+  const model='gpt-image-3-fixture',official=bundledCreditRates.models['gpt-image-2.5-flare'];
+  const records=[sample(app.now,{model,inputTokens:10000,cachedInputTokens:2000,
+    imageInputTokens:4000,cachedImageInputTokens:1000,outputTokens:100}),
+    sample(app.now,{model,inputTokens:10000,cachedInputTokens:2000,imageInputTokens:4000,outputTokens:100})];
+  const packet=await app.payload(grant,dev,records);
+  assert.equal((await app.call('/v1/credits',packet)).status,200);
+  const group=await app.env.DB.prepare('SELECT samples,reference_model FROM credit_repricing_groups').first();
+  assert.deepEqual(JSON.parse(group.samples),[[10000,100,2000,0,4000,1000],[10000,100,2000,0,4000,null]]);
+  assert.equal(group.reference_model,null);
+  await publishFixturePrices(app.env,'image-official-fixture',{[model]:official});
+  assert.deepEqual(await reconcileCreditRates(app.env),{checked:1,settled:1});
+  assert.deepEqual(await reconcileCreditRates(app.env),{checked:0,settled:0});
+  assert.equal((await app.call('/v1/credits',packet)).body.duplicate,true);
+  const totals=await app.env.DB.prepare('SELECT * FROM license_credit_totals').first();
+  assert.deepEqual([totals.microcredits,totals.incomplete_requests,totals.unpriced_requests,totals.priced_requests],
+    [10825000,1,0,2]);
 });
 
 test('the original receipt guard and catalog version cover pending detail, concurrent publication and failed settlement', async t => {

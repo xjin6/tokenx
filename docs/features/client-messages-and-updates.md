@@ -1,6 +1,6 @@
 # Client messages and updates
 
-Status on 2026-10-22: the Worker, Admin and Tencent entry have been deployed and verified with disposable records. TokenX 2.3.0 for Mac has been built and its bundle signature verified. The hosted Mac update archive passed a full GET, exact-length, SHA256 and ZIP-integrity check. The signed 2.3.0 release is published and the public feed was verified; see [release-2.3.0.md](../releases/release-2.3.0.md) for release details. No real customer message or model inference was sent during deployment verification. Running desktop applications and their real activation/configuration files were not accessed.
+Status on 2026-11-26: signed TokenX 2.4.4 updates are published for Mac universal and Windows x64 through the existing Tencent entry. Both public artifacts passed full GET, exact-length and SHA-256 verification before the feed was published. Older clients discover 2.4.4 as available; the current version reports up to date. See [the 2.4.4 client release](../releases/client-packages-2.4.4.md). No installed desktop application or real client configuration was changed during publication.
 
 ## Message flow
 

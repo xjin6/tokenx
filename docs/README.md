@@ -20,6 +20,7 @@ status.
 
 ## Feature contracts
 
+- [TokenX feature updates](../FEATURE_UPDATES.md) tracks Codex changes synchronized from Kobashi, their verification scope and release status.
 - [Codex icon launch](features/codex-icon-launch.md): existing-icon desktop launch,
   per-app macOS proxy settings, Windows activation and preserved authorization.
 - [Native account and stable switch](features/native-account-and-switch.md):

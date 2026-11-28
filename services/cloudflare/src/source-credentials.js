@@ -36,7 +36,7 @@ export async function sourceCredential(env,sourceId,upstreamJson,{force=false}={
     if(row.invalid_code&&(row.checked_at>t-VALID_FOR||row.retry_after>t))fail(row.invalid_code,503,true);
     if(row.error_code&&row.retry_after>t)fail(row.error_code);
     if(!row.invalid_code&&!row.error_code&&row.checked_at>t-VALID_FOR&&row.cached_token&&row.token_expires>t+120){
-      try{return {token:await crypt.open(row.cached_token),expires_at:row.token_expires,checkedAt:row.checked_at};}catch{}
+      try{return {token:await crypt.open(row.cached_token),expires_at:row.token_expires,checkedAt:row.checked_at,fingerprint:identity.fingerprint};}catch{}
     }
   }
   const lock=crypto.randomUUID();
@@ -53,7 +53,7 @@ export async function sourceCredential(env,sourceId,upstreamJson,{force=false}={
       if(ready.invalid_code)fail(ready.invalid_code,503,true);
       if(ready.error_code)fail(ready.error_code);
       if(ready.checked_at>=t&&ready.cached_token&&ready.token_expires>now()+120){
-        try{return {token:await crypt.open(ready.cached_token),expires_at:ready.token_expires,checkedAt:ready.checked_at};}catch{}
+        try{return {token:await crypt.open(ready.cached_token),expires_at:ready.token_expires,checkedAt:ready.checked_at,fingerprint:identity.fingerprint};}catch{}
       }
     }
     fail('upstream_busy');
@@ -69,7 +69,7 @@ export async function sourceCredential(env,sourceId,upstreamJson,{force=false}={
       if(row.invalid_code&&(row.checked_at>lockedAt-VALID_FOR||row.retry_after>lockedAt))fail(row.invalid_code,503,true);
       if(row.error_code&&row.retry_after>lockedAt)fail(row.error_code);
       if(!row.invalid_code&&!row.error_code&&row.checked_at>lockedAt-VALID_FOR&&row.cached_token&&row.token_expires>lockedAt+120){
-        try{return {token:await crypt.open(row.cached_token),expires_at:row.token_expires,checkedAt:row.checked_at};}catch{}
+        try{return {token:await crypt.open(row.cached_token),expires_at:row.token_expires,checkedAt:row.checked_at,fingerprint:identity.fingerprint};}catch{}
       }
     }
     let data;
@@ -98,7 +98,7 @@ export async function sourceCredential(env,sourceId,upstreamJson,{force=false}={
       WHERE source_id=? AND fingerprint=? AND lock_token=? AND ${stillEnabled}`)
       .bind(await crypt.seal(data.token),data.expires_at,checkedAt,checkedAt,sourceId,identity.fingerprint,lock,sourceId,identity.secretName).run();
     if(saved.meta.changes!==1)fail('upstream_busy');
-    return {token:data.token,expires_at:data.expires_at,checkedAt};
+    return {token:data.token,expires_at:data.expires_at,checkedAt,fingerprint:identity.fingerprint};
   }finally{
     // A timed-out older request cannot release another validator's lock.
     await env.DB.prepare('UPDATE source_credential_cache SET lock_token=NULL,lock_until=0 WHERE source_id=? AND fingerprint=? AND lock_token=?')

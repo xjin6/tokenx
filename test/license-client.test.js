@@ -39,6 +39,42 @@ test('activation persists only a device-bound session; restarts reuse the origin
   f.clock+=901;await restarted.tick();assert.equal(f.calls,6);
 });
 
+test('model scope survives forced renewal and invalidates catalogs only when the upstream source changes', async () => {
+  const f = fixture(), changes = [];
+  const scopeA = 'a'.repeat(43), scopeB = 'b'.repeat(43);
+  let scope = scopeA, bearer = 'first-bearer';
+  const client = f.make({ onModelCatalogScopeChanged() { changes.push(client.modelCatalogScope); } });
+  const transport = client.transport;
+  client.transport = async (url, body) => {
+    const reply = await transport(url, body);
+    if (reply.body.ok) Object.assign(reply.body, { modelCatalogScope: scope, copilotToken: bearer });
+    return reply;
+  };
+  await client.activate(CODE);
+  assert.equal(client.modelCatalogScope, scopeA);
+  bearer = 'refreshed-bearer';
+  await client.token({ force: true });
+  assert.deepEqual(changes, []);
+  scope = scopeB;
+  await client.token({ force: true });
+  assert.deepEqual(changes, [scopeB]);
+  // An older authority does not identify its source. Its rotating temporary
+  // bearer bounds safe reuse, including when a forced renewal clears grant.
+  scope = undefined;
+  await client.renew();
+  const fallback = client.modelCatalogScope;
+  assert.match(fallback, /^legacy-[0-9a-f]{64}$/);
+  await client.token({ force: true });
+  assert.deepEqual(changes, [scopeB, fallback]);
+  bearer = 'different-bearer';
+  await client.renew();
+  assert.notEqual(client.modelCatalogScope, fallback);
+  assert.equal(changes.length, 3);
+  assert.deepEqual(Object.keys(f.stored).sort(), ['licenseId','serviceUrl','session']);
+  client.disconnect();
+  assert.equal(client.modelCatalogScope, null);
+});
+
 test('a trusted entry migration renews with the existing device and only then persists the new URL',async()=>{
   const f=fixture();await f.client.activate(CODE);const previous={...f.stored};
   const client=f.make({serviceUrl:'https://entry.example',previousServiceUrls:['https://test.workers.dev']});

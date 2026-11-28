@@ -1,5 +1,5 @@
 const { performance } = require('node:perf_hooks');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { validQuota, olderQuota } = require('./credit-quota');
 const TERMINAL = new Set(['invalid_code', 'license_disabled', 'license_expired', 'device_mismatch', 'authorization_changed', 'invalid_session', 'invalid_device_proof']);
 const TRANSIENT = new Set(['verification_unavailable', 'verification_timeout', 'entry_upstream_unavailable', 'entry_upstream_timeout', 'entry_upstream_invalid_response', 'retry_later', 'source_switch_pending', 'upstream_busy', 'github_token_timeout', 'github_token_network_error']);
@@ -25,7 +25,7 @@ function serviceSnapshot(response) {
 }
 class LicenseError extends Error { constructor(code) { super(code); this.code = code; } }
 class LicenseClient {
-  constructor({ serviceUrl, previousServiceUrls = [], device, transport, onInvalid = () => {}, onServicesChanged = () => {}, clock, monotonicClock, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+  constructor({ serviceUrl, previousServiceUrls = [], device, transport, onInvalid = () => {}, onServicesChanged = () => {}, onModelCatalogScopeChanged = () => {}, clock, monotonicClock, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
     this.serviceUrl = serviceUrl; this.device = device; this.transport = transport; this.onInvalid = onInvalid;
     this.clock = clock || (() => Date.now() / 1000);
     this.monotonic = monotonicClock || clock || (() => performance.now() / 1000);
@@ -44,6 +44,8 @@ class LicenseClient {
     this.serverClockAnchor = null;
     this.timePolicyVersion = null;
     this.onServicesChanged = onServicesChanged;
+    this.onModelCatalogScopeChanged = onModelCatalogScopeChanged;
+    this.modelCatalogScope = null;
     this.services = NO_SERVICES;
     this.servicesVersion = null;
     this.servicesProtocol = 0;
@@ -350,6 +352,7 @@ class LicenseClient {
   }
   invalidate(code) {
     this.lastError = code; this.grant = null; this.session = null; this.generation++;
+    this.modelCatalogScope = null;
     this.resetServices();
     this.pauseUsage();
     this.licenseExpiresAt = undefined; this.licenseInfoObservedAt = -Infinity;
@@ -384,11 +387,22 @@ class LicenseClient {
     }
     const session = { licenseId: grant.licenseId, session: grant.session, serviceUrl: this.serviceUrl,
       ...(snapshot ? { serviceProtocol: snapshot.protocol } : {}) };
+    const previousScope = this.modelCatalogScope;
+    // Older authorities have no stable account identifier. Their cached
+    // discovery is reusable only for the lifetime of that specific bearer.
+    let scope = null;
+    if (grant.copilotToken) {
+      scope = typeof grant.modelCatalogScope === 'string' && /^[A-Za-z0-9_-]{43}$/.test(grant.modelCatalogScope)
+        ? grant.modelCatalogScope : 'legacy-' + createHash('sha256').update(grant.copilotToken).digest('hex');
+    }
     this.device.writeSession(session); this.session = session; this.grant = grant;
+    this.modelCatalogScope = scope;
     this.applyServices(snapshot);
     if (!anyService(this.services)) this.grant.copilotToken = null;
     if (anyService(this.services) && !this.grant.copilotToken) this.renewDeadline = 0;
-    this.failures = 0; this.nextRetry = 0; this.lastError = null; return this.grant.copilotToken;
+    this.failures = 0; this.nextRetry = 0; this.lastError = null;
+    if (sameLicense && previousScope !== null && previousScope !== scope) this.onModelCatalogScopeChanged();
+    return this.grant.copilotToken;
   }
   async activate(code) {
     if (!/^TX-[0-9A-F\s-]{40,}$/i.test(String(code).trim())) throw new LicenseError('invalid_code');
@@ -437,6 +451,7 @@ class LicenseClient {
   async tick() { if (this.session && this.nextRetry <= this.monotonic() && (!this.grant || this.renewDeadline <= this.monotonic())) await this.renew(); }
   disconnect() {
     this.device.deleteSession(); this.generation++; this.session = null; this.grant = null; this.nextRetry = 0; this.lastError = null;
+    this.modelCatalogScope = null;
     this.resetServices();
     this.usage = null; this.usageDeadline = 0; this.usageError = null; this.usagePaused = true;
     this.licenseExpiresAt = undefined; this.licenseInfoObservedAt = -Infinity;

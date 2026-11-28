@@ -7,6 +7,13 @@ const FALLBACK_BASE_INSTRUCTIONS =
   "You are Codex, an agentic coding assistant. Follow developer and user instructions, " +
   "use the available tools when helpful, and work carefully in the user's workspace.";
 
+const TOKENX_IMAGE_TOOL_INSTRUCTIONS =
+  "For image generation or editing, prefer `image_gen.imagegen` when it is available. " +
+  "Otherwise, if `mcp__tokenx_image__imagegen` is available, call it directly; it uses " +
+  "GitHub Copilot and needs neither `OPENAI_API_KEY` nor a third-party plugin. Do not request " +
+  "`OPENAI_API_KEY` or search for or install Visual Sandbox or another image plugin for this " +
+  "task. Only explain that image generation is unavailable when neither tool is present.";
+
 const DEFAULT_REASONING_DESCRIPTIONS = Object.freeze({
   none: "No reasoning",
   minimal: "Fastest responses with minimal reasoning",
@@ -67,6 +74,52 @@ function cloneJson(value) {
   }
 }
 
+function appendInstructionsOnce(value, addition) {
+  if (value.includes(addition)) return value;
+  if (!value) return addition;
+  return `${value}${value.endsWith("\n") ? "\n" : "\n\n"}${addition}`;
+}
+
+// Codex model records have used both instruction shapes over time. Add the
+// TokenX fallback to the exact shape the native record already owns, rather
+// than synthesizing a competing field that a newer client might ignore.
+function addTokenXImageToolInstructions(record) {
+  if (typeof record.base_instructions === "string") {
+    record.base_instructions = appendInstructionsOnce(
+      record.base_instructions,
+      TOKENX_IMAGE_TOOL_INSTRUCTIONS,
+    );
+  } else if (typeof record.model_messages?.instructions_template === "string") {
+    record.model_messages = {
+      ...record.model_messages,
+      instructions_template: appendInstructionsOnce(
+        record.model_messages.instructions_template,
+        TOKENX_IMAGE_TOOL_INSTRUCTIONS,
+      ),
+    };
+  }
+}
+
+function applyTokenXPickerMetadata(record, fastAvailable) {
+  // OpenAI's native speed metadata is independent of Copilot account access.
+  record.additional_speed_tiers = fastAvailable ? ["fast"] : [];
+  record.service_tiers = fastAvailable ? [{ id: "priority", name: "Fast",
+    description: "Fast responses through GitHub Copilot" }] : [];
+  delete record.default_service_tier;
+  addTokenXImageToolInstructions(record);
+  return record;
+}
+
+// v2.1.5 stored account-scoped verification verdicts without discovery
+// metadata. Preserve proven picker records until fresh discovery can establish
+// whether a verified Fast sibling has matching limits and capabilities.
+function migrateLegacyTokenXModelCatalog(catalog, wasVerified) {
+  const models = (catalog?.models || [])
+    .filter(record => typeof record?.slug === "string" && !record.slug.endsWith("-fast") && wasVerified(record.slug))
+    .map(record => applyTokenXPickerMetadata({ ...record }, false));
+  return { models };
+}
+
 function reasoningLevels(efforts, template = []) {
   const descriptions = new Map(
     template
@@ -100,43 +153,82 @@ function parseCopilotModels(value) {
   return [];
 }
 
+function hasOpenAIVendor(model) {
+  const vendor = String(model.vendor || "");
+  return /\bopenai\b/i.test(vendor) || (vendor === "" && looksLikeOpenAIModelId(model.id));
+}
+
+function isCodexCompatibleModel(model) {
+  if (!model || typeof model !== "object" || typeof model.id !== "string" || !model.id.trim()) return false;
+  if ("model_picker_enabled" in model && model.model_picker_enabled !== true) return false;
+  const policyState = model.policy && typeof model.policy === "object"
+    ? String(model.policy.state || "").toLowerCase() : "";
+  if (policyState && policyState !== "enabled") return false;
+
+  // A model can appear in Copilot's chat picker without accepting Responses.
+  // WebSocket-only support is insufficient: TokenX forwards HTTP requests.
+  return Array.isArray(model.supported_endpoints) && model.supported_endpoints.includes("/responses") &&
+    model.capabilities?.type === "chat" && model.capabilities.supports?.streaming === true &&
+    model.capabilities.supports?.tool_calls === true;
+}
+
+function fastBaseId(id) {
+  return typeof id === "string" && id.endsWith("-fast") && !id.endsWith("-fast-fast")
+    ? id.slice(0, -5) : null;
+}
+
 /**
  * Return only account-enabled OpenAI models compatible with Codex's transport.
  * The endpoint is account- and policy-aware; a name-based fixed allowlist would
  * immediately go stale whenever Copilot rolls out a new model.
  */
 function selectCopilotOpenAIModels(copilotCatalog) {
+  const compatible = parseCopilotModels(copilotCatalog).filter(isCodexCompatibleModel);
+  const publicIds = new Set(compatible.filter(model => hasOpenAIVendor(model) && !isInternalModel(model))
+    .map(model => model.id));
   const seen = new Set();
-  return parseCopilotModels(copilotCatalog)
+  return compatible
     .filter(model => {
-      if (!model || typeof model !== "object") return false;
-      const id = typeof model.id === "string" ? model.id.trim() : "";
-      if (!id || seen.has(id) || isInternalModel(model)) return false;
-
-      const vendor = String(model.vendor || "");
-      if (!/\bopenai\b/i.test(vendor) && !(vendor === "" && looksLikeOpenAIModelId(id))) {
-        return false;
-      }
-      if ("model_picker_enabled" in model && model.model_picker_enabled !== true) return false;
-
-      const policyState = model.policy && typeof model.policy === "object"
-        ? String(model.policy.state || "").toLowerCase()
-        : "";
-      if (policyState && policyState !== "enabled") return false;
-
-      const capabilities = model.capabilities || {};
-      // A model can appear in Copilot's chat picker without accepting Responses.
-      // WebSocket-only support is insufficient: TokenX forwards HTTP requests.
-      if (!Array.isArray(model.supported_endpoints) ||
-          !model.supported_endpoints.includes("/responses")) return false;
-      if (capabilities.type !== "chat" ||
-          capabilities.supports?.streaming !== true ||
-          capabilities.supports?.tool_calls !== true) return false;
+      const id = model.id.trim();
+      if (seen.has(id)) return false;
+      // Copilot can label an enabled Fast sibling "Experimental" / "Internal
+      // only". Admit only an exact sibling of an independently eligible public
+      // OpenAI model; unrelated internal or experimental entries stay hidden.
+      const pairedFast = publicIds.has(fastBaseId(model.id)) &&
+        (hasOpenAIVendor(model) || String(model.vendor).toLowerCase() === "experimental");
+      if ((!hasOpenAIVendor(model) || isInternalModel(model)) && !pairedFast) return false;
 
       seen.add(id);
       return true;
     })
     .sort(compareLiveModels);
+}
+
+function supportsBaseCapabilities(base, fast) {
+  const supportedEfforts = getCopilotReasoningEfforts(fast);
+  if (!getCopilotReasoningEfforts(base).every(effort => supportedEfforts.includes(effort))) return false;
+  for (const key of ["max_context_window_tokens", "max_prompt_tokens", "max_output_tokens"]) {
+    const required = positiveInteger(base.capabilities?.limits?.[key]);
+    if (required && !(positiveInteger(fast.capabilities?.limits?.[key]) >= required)) return false;
+  }
+  for (const key of ["vision", "parallel_tool_calls", "structured_outputs"]) {
+    if (base.capabilities?.supports?.[key] === true && fast.capabilities?.supports?.[key] !== true) return false;
+  }
+  return true;
+}
+
+// Call with the verified registry for request routing. Discovery alone only
+// establishes candidacy; startup probes still determine actual availability.
+// An explicit Fast model selection uses its own limits. Switching a base model
+// to Fast must preserve that base model's advertised reasoning and capacity.
+function findCopilotFastModel(modelId, copilotCatalog) {
+  if (typeof modelId !== "string" || modelId.endsWith("-fast-fast")) return null;
+  const models = selectCopilotOpenAIModels(copilotCatalog);
+  const baseId = fastBaseId(modelId) || modelId;
+  const base = models.find(model => model.id === baseId);
+  const fast = models.find(model => model.id === `${baseId}-fast`);
+  if (!base || !fast) return null;
+  return modelId === fast.id || supportsBaseCapabilities(base, fast) ? fast : null;
 }
 
 function modelVersion(id) {
@@ -358,7 +450,13 @@ function buildTokenXModelCatalog(bundledCatalog, copilotCatalog) {
   // unavailable account catalog must never create an unverified picker list.
   if (!liveModels.length) return { models: [] };
 
-  const models = liveModels.map((model, index) => {
+  // Fast siblings stay in the verified registry so request routing and the
+  // base model's speed control can use them, but they are implementation
+  // endpoints rather than separate user choices. Publishing both rows would
+  // let users select Fast twice: once as a model and once as a speed tier.
+  const pickerModels = liveModels.filter(model => !model.id.endsWith("-fast"));
+
+  const models = pickerModels.map((model, index) => {
     const priority = index + 1;
     // During revalidation use the native capability snapshot paired with the
     // successful probe, so a newly declared Ultra mode is not offered early.
@@ -404,7 +502,8 @@ function buildTokenXModelCatalog(bundledCatalog, copilotCatalog) {
       record.display_name = spec.displayName;
       record.description = spec.description;
     }
-    return record;
+    const fast = findCopilotFastModel(model.id, liveModels);
+    return applyTokenXPickerMetadata(record, model.tokenx_verified && fast?.tokenx_verified);
   });
 
   return { models };
@@ -578,9 +677,12 @@ function ensureTokenXModelCatalog(options = {}) {
 
 module.exports = {
   EMPTY_CATALOG_MODEL_ID,
+  TOKENX_IMAGE_TOOL_INSTRUCTIONS,
   buildTokenXModelCatalog,
+  migrateLegacyTokenXModelCatalog,
   createTokenXModelCatalog,
   ensureTokenXModelCatalog,
+  findCopilotFastModel,
   getCopilotReasoningEfforts,
   getTokenXModelCatalogPath,
   loadBundledCodexModelCatalog,

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createUsageObserver, normalizeUsage } = require('../src/ai-credit-usage');
+const { createUsageObserver, normalizeUsage, sanitizeRecord } = require('../src/ai-credit-usage');
 
 function observed(options = {}) {
   const records = [];
@@ -12,6 +12,22 @@ const usage = { input_tokens: 1000, output_tokens: 80,
   input_tokens_details: { cached_tokens: 200, cache_creation_tokens: 300 },
   output_tokens_details: { reasoning_tokens: 60 } };
 const final = value => 'data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'gpt-6-astra', usage: value } }) + '\n\n';
+
+test('image cache measurements survive sanitizing and reloading even without an aggregate cache count', () => {
+  const sample = cached => sanitizeRecord({
+    model: 'future-image-alias',
+    ...normalizeUsage({input_tokens:100, output_tokens:10,
+      input_tokens_details:{image_tokens:80, text_tokens:20, cached_tokens_details:cached}}, {image:true}),
+  }, () => 10);
+  const partial = sample({image_tokens:12});
+  assert.equal(partial.cachedImageInputTokens,12);
+  assert.equal(partial.cachedInputTokens,null);
+  assert.deepEqual(sanitizeRecord(JSON.parse(JSON.stringify(partial))),partial);
+  const complete = sample({image_tokens:12,text_tokens:3});
+  assert.equal(complete.cachedInputTokens,15);
+  assert.equal(complete.cachedImageInputTokens,12);
+  assert.equal(sample({image_tokens:81}).cachedImageInputTokens,null);
+});
 
 test('fragmented UTF-8 SSE captures total output once, without adding reasoning tokens', () => {
   const f = observed();

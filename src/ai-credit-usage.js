@@ -14,12 +14,18 @@ function firstCount(...values) {
 
 // Only counters are retained. Neither prompts nor generated text leave the
 // inference stream or enter the durable reporting queue.
-function normalizeUsage(usage) {
-  if (!object(usage)) return { inputTokens: null, outputTokens: null, cachedInputTokens: null, cacheWriteTokens: null };
+function normalizeUsage(usage, { image = false } = {}) {
+  if (!object(usage)) usage = {};
   const inputTokens = firstCount(usage.input_tokens, usage.prompt_tokens);
   const outputTokens = firstCount(usage.output_tokens, usage.completion_tokens);
   const details = object(usage.input_tokens_details) ? usage.input_tokens_details : usage.prompt_tokens_details;
   let cachedInputTokens = firstCount(details?.cached_tokens, usage.cache_read_input_tokens, usage.cached_input_tokens);
+  const cachedDetails = details?.cached_tokens_details;
+  if (image && details?.cached_tokens === undefined && usage.cache_read_input_tokens === undefined &&
+      usage.cached_input_tokens === undefined && count(cachedDetails?.image_tokens) !== null &&
+      count(cachedDetails?.text_tokens) !== null) {
+    cachedInputTokens = count(cachedDetails.image_tokens + cachedDetails.text_tokens);
+  }
   let cacheWriteTokens = firstCount(details?.cache_creation_tokens, details?.cache_write_tokens,
     usage.cache_creation_input_tokens, usage.cache_write_input_tokens);
   // Invalid cache subsets must never become a plausible-looking zero cost.
@@ -29,16 +35,45 @@ function normalizeUsage(usage) {
     cachedInputTokens = null; cacheWriteTokens = null;
   }
   // reasoning_tokens is a subset of output/completion tokens, not an addition.
-  return { inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens };
+  const record = { inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens };
+  if (image) {
+    record.imageInputTokens = modalityCount(inputTokens, details);
+    record.cachedImageInputTokens = modalityCount(cachedInputTokens, cachedDetails);
+  }
+  return record;
+}
+
+// A provider may give both counts or just one. Only fill the complement
+// when the reported total determines it uniquely.
+function modalityCount(total, details) {
+  if (!object(details)) return null;
+  const images = count(details.image_tokens), text = count(details.text_tokens);
+  if (details.image_tokens !== undefined && images === null ||
+      details.text_tokens !== undefined && text === null) return null;
+  if (total === null) return images;
+  if (images !== null && text !== null && images + text !== total) return null;
+  if (images !== null) return images <= total ? images : null;
+  return text !== null && text <= total ? total - text : null;
 }
 
 function sanitizeRecord(record, clock = () => Math.floor(Date.now() / 1000)) {
-  return {
+  const result = {
     model: modelName(record?.model),
     inputTokens: count(record?.inputTokens), outputTokens: count(record?.outputTokens),
     cachedInputTokens: count(record?.cachedInputTokens), cacheWriteTokens: count(record?.cacheWriteTokens),
     completedAt: Number.isSafeInteger(record?.completedAt) ? record.completedAt : Math.floor(clock()),
   };
+  if (record && (Object.hasOwn(record, 'imageInputTokens') || Object.hasOwn(record, 'cachedImageInputTokens'))) {
+    const images = count(record.imageInputTokens), cachedImages = count(record.cachedImageInputTokens);
+    const total = result.inputTokens, cached = result.cachedInputTokens;
+    result.imageInputTokens = total !== null && images > total ? null : images;
+    const text = total !== null && result.imageInputTokens !== null ? total - result.imageInputTokens : null;
+    const invalidSplit = (result.imageInputTokens !== null && cachedImages > result.imageInputTokens) ||
+      (cached !== null && cachedImages > cached) || (text !== null && cached !== null && cached - cachedImages > text) ||
+      (total !== null && cachedImages > total - (result.cacheWriteTokens ?? 0));
+    result.cachedImageInputTokens = invalidSplit ? null : cachedImages;
+  }
+  return result;
 }
 
 // A bounded observer: bytes continue through the existing pipe unchanged and

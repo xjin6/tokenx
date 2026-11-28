@@ -11,7 +11,9 @@ const DAY=86400,OFFSET=8*3600,MAX_TOKEN_COUNT=100000000;
 const FIELDS=['microcredits','priced_requests','unpriced_requests','incomplete_requests','provisional_requests','provisional_microcredits',
   'input_tokens','output_tokens','cached_input_tokens','cache_write_tokens'];
 const TOKEN_FIELDS=['inputTokens','outputTokens','cachedInputTokens','cacheWriteTokens'];
-const RECORD_FIELDS=new Set(['model',...TOKEN_FIELDS,'completedAt']);
+const IMAGE_FIELDS=['imageInputTokens','cachedImageInputTokens'];
+const RECORD_FIELDS=new Set(['model',...TOKEN_FIELDS,...IMAGE_FIELDS,'completedAt']);
+const exceeds=(subset,total)=>subset!=null&&total!=null&&subset>total;
 export const CREDIT_PRICING_VERSION=bundledCreditRates.version;
 export const CREDIT_MAX_BODY=65536;
 export const CREDIT_MAX_RECORDS=50;
@@ -26,7 +28,8 @@ export function creditRecords(value,t){
     if(!Number.isSafeInteger(record.completedAt))fail('invalid_credit_report');
     if(record.completedAt<t-CREDIT_MAX_AGE||record.completedAt>t+300)fail('credit_report_expired',409);
     const normalized={model:record.model};
-    for(const field of TOKEN_FIELDS){
+    const imageFields=IMAGE_FIELDS.filter(field=>Object.hasOwn(record,field));
+    for(const field of [...TOKEN_FIELDS,...imageFields]){
       const value=record[field];
       if(value!==null&&(!Number.isSafeInteger(value)||value<0||value>MAX_TOKEN_COUNT))fail('invalid_credit_report');
       normalized[field]=value;
@@ -34,9 +37,46 @@ export function creditRecords(value,t){
     // inputTokens is normalized total input, including cached reads/writes.
     // Reasoning is already part of outputTokens and is not charged again.
     if(normalized.inputTokens!==null&&(normalized.cachedInputTokens??0)+(normalized.cacheWriteTokens??0)>normalized.inputTokens)fail('invalid_credit_report');
+    const {inputTokens:input,cachedInputTokens:cached,imageInputTokens:image,cachedImageInputTokens:cachedImage}=normalized;
+    const text=input!=null&&image!=null?input-image:null;
+    const cachedText=cached!=null&&cachedImage!=null?cached-cachedImage:null;
+    const availableForReads=input==null?null:input-(normalized.cacheWriteTokens??0);
+    if(exceeds(image,input)||exceeds(cachedImage,image)||exceeds(cachedImage,cached)||
+      exceeds(cachedImage,availableForReads)||exceeds(cachedText,text))fail('invalid_credit_report');
     normalized.completedAt=record.completedAt;
     return normalized;
   });
+}
+
+// Both aggregate input and cached input include their image subsets. If the
+// provider omits the cached split, charge the least expensive allocation
+// consistent with the known counts, and flag ambiguity in the estimate.
+function imageInputCost(record, rate) {
+  const {inputTokens: input, cachedImageInputTokens: reportedCachedImage} = record;
+  const cached = record.cachedInputTokens ?? reportedCachedImage ?? 0;
+  const image = record.imageInputTokens ?? (input === cached ? reportedCachedImage : null);
+  if (image == null) {
+    const cachedImage = reportedCachedImage ?? (rate.cachedImageInput < rate.cachedInput ? cached : 0);
+    return {
+      cost: (input - cached) * Math.min(rate.input, rate.imageInput)
+        + cachedImage * rate.cachedImageInput + (cached - cachedImage) * rate.cachedInput,
+      incomplete: input > 0,
+    };
+  }
+  const text = input - image;
+  const minCachedImage = Math.max(0, cached - text);
+  const maxCachedImage = Math.min(image, cached);
+  const largerImageDiscount = rate.imageInput - rate.cachedImageInput >= rate.input - rate.cachedInput;
+  const cachedImage = reportedCachedImage ?? (largerImageDiscount ? maxCachedImage : minCachedImage);
+  const cachedText = cached - cachedImage;
+  // An all-image input with a measured cached-image count also establishes
+  // the total cache count, even if the provider omitted its aggregate.
+  const missingCache = record.cachedInputTokens == null && (reportedCachedImage == null ? input > 0 : text > 0);
+  return {
+    cost: (text - cachedText) * rate.input + cachedText * rate.cachedInput
+      + (image - cachedImage) * rate.imageInput + cachedImage * rate.cachedImageInput,
+    incomplete: missingCache || (reportedCachedImage == null && minCachedImage !== maxCachedImage),
+  };
 }
 
 function priceMeasurement(record, resolvedRate, pricing){
@@ -50,11 +90,13 @@ function priceMeasurement(record, resolvedRate, pricing){
   const ordinary=record.inputTokens-cached-(rate.cacheWrite>0?writes:0);
   // USD / 1M tokens → credits / token → integer microcredits. Rounding once
   // per request prevents fractional-credit drift across repeated summaries.
-  const amount=(ordinary*rate.input+cached*rate.cachedInput+writes*rate.cacheWrite+record.outputTokens*rate.output)
-    /pricing.unitTokens/pricing.creditUsd*1000000;
+  const inputPrice=rate.imageInput!==undefined?imageInputCost(record,rate):{
+    cost:ordinary*rate.input+cached*rate.cachedInput+writes*rate.cacheWrite,
+    incomplete:record.cachedInputTokens===null||(rate.cacheWrite>0&&record.cacheWriteTokens===null)};
+  const amount=(inputPrice.cost+record.outputTokens*rate.output)/pricing.unitTokens/pricing.creditUsd*1000000;
   const microcredits=Math.round(amount);
   if(!Number.isSafeInteger(microcredits)||microcredits<0)fail('invalid_credit_report');
-  return {microcredits,priced:true,incomplete:record.cachedInputTokens===null||(rate.cacheWrite>0&&record.cacheWriteTokens===null)};
+  return {microcredits,priced:true,incomplete:inputPrice.incomplete};
 }
 
 export function estimateCreditRecord(record,pricing=bundledCreditRates){
@@ -169,7 +211,9 @@ function summarizeBatch(records,pricing){
     const group=groups.get(key);
     group.microcredits+=price.microcredits;
     group.incomplete+=price.incomplete?1:0;
-    group.samples.push([record.inputTokens,record.outputTokens,record.cachedInputTokens,record.cacheWriteTokens]);
+    const sample=TOKEN_FIELDS.map(field=>record[field]);
+    if(IMAGE_FIELDS.some(field=>Object.hasOwn(record,field)))sample.push(...IMAGE_FIELDS.map(field=>record[field]??null));
+    group.samples.push(sample);
   }
   return {total,days,groups};
 }
@@ -234,8 +278,8 @@ export async function reconcileCreditRates(env){
     const rate=resolveCreditRate(group.model,pricing);
     if(rate?.kind!=='official'){skipped.push(group.id);continue;}
     let amount=0,incomplete=0;
-    for(const [inputTokens,outputTokens,cachedInputTokens,cacheWriteTokens] of JSON.parse(group.samples)){
-      const price=priceMeasurement({inputTokens,outputTokens,cachedInputTokens,cacheWriteTokens},rate,pricing);
+    for(const [inputTokens,outputTokens,cachedInputTokens,cacheWriteTokens,imageInputTokens,cachedImageInputTokens] of JSON.parse(group.samples)){
+      const price=priceMeasurement({inputTokens,outputTokens,cachedInputTokens,cacheWriteTokens,imageInputTokens,cachedImageInputTokens},rate,pricing);
       if(!price.priced)fail('invalid_reconciliation',503);
       amount+=price.microcredits;
       incomplete+=price.incomplete?1:0;

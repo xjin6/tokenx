@@ -45,6 +45,7 @@ function fixture(preference, platform = "darwin") {
     writeTextAtomic(p, text) { touches.push(["write", p]); files.set(p, text); },
     execSync(command) { commands.push(command); },
     windowsEnvironment: { enable() { events.push("proxy-bypass-enable"); }, restore() { events.push("proxy-bypass-restore"); } },
+    codexImageMcpLaunchConfig: () => ({ command: "/fixture/TokenX", args: ["--image-mcp"] }),
     codexCapabilities: { setAccount() {}, async idle() {} },
     publishCodexModelCatalog: () => ({ catalogPath: "/fixture/catalog.json", catalog: { models: [{}] } }),
     async ensureCodexModelSession() {}, startCodexClientWatch() { events.push("watch-start"); },
@@ -61,6 +62,7 @@ for (const platform of ["darwin", "win32"]) {
     const f = fixture('{"enabled":true}', platform), originalConfig = f.files.get(f.configPath);
     await f.context.writeCodexConfig();
     assert.equal(f.files.get(f.configPath + ".bak"), originalConfig);
+    assert.match(f.files.get(f.configPath), /^\[mcp_servers\.tokenx_image\]$/m);
     assert.equal((f.files.get(f.configPath).match(/^requires_openai_auth = true$/gm) || []).length, 2);
     assert.doesNotMatch(f.files.get(f.configPath), /env_key|experimental_bearer_token/);
     await f.context.writeCodexConfig();
@@ -70,7 +72,7 @@ for (const platform of ["darwin", "win32"]) {
     const restored = f.files.get(f.configPath);
     assert.match(restored, /^model_provider="openai"$/m);
     assert.match(restored, /user_edit="keep"/);
-    assert.doesNotMatch(restored, /model_providers\.(?:tokenx|PreviousClient)/);
+    assert.doesNotMatch(restored, /model_providers\.(?:tokenx|PreviousClient)|mcp_servers\.tokenx_image/);
     assert.equal(f.files.get(f.authPath), f.originalAuth);
     assert.equal(f.files.get(f.authPath + ".bak"), "FAKE-OLDER-AUTH");
     assert.deepEqual(f.touches.filter(([action, p]) => p.startsWith(f.authPath) && ["write", "unlink"].includes(action)), []);
@@ -78,6 +80,7 @@ for (const platform of ["darwin", "win32"]) {
     assert.equal(f.files.get(f.preferencePath), '{"enabled":true}');
     await f.context.writeCodexConfig();
     assert.equal((f.files.get(f.configPath).match(/^requires_openai_auth = true$/gm) || []).length, 2);
+    assert.match(f.files.get(f.configPath), /^\[mcp_servers\.tokenx_image\]$/m);
     if (platform === "win32") assert.ok(f.events.includes("proxy-bypass-restore"));
   });
 }

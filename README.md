@@ -4,7 +4,7 @@ Unlimited tokens. The latest OpenAI models. All in Codex.
 
 TokenX connects Codex, Claude and Grok through the configured account source. Users connect with a TokenX activation code. The local client manages the service bridges; the hosted service manages service permissions, codes, devices, expiration, shared usage limits and customer support.
 
-The current source version is **2.4.4**. The client presents Codex, Claude and Grok controls with a shared account allowance. Services that an administrator has not enabled are unavailable. Service icons open their applications, and their hover glow follows the corresponding switch. Native ChatGPT login and the stable enabled-preference behavior are retained. The Admin and server permissions are deployed; building these client packages does not publish them to the hosted update feed.
+The current source version is **2.5.0**. Codex models can use a verified same-family Fast endpoint, and Codex sessions can generate or edit images through the account's Copilot image model. The client presents Codex, Claude and Grok controls with a shared account allowance. Services that an administrator has not enabled are unavailable. Service icons open their applications, and their hover glow follows the corresponding switch. Native ChatGPT login and the stable enabled-preference behavior are retained.
 
 ## What the product includes
 

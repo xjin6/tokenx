@@ -4,7 +4,8 @@ const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
 const test = require("node:test");
-const { EMPTY_CATALOG_MODEL_ID, buildTokenXModelCatalog, writeModelCatalogAtomic } = require("../src/codex-model-catalog");
+const { EMPTY_CATALOG_MODEL_ID, TOKENX_IMAGE_TOOL_INSTRUCTIONS, buildTokenXModelCatalog,
+  migrateLegacyTokenXModelCatalog, writeModelCatalogAtomic } = require("../src/codex-model-catalog");
 const { CodexModelCapabilities } = require("../src/codex-model-capabilities");
 
 // Exercise the actual refresh path without starting the app, binding its ports,
@@ -43,7 +44,7 @@ function fixture(run) {
     licenseClient: { generation:0, isAuthorized:()=>true }, codexEnabled: true, codexCapabilities,
     codexModelSessionStarted: false, codexModelSessionAwaitingClient: false,
     codexModelSessionRequest: null, codexModelSessionGeneration: 0,
-    codexBundledCatalog: { models: [] }, buildTokenXModelCatalog, writeModelCatalogAtomic,
+    codexBundledCatalog: { models: [] }, buildTokenXModelCatalog, migrateLegacyTokenXModelCatalog, writeModelCatalogAtomic,
     fs, EMPTY_CATALOG_MODEL_ID, CODEX_MODEL_CATALOG: catalogPath, CODEX_CONFIG: configPath,
     log() {}, dbg() {},
     getCopilotModelsRaw: async () => {
@@ -208,14 +209,28 @@ test("a first request racing the watcher after an idle snapshot starts only one 
 });
 
 
-test("publishing on bridge initialization preserves only this account's legacy verified entries", async () => {
-  await fixture(async ({ refresh, read, context }) => {
+test("startup migrates verdict-only cached picker rows before discovery, preserving account and instruction ownership", async () => {
+  await fixture(async ({ refresh, read, context, counts }) => {
     await refresh();
     const registry = context.codexCapabilities;
     // Simulate v2.1.5's verdict-only disk cache, before network discovery.
     registry.latest.clear(); registry.hasSnapshot = false;
+    const [existing] = read().models;
+    const base = { ...existing, additional_speed_tiers: ["fast"], default_service_tier: "priority",
+      service_tiers: [{ id: "priority" }], model_messages: { instructions_template: "Native instructions.", other: "retain" } };
+    delete base.base_instructions;
+    const fast = { ...base, slug: base.slug + "-fast" };
+    registry.records.set(fast.slug, { state: "verified" });
+    writeModelCatalogAtomic(context.CODEX_MODEL_CATALOG, { models: [fast, base, { ...base, slug: "old-account-model" }] });
+    const before = counts();
     context.publishCodexModelCatalog();
-    assert.equal(read().models.length, 1);
+    const migrated = { ...base, additional_speed_tiers: [], service_tiers: [], model_messages: {
+      ...base.model_messages, instructions_template: "Native instructions.\n\n" + TOKENX_IMAGE_TOOL_INSTRUCTIONS,
+    } };
+    delete migrated.default_service_tier;
+    assert.deepEqual(read().models, [migrated]);
+    assert.equal(context.publishCodexModelCatalog().changed, false, "an offline restart never duplicates instructions");
+    assert.deepEqual(counts(), before, "migration itself does not initiate any paid probes");
     registry.setAccount("different-account");
     context.publishCodexModelCatalog();
     assert.deepEqual(read().models, []);

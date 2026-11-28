@@ -43,6 +43,7 @@ test('source switching requires admin authentication and the existing same-origi
 test('switch preserves codes, device binding, limits, usage and old sessions while renewal uses the selected source',async t=>{
   const app=await fixture(t),record=await app.issue({dailyLimit:120,deviceLimit:2}),dev=await app.device();
   const first=await app.grant(record,dev);assert.equal(first.status,200);assert.equal(first.body.copilotToken,'copilot-token source-a-fixture');
+  assert.equal(first.body.imageUsageReporting,1);assert.match(first.body.modelCatalogScope,/^[A-Za-z0-9_-]{43}$/);
   const run=crypto.randomUUID();await app.usage(first.body,dev,'start',1,run);app.advance(20);await app.usage(first.body,dev,'heartbeat',2,run);
   const message=JSON.stringify({domain:'tokenx-ai-credits-v1',session:first.body.session,batchId:crypto.randomUUID(),records:[{model:'gpt-5.3-codex',inputTokens:1000,outputTokens:100,cachedInputTokens:0,cacheWriteTokens:0,completedAt:app.now()}]});
   assert.equal((await app.call('/v1/credits',{message,signature:await dev.sign(message)},false)).status,200);
@@ -54,7 +55,26 @@ test('switch preserves codes, device binding, limits, usage and old sessions whi
   assert.equal((await app.usage(first.body,dev,'stop',3,run)).status,200,'the existing signed session can still stop and settle time');
   assert.equal((await app.call('/v1/credits',{message,signature:await dev.sign(message)},false)).status,200,'late credit reports from the old session remain valid and deduplicated');
   const renewed=await app.grant(record,dev,first.body.session);assert.equal(renewed.status,200);assert.equal(renewed.body.copilotToken,'copilot-token source-b-fixture');
+  assert.notEqual(renewed.body.modelCatalogScope,first.body.modelCatalogScope);
   assert.equal((await app.env.DB.prepare("SELECT COUNT(*) AS n FROM admin_events WHERE action='set-source'").first()).n,1);
+});
+
+test('catalog scope is per license and credential, stable across temporary bearer renewals',async t=>{
+  const app=await fixture(t),dev=await app.device(),record=await app.issue();
+  const first=(await app.grant(record,dev)).body;
+  const separate=(await app.grant(await app.issue(),dev)).body;
+  assert.notEqual(first.modelCatalogScope,separate.modelCatalogScope);
+  assert.equal(Object.hasOwn(first,'fingerprint'),false);
+  let number=0;
+  app.upstream(async()=>Response.json({token:'renewed-bearer-'+ ++number,expires_at:app.now()+3600}));
+  app.advance(65);
+  const repeat=(await app.grant(record,dev,first.session)).body;
+  assert.notEqual(repeat.copilotToken,first.copilotToken);
+  assert.equal(repeat.modelCatalogScope,first.modelCatalogScope);
+  app.env.COPILOT_GITHUB_TOKEN='different-account-fixture';
+  const replaced=(await app.grant(record,dev,repeat.session)).body;
+  assert.match(replaced.modelCatalogScope,/^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(replaced.modelCatalogScope,first.modelCatalogScope);
 });
 
 test('disabled and expired records keep their status; replaced codes cannot switch',async t=>{

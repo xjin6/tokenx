@@ -161,12 +161,14 @@ function runtime(t, session, options = {}) {
       {id:'grok-4.7',vendor:'xAI',supported_endpoints:['/responses'],
         capabilities:{type:'chat',supports:{streaming:true,tool_calls:true}}}]; },
   });
-  vm.runInContext(fs.readFileSync(path.join(root, "index.js"), "utf8"), context);
-  vm.runInContext("httpsRequest = mockHttps; getCopilotModelsRaw = mockModels; requestCopilotModels = async (token,headers) => { if (!headers || !headers['User-Agent'].startsWith('TokenX')) throw Error('Wrong Claude catalog identity'); return {status:200,raw:JSON.stringify({data:await mockModels()})}; };", context);
-  if (options.noOpen === false) vm.runInContext("openBrowser = () => {};", context);
+  // Match Node's CommonJS function scope, including the stdio entry's early return.
+  const entry = fs.readFileSync(path.join(root, "index.js"), "utf8");
+  const evaluate = vm.compileFunction(entry + "\nreturn expression => eval(expression);", [], { parsingContext: context })();
+  evaluate("httpsRequest = mockHttps; getCopilotModelsRaw = mockModels; requestCopilotModels = async (token,headers) => { if (!headers || !headers['User-Agent'].startsWith('TokenX')) throw Error('Wrong Claude catalog identity'); return {status:200,raw:JSON.stringify({data:await mockModels()})}; };");
+  if (options.noOpen === false) evaluate("openBrowser = () => {};");
   return {
     servers, calls, commands, timers, exits, configPath, authPath, baseline, sessionPath, otherSettings,
-    evaluate(source) { return vm.runInContext(source, context); },
+    evaluate,
     async fireTimers(delay) {
       for (const timer of timers.slice()) {
         if (timer.active && timer.delay === delay) { timer.active = false; timer.callback(); }
@@ -592,7 +594,7 @@ test("the exact daily lease timer stops in-flight requests while retaining the a
   const app = runtime(t, { codexEnabled: true }, { fakeTimers: true });
   await app.start();
   app.evaluate(`
-    let testUsageNow = 100, testDestroyed = false;
+    globalThis.testUsageNow = 100; globalThis.testDestroyed = false;
     licenseClient.isLimited = () => true;
     licenseClient.monotonic = () => testUsageNow;
     licenseClient.usageDeadline = 112.5;

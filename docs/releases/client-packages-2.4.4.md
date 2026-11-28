@@ -24,6 +24,12 @@ Both platforms' shared source hashes match. Build scratch directories were remov
 
 ## Publication status
 
-These are local distribution packages. They have not been uploaded to Tencent or added to the signed automatic-update feed. The production Admin and server already support the three services; see [the Admin rollout](admin-services-20261126.md).
+Published to the signed stable update feed on November 26, 2026. Tencent EdgeOne deployment `dphw353zp36r` serves both artifacts while retaining all four older downloads. Full public downloads matched the signed size and SHA-256 before publication.
+
+The first installer deployment briefly used an older relay allowlist and blocked Admin capability discovery after password submission. It did not change either administrator password or the database. The relay was restored from the production superset and redeployed as `dphw353zp36r`; full and limited administrator authentication, 20 activation records, two token sources, Record access boundaries and the update feed were verified afterward. Regression tests now cover capability discovery and all Record routes.
+
+TokenX checks at startup, every six hours, and when the user selects **Check for updates**. Clients older than 2.4.4 receive the `available` state on both Mac architectures and Windows x64; the update icon shows its notification dot. The user then downloads and explicitly confirms installation in the client UI. A 2.4.4 client reports `up-to-date`.
+
+The public feed exactly matches the locally signed Ed25519 envelope, uses `no-store`, and is available through the existing Tencent relay. Publication details are in `output/release-2.4.4-publication.json`. The production Admin and server already support the three services; see [the Admin rollout](admin-services-20261126.md).
 
 Machine-readable evidence: `output/client-packages-2.4.4.json`, `output/macos-2.4.4-build-verification.json`, and `output/windows-2.4.4-package-verification.json`.

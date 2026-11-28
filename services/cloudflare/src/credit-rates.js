@@ -5,6 +5,7 @@ export const OFFICIAL_RATE_URL = 'https://docs.github.com/api/article/body?pathn
 const MAX_DOCUMENT_BYTES = 256 * 1024;
 const MAX_MODELS = 512;
 const COLUMNS = ['model', 'release status', 'category', 'tier', 'threshold (input tokens)', 'input', 'cached input', 'cache write', 'output'];
+const IMAGE_COLUMNS = ['model', 'release status', 'text input', 'cached text input', 'image input', 'cached image input', 'image output'];
 class SourceError extends Error {
   constructor(reason) { super('credit_rate_source_invalid'); this.reason = reason; }
 }
@@ -116,10 +117,11 @@ export function parseOfficialCreditRates(document) {
   if (!/per 1 million tokens/i.test(document) || !/1 AI credit\s*=\s*\$0\.01 USD/i.test(document)) invalid();
   const headings = [...document.matchAll(/^#{1,3}\s+(.+?)\s*$/gm)];
   const models = {};
-  for (const provider of ['openai', 'anthropic', 'xai']) {
+  for (const provider of ['openai', 'anthropic', 'xai', 'image generation models']) {
     const start = headings.findIndex(h => h[1].toLowerCase() === provider);
-    if (start < 0 || !headings[start + 1]) invalid();
-    const section = document.slice(headings[start].index, headings[start + 1].index);
+    if (provider === 'image generation models' && start === -1) continue;
+    if (start < 0 || (provider !== 'image generation models' && !headings[start + 1])) invalid();
+    const section = document.slice(headings[start].index, headings[start + 1]?.index);
     Object.assign(models, parseMarkdownTable(section, provider));
   }
   return models;
@@ -129,7 +131,8 @@ function parseMarkdownTable(section, provider) {
   const rows = section.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith('|'))
     .map(line => line.slice(1, line.endsWith('|') ? -1 : undefined).split('|').map(cell => cell.trim()));
   const header = rows.shift()?.map(cell => cell.toLowerCase());
-  const columns = provider === 'xai' ? COLUMNS.filter(column => column !== 'cache write') : COLUMNS;
+  const image = provider === 'image generation models';
+  const columns = image ? IMAGE_COLUMNS : provider === 'xai' ? COLUMNS.filter(column => column !== 'cache write') : COLUMNS;
   if (!header || header.length !== columns.length || columns.some(column => !header.includes(column))) invalid();
   const records = [];
   for (const row of rows) {
@@ -139,7 +142,22 @@ function parseMarkdownTable(section, provider) {
     if (provider === 'xai') record['cache write'] = 'Not applicable';
     records.push(record);
   }
-  return parseRateRows(records, provider);
+  return image ? parseImageRateRows(records) : parseRateRows(records, provider);
+}
+
+function parseImageRateRows(records) {
+  const models = {};
+  if (!records.length || records.length > MAX_MODELS) invalid();
+  for (const row of records) {
+    if (!IMAGE_COLUMNS.every(key => typeof row[key] === 'string' && row[key])) invalid();
+    const id = row.model.toLowerCase().replace(/\s+/g, '-');
+    if (!/^gpt-image-[a-z0-9][a-z0-9.-]{0,100}$/.test(id) || Object.hasOwn(models, id)) invalid();
+    models[id] = {contextThreshold: null, default: {
+      input: usd(row['text input']), cachedInput: usd(row['cached text input']), cacheWrite: 0,
+      imageInput: usd(row['image input']), cachedImageInput: usd(row['cached image input']), output: usd(row['image output']),
+    }};
+  }
+  return models;
 }
 
 function parseRateRows(records, provider) {
@@ -154,7 +172,7 @@ function parseRateRows(records, provider) {
       if (!/^grok[- ](?:\d|code[- ]fast[- ]\d)/.test(name)) invalid();
     } else if (!/^(?:gpt[- ]|o[1-9]\d*(?:[- ]|$))/.test(name)) invalid();
     const id = normalizedModel(name.replace(/\s+/g, '-'));
-    if (!/^[a-z0-9][a-z0-9.-]{0,100}$/.test(id)) invalid();
+    if (!/^[a-z0-9][a-z0-9.-]{0,100}$/.test(id) || id.startsWith('gpt-image-')) invalid();
     if (!['default', 'long context'].includes(fields.tier.toLowerCase())) invalid();
     const isLong = fields.tier.toLowerCase() === 'long context';
     const boundary = threshold(fields['threshold (input tokens)'], isLong);
@@ -175,7 +193,7 @@ function parseRateRows(records, provider) {
 // The repository table is flat YAML with quoted or plain single-line scalars.
 // Parse only the supported provider sections and schema; do not interpret YAML tags,
 // aliases, includes or defaults. A format change keeps the last accepted table.
-export function parseRepositoryCreditRates(document, variables) {
+export function parseRepositoryCreditRates(document, variables, images = null) {
   if (!/^# Prices are per 1 million tokens\.\s*$/m.test(document)) invalid();
   const creditUnits = variables.split(/\r?\n/).filter(line => /^prodname_ai_credits_value:/.test(line));
   if (creditUnits.length !== 1 || !/^prodname_ai_credits_value:\s*(['"]?)\$0\.01 USD\1\s*$/.test(creditUnits[0])) invalid();
@@ -184,10 +202,19 @@ export function parseRepositoryCreditRates(document, variables) {
     const body = new RegExp('^# ' + provider + '[ \\t]*\\r?\\n([\\s\\S]*?)^# [A-Za-z]', 'm').exec(document)?.[1];
     Object.assign(models, parseRepositoryTable(body, provider.toLowerCase()));
   }
-  return models;
+  return images === null ? models : {...models, ...parseRepositoryImageRates(images)};
 }
 
-function parseRepositoryTable(body, provider) {
+function parseRepositoryImageRates(images) {
+  if (!/^# Prices are per 1 million tokens\.\s*$/m.test(images)) invalid();
+  const imageRows = readRepositoryRows(images.split(/\r?\n/).filter(line => !line.startsWith('#')).join('\n'));
+  return parseImageRateRows(imageRows.map(fields => {
+    if (fields.provider !== 'openai') invalid();
+    return Object.fromEntries(IMAGE_COLUMNS.map(key => [key, fields[key.replaceAll(' ', '_')]]));
+  }));
+}
+
+function readRepositoryRows(body) {
   if (!body) invalid();
   const records = [];
   let current;
@@ -200,7 +227,11 @@ function parseRepositoryTable(body, provider) {
     if (!current || Object.hasOwn(current, key)) invalid();
     current[key] = scalar.replace(/^(['"])(.*)\1$/, '$2');
   }
-  return parseRateRows(records.map(fields => {
+  return records;
+}
+
+function parseRepositoryTable(body, provider) {
+  return parseRateRows(readRepositoryRows(body).map(fields => {
     if (fields.provider !== provider) invalid();
     if (provider === 'xai' && !Object.hasOwn(fields,'cache_write')) fields.cache_write = 'Not applicable';
     // GitHub's Anthropic YAML omits both fields for a single untiered rate.
@@ -246,6 +277,7 @@ async function readDocument(response, allowedTypes) {
 }
 
 const REPOSITORY_TABLE = 'data/tables/copilot/models-and-pricing.yml';
+const IMAGE_TABLE = 'data/tables/copilot/image-models-and-pricing.yml';
 const PRODUCT_VARIABLES = 'data/variables/product.yml';
 const repositories = [
   {source: 'github-raw', base: 'https://raw.githubusercontent.com/github/docs/main/', accept: 'text/plain'},
@@ -274,7 +306,15 @@ async function readPublishedRates(fetchImpl) {
       const types = ['text/plain', accept];
       const table = await document(base + REPOSITORY_TABLE, accept, types, signal);
       const variables = await document(base + PRODUCT_VARIABLES, accept, types, signal);
-      return {published: parseRepositoryCreditRates(table, variables), source, diagnostics};
+      const published = parseRepositoryCreditRates(table, variables);
+      // The image table is a separate publication. Keep the last accepted
+      // image rates when it cannot be fetched, and refresh verified text rows.
+      try {
+        const images = await document(base + IMAGE_TABLE, accept, types, signal);
+        Object.assign(published, parseRepositoryImageRates(images));
+      }
+      catch (error) { reject(source + '-images', error); }
+      return {published, source, diagnostics};
     } catch (error) { reject(source, error); }
   }
   throw Object.assign(new Error('credit_rate_refresh_failed'), {code: 'credit_rate_refresh_failed', diagnostics});

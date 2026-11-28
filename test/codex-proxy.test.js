@@ -7,7 +7,9 @@ const vm = require("node:vm");
 const test = require("node:test");
 const { selectCopilotOpenAIModels } = require("../src/codex-model-catalog");
 const { normalizeCodexRequest, retryCodexRequest } = require("../src/codex-request-compat");
-const { createResponsesSseNormalizer } = require("../src/responses-sse-normalizer");
+const { createResponsesSseNormalizer, normalizeModelAliasHeaders } = require("../src/responses-sse-normalizer");
+const { resolveCodexServiceTier } = require("../src/codex-service-tier");
+const { imageEndpointForPath } = require("../src/codex-image-generation");
 const { createUsageObserver } = require("../src/ai-credit-usage");
 const payload = require("../src/proxy-payload");
 const { createProxyDiagnostics } = require("../src/proxy-diagnostics");
@@ -43,14 +45,16 @@ async function setup(t, options = {}) {
   if (options.constraints) codexCapabilities.learn(models[0].id, codexCapabilities.token(models[0].id), options.constraints);
   const context = vm.createContext({
     codexCapabilities, codexBundledCatalog: { models: [] },
-    http, Buffer, licenseClient:{hasSession:()=>true,isAuthorized:()=>options.authorized!==false,isCreditLimited:()=>options.creditMode===true,
+    http, Buffer, licenseClient:{get generation(){return options.generation??0;},get modelCatalogScope(){return options.scope;},
+      hasSession:()=>true,isAuthorized:()=>options.authorized!==false,isCreditLimited:()=>options.creditMode===true,
       allowsService:service=>service==='codex'&&options.codexAllowed!==false, get servicesVersion(){return options.servicesVersion??null;},
       get quota(){return {settingsVersion:options.policyVersion??1};},clock:()=>Date.now()/1000,serverNow:()=>Date.now()/1000}, codexEnabled: true, activeCodexRequests: new Set(),
     copilotToken: null, copilotTokenExpiry: 0, COPILOT_API: "mock.invalid",
     log() {}, dbg() {}, normalizeCodexRequest, retryCodexRequest, selectCopilotOpenAIModels,
     ...payload, proxyDiagnostics: diagnostics,
     readProxyBody: req => payload.readProxyBody(req, options.maxRequestBytes),
-    createResponsesSseNormalizer, createUsageObserver,
+    createResponsesSseNormalizer, normalizeModelAliasHeaders, resolveCodexServiceTier, createUsageObserver,
+    imageEndpointForPath, codexImageGateway: options.codexImageGateway,
     aiCreditReporter: { capture: () => ({ licenseId: "test-license", deviceHash: "test-device-hash" }), record: (identity, usage) => creditRecords.push({ identity, usage }), beforeInference: async model => { creditChecks.push(model); await options.preflight?.(model); } },
     getCopilotModelsRaw: async () => models,
     ensureCodexModelSession: async () => { refreshes++; },
@@ -96,6 +100,31 @@ async function setup(t, options = {}) {
     }),
   };
 }
+
+test("native image requests reach the dedicated gateway with the Codex service enabled", async t => {
+  const calls = [];
+  const options = { codexAllowed: false, codexImageGateway: async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    calls.push({ path: req.url, body: JSON.parse(Buffer.concat(chunks)) });
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end('{"data":[{"b64_json":"fixture"}]}');
+  } };
+  const bridge = await setup(t, options);
+  const body = { model: "gpt-image-2", prompt: "fixture" };
+  const denied = await bridge.post(body, "/v1/images/generations");
+  assert.equal(denied.status, 403); await denied.json();
+  assert.deepEqual(calls, []);
+  options.codexAllowed = true;
+  for (const route of ["/v1/images/generations", "/images/edits?client=codex"]) {
+    const response = await bridge.post(body, route);
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).data[0].b64_json, "fixture");
+    assert.deepEqual(calls.at(-1), { path: route, body });
+  }
+  assert.equal(bridge.requests.length, 0);
+  assert.deepEqual(bridge.counts(), { tokenRequests: 0, refreshes: 0 });
+});
 
 test("native ChatGPT credentials remain local while the upstream uses the licensed provider token", async t => {
   const bridge = await setup(t);
@@ -557,4 +586,202 @@ test('unreadable compression and oversized upstream error bodies are bounded and
   const response = await bridge.post(largeTextRequest());
   assert.equal(response.status, 502); assert.equal((await response.json()).error.code, 'upstream_error_too_large');
   assert.equal(bridge.requests.length, 1);
+});
+
+function fastModels(id = "gpt-5.6-sol") {
+  const base = model(id, { capabilities: { type: "chat", supports: {
+    streaming: true, tool_calls: true, reasoning_effort: ["low", "medium", "high", "max"],
+  } } });
+  return [base, { ...base, id: `${base.id}-fast`, name: `${id} Fast (Internal only)`,
+    vendor: "Experimental", policy: { state: "enabled" } }];
+}
+
+test("speed routing leaves missing-model validation to the upstream without throwing", async t => {
+  const error = { error: { type: "invalid_request_error", param: "model", message: "model is required" } };
+  const bridge = await setup(t, { respond: () => ({ status: 400, body: error }) });
+  for (const body of [{ input: "OK" }, { input: "OK", service_tier: "default" }]) {
+    const response = await bridge.post(body);
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), error);
+    assert.deepEqual(bridge.requests.at(-1).body, { input: "OK" });
+  }
+});
+
+test("native Fast routes to the exact verified sibling and preserves Ultra, tools and conversation", async t => {
+  const bridge = await setup(t, { models: fastModels() });
+  const listing = await bridge.getModels();
+  assert.deepEqual((await listing.json()).data.map(model => model.id), ["gpt-5.6-sol"],
+    "the verified Fast endpoint stays available to routing without becoming a model-list row");
+  const body = { model: "gpt-5.6-sol", service_tier: "priority", stream: true,
+    reasoning: { effort: "max", context: "all_turns" },
+    input: [{ role: "developer", content: "Proactively delegate work to subagents." },
+      { role: "user", content: "保持原始上下文" }], tools: [{ type: "function", name: "fixture" }],
+    max_output_tokens: 1234 };
+  for (const tier of ["priority", "fast"]) {
+    const response = await bridge.post({ ...body, service_tier: tier });
+    assert.equal(response.status, 200); await response.json();
+    const sent = bridge.requests.at(-1);
+    const expected = { ...body, model: "gpt-5.6-sol-fast" };
+    delete expected.service_tier;
+    assert.deepEqual(sent.body, expected);
+    assert.equal(sent.headers["Content-Length"], sent.bytes.length);
+  }
+  assert.equal(bridge.requests.length, 2);
+  assert.equal(body.service_tier, "priority");
+  assert.equal(bridge.codexCapabilities.models().length, 2);
+});
+
+test("Fast selects the matching endpoint across OpenAI families without crossing models", async t => {
+  const ids = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-5.6-sol", "o3"];
+  const bridge = await setup(t, { models: ids.flatMap(id => fastModels(id)).reverse() });
+  for (const id of ids) {
+    const body = { model: id, service_tier: "priority", input: "same conversation", reasoning: { effort: "max" } };
+    const response = await bridge.post(body);
+    assert.equal(response.status, 200); await response.json();
+    assert.deepEqual(bridge.requests.at(-1).body, {
+      model: `${id}-fast`, input: body.input, reasoning: body.reasoning,
+    });
+    const direct = await bridge.post({ ...body, model: `${id}-fast` });
+    assert.equal(direct.status, 200); await direct.json();
+    assert.equal(bridge.requests.at(-1).body.model, `${id}-fast`);
+  }
+});
+
+test("Standard omits service_tier without selecting Fast and explicit Fast never gains a second suffix", async t => {
+  const bridge = await setup(t, { models: fastModels() });
+  for (const selected of ["gpt-5.6-sol", "gpt-5.6-sol-fast"]) {
+    for (const service_tier of [undefined, null, "auto", "default"]) {
+      const response = await bridge.post({ model: selected, service_tier, input: "OK" });
+      assert.equal(response.status, 200); await response.json();
+      assert.deepEqual(bridge.requests.at(-1).body, { model: selected, input: "OK" });
+    }
+  }
+  const response = await bridge.post({ model: "gpt-5.6-sol-fast", service_tier: "priority", input: "OK" });
+  assert.equal(response.status, 200); await response.json();
+  assert.deepEqual(bridge.requests.at(-1).body, { model: "gpt-5.6-sol-fast", input: "OK" });
+});
+
+test("unsupported or unavailable speed fails locally without tokens, upstream traffic or silent fallback", async t => {
+  const bridge = await setup(t, { creditMode: true, models: [...fastModels(), model("gpt-6-astra")] });
+  for (const body of [
+    { model: "gpt-6-astra", service_tier: "priority" },
+    { model: "gpt-5.6-sol", service_tier: "ultrafast" },
+    { model: "gpt-5.6-sol", service_tier: "flex" },
+    { model: "gpt-5.6-sol", service_tier: {} },
+  ]) {
+    const response = await bridge.post({ ...body, input: "OK" });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error.param, "service_tier");
+  }
+  bridge.codexCapabilities.setAccount("another-account");
+  const response = await bridge.post({ model: "gpt-5.6-sol", service_tier: "priority", input: "OK" });
+  assert.equal(response.status, 400); await response.json();
+  assert.equal(bridge.requests.length, 0);
+  assert.equal(bridge.counts().tokenRequests, 0);
+  assert.ok(resolveCodexServiceTier({ model: "gpt-5.6-sol", service_tier: "priority" }, fastModels()).error,
+    "raw discovery metadata must never authorize Fast without successful verification");
+});
+
+test("Fast validation retries belong to Fast and an access revocation leaves Standard available", async t => {
+  let revoke = false;
+  const bridge = await setup(t, { models: fastModels(), respond: request => {
+    if (request.body.model !== "gpt-5.6-sol-fast") return;
+    if (revoke) return { status: 403, body: { error: { code: "model_access_denied", message: "Fast unavailable" } } };
+    if (request.body.reasoning?.context === "all_turns") return { status: 400, body: contextError };
+  } });
+  const body = { model: "gpt-5.6-sol", service_tier: "priority", input: "OK",
+    reasoning: { effort: "max", context: "all_turns" } };
+  const first = await bridge.post(body);
+  assert.equal(first.status, 200); await first.json();
+  assert.equal(bridge.requests.length, 2);
+  assert.deepEqual(bridge.requests.map(r => r.body.model), ["gpt-5.6-sol-fast", "gpt-5.6-sol-fast"]);
+  assert.deepEqual(bridge.codexCapabilities.constraints("gpt-5.6-sol"), {});
+  assert.ok(bridge.codexCapabilities.constraints("gpt-5.6-sol-fast")["reasoning.context"]);
+  revoke = true;
+  const rejected = await bridge.post(body);
+  assert.equal(rejected.status, 403); await rejected.json();
+  assert.deepEqual(bridge.codexCapabilities.models().map(m => m.id), ["gpt-5.6-sol"]);
+  const blocked = await bridge.post(body);
+  assert.equal(blocked.status, 400); await blocked.json();
+  assert.equal(bridge.requests.length, 3, "revoked Fast must not be retried or replaced with Standard");
+  const standard = await bridge.post({ ...body, service_tier: "default" });
+  assert.equal(standard.status, 200); await standard.json();
+  assert.equal(bridge.requests.at(-1).body.model, "gpt-5.6-sol");
+  assert.equal(bridge.requests.at(-1).body.reasoning.context, "all_turns");
+});
+
+test("Fast response aliases keep the native selected identity without masking unexpected reroutes", async t => {
+  let upstreamModel = "gpt-5.6-sol-fast";
+  const bridge = await setup(t, { creditMode: true, models: fastModels(), respond: () => ({
+    status: 200, headers: { "content-type": "text/event-stream", "openai-model": upstreamModel },
+    raw: `data: ${JSON.stringify({ type: "response.completed", response: { status: "completed",
+      model: upstreamModel, headers: { "OpenAI-Model": upstreamModel }, output: [],
+      usage: { input_tokens: 321, output_tokens: 12 } } })}\n\n`,
+  }) });
+  for (const [selected, serverModel, expected] of [
+    ["gpt-5.6-sol", "gpt-5.6-sol-fast", "gpt-5.6-sol"],
+    ["gpt-5.6-sol", "gpt-5.6-sol", "gpt-5.6-sol"],
+    ["gpt-5.6-sol-fast", "gpt-5.6-sol", "gpt-5.6-sol-fast"],
+    ["gpt-5.6-sol", "unexpected-upstream-model", "unexpected-upstream-model"],
+  ]) {
+    upstreamModel = serverModel;
+    const response = await bridge.post({ model: selected, service_tier: "priority", input: "OK", stream: true });
+    assert.equal(response.headers.get("openai-model"), expected);
+    const event = JSON.parse((await response.text()).slice(6).trim());
+    assert.equal(event.response.model, expected);
+    assert.equal(event.response.headers["OpenAI-Model"], expected);
+    assert.equal(bridge.creditChecks.at(-1), "gpt-5.6-sol-fast");
+    const observed = bridge.creditRecords.at(-1).usage;
+    assert.equal(observed.model, serverModel === "unexpected-upstream-model" ? serverModel : "gpt-5.6-sol-fast");
+    assert.deepEqual([observed.inputTokens, observed.outputTokens], [321, 12]);
+  }
+});
+
+test("Fast uses its own price, including after a 413 retry and a JSON response naming the base", async t => {
+  const base = "gpt-5.6-sol", fast = base + "-fast";
+  const responseBody = { model: base, usage: { input_tokens: 357, output_tokens: 13 } };
+  const options = { creditMode: true, models: fastModels(base),
+    preflight() { throw Object.assign(Error("model_pricing_unavailable"), { code: "model_pricing_unavailable" }); },
+    respond: (_, attempt) => attempt === 1 ? { status: 413, raw: "too large" } : { status: 200, body: responseBody },
+  };
+  const bridge = await setup(t, options);
+  const body = { ...largeTextRequest(), model: base, service_tier: "priority" };
+  const unpriced = await bridge.post(body);
+  assert.equal(unpriced.status, 400);
+  assert.equal((await unpriced.json()).error, "model_pricing_unavailable");
+  assert.deepEqual(bridge.creditChecks, [fast]);
+  assert.equal(bridge.requests.length, 0);
+  delete options.preflight;
+  const response = await bridge.post(body);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), responseBody, "the native JSON response remains byte-transparent");
+  assert.deepEqual(bridge.creditChecks, [fast, fast, fast]);
+  assert.equal(bridge.requests[0].body.model, fast);
+  assert.equal(bridge.requests[1].headers["Content-Encoding"], "gzip");
+  assert.ok(bridge.requests[0].bytes.equals(bridge.requests[1].decoded));
+  assert.equal(bridge.creditRecords.length, 1);
+  const { model: actual, inputTokens, outputTokens } = bridge.creditRecords[0].usage;
+  assert.deepEqual([actual, inputTokens, outputTokens], [fast, 357, 13]);
+});
+
+test("an account change during Fast preflight cannot forward the old account's verified route", async t => {
+  const options = { creditMode: true, models: fastModels(), generation: 1,
+    preflight() { options.generation++; } };
+  const bridge = await setup(t, options);
+  const response = await bridge.post({ model: "gpt-5.6-sol", service_tier: "priority" });
+  assert.ok(response.status >= 400);
+  await response.text();
+  assert.deepEqual(bridge.creditChecks, ["gpt-5.6-sol-fast"]);
+  assert.equal(bridge.requests.length, 0);
+  assert.equal(bridge.creditRecords.length, 0);
+});
+
+test("reassigning the source under the same activation during Fast preflight discards the original route", async t => {
+  const options = {creditMode:true,models:fastModels(),scope:"source A",
+    preflight() { options.scope="source B"; }};
+  const bridge = await setup(t, options);
+  const response = await bridge.post({model:"gpt-5.6-sol",service_tier:"priority"});
+  assert.ok(response.status >= 400);
+  await response.text();
+  assert.equal(bridge.requests.length,0);
 });

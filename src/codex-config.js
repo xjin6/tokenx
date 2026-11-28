@@ -1,6 +1,9 @@
 const DEFAULT_CONTEXT_WINDOW = 1_000_000;
 const DEFAULT_AUTO_COMPACT_TOKEN_LIMIT = 900_000;
 const TOKENX_DEFAULT_COMMENT = "TokenX default";
+const { MCP_SERVER_NAME } = require("./codex-image-mcp");
+const IMAGE_MCP_MARKER = "# TokenX managed image tool";
+const IMAGE_MCP_FIELDS = new Set(["command", "args", "startup_timeout_sec", "tool_timeout_sec"]);
 const UTF8_BOM = "\uFEFF";
 const MAX_COMPATIBILITY_PROVIDERS = 8;
 const RESERVED_PROVIDER_IDS = new Set([
@@ -273,6 +276,36 @@ function providerName(table) {
     ? table.keyPath[1] : null;
 }
 
+function imageMcpPath(parts) {
+  return parts[0] === "mcp_servers" && parts[1] === MCP_SERVER_NAME;
+}
+
+function managedImageMcpRange(table, scan, source) {
+  if (table.arrayTable || table.keyPath.length !== 2 || !imageMcpPath(table.keyPath)) return null;
+  // The marker immediately follows our own header. A matching line inside a
+  // user's multiline string is ordinary data and cannot establish ownership.
+  const marker = source.slice(table.bodyStart, table.end).match(/^[^\n]*(?:\n|$)/)[0];
+  if (marker.trim() !== IMAGE_MCP_MARKER) return null;
+  // Keep the command that a user-supplied setting or child table depends on.
+  const fields = scan.assignments.filter(assignment => assignment.table === table);
+  if (fields.some(field => field.keyPath.length !== 1 || !IMAGE_MCP_FIELDS.has(field.key)) ||
+      scan.tables.some(child => child.keyPath.length > 2 && imageMcpPath(child.keyPath))) return null;
+  const lastFieldEnd = fields.length ? fields[fields.length - 1].end : table.bodyStart + marker.length;
+  // Comments after the last owned field can introduce the next user's section.
+  const blankLines = source.slice(lastFieldEnd, table.end).match(/^(?:[ \t]*\r?\n)*/)[0];
+  return { start: table.start, end: lastFieldEnd + blankLines.length };
+}
+
+function imageMcpNameTaken(scan) {
+  if (scan.tables.some(table => imageMcpPath(table.keyPath) ||
+      table.arrayTable && table.keyPath.length === 1 && table.keyPath[0] === "mcp_servers")) return true;
+  return scan.assignments.some(assignment => {
+    const parts = [...(assignment.table?.keyPath || []), ...assignment.keyPath];
+    // An inline mcp_servers map is closed to subsequent table definitions.
+    return parts[0] === "mcp_servers" && (parts.length === 1 || parts[1] === MCP_SERVER_NAME);
+  });
+}
+
 function isTokenXProviderName(name) {
   return name === "tokenx" || name === "copilot-bridge";
 }
@@ -414,6 +447,7 @@ function tomlString(value) {
 function normalizeOptions(options = {}) {
   return {
     platform: options.platform || process.platform,
+    imageMcp: options.imageMcp,
     chatgptAuth: options.chatgptAuth === true,
     modelCatalogPath: options.modelCatalogPath || "",
     legacyModelCatalogPaths: Array.isArray(options.legacyModelCatalogPaths)
@@ -437,6 +471,19 @@ function tokenxDefaultLine(key, value) {
 
 function tokenxCatalogLine(modelCatalogPath) {
   return tokenxDefaultLine("model_catalog_json", tomlString(modelCatalogPath));
+}
+
+function imageMcpBlock(config, newline) {
+  const args = Array.isArray(config.args) ? config.args : [];
+  const timeout = (value, fallback) => Number.isInteger(value) && value > 0 ? value : fallback;
+  return [
+    `[mcp_servers.${MCP_SERVER_NAME}]`,
+    IMAGE_MCP_MARKER,
+    `command = ${tomlString(config.command)}`,
+    `args = [${args.map(tomlString).join(", ")}]`,
+    `startup_timeout_sec = ${timeout(config.startupTimeoutSec, 15)}`,
+    `tool_timeout_sec = ${timeout(config.toolTimeoutSec, 660)}`,
+  ].join(newline);
 }
 
 function endsWithLineBreak(value) {
@@ -482,6 +529,7 @@ function injectCodexConfig(source, proxyPort, options = {}) {
   for (const table of scan.tables) {
     const name = providerName(table);
     if (name === "tokenx" || aliases.has(name) && isManagedProviderTable(table, scan, body, proxyPort)) removalRanges.push(table);
+    removalRanges.push(managedImageMcpRange(table, scan, body));
   }
 
   const cleaned = removeRanges(body, removalRanges);
@@ -514,6 +562,9 @@ function injectCodexConfig(source, proxyPort, options = {}) {
     `wire_api = "responses"`,
   ].join(newline);
   result += ["tokenx", ...aliases].map(provider).join(`${newline}${newline}`);
+  if (typeof opts.imageMcp?.command === "string" && opts.imageMcp.command.trim() && !imageMcpNameTaken(cleanScan)) {
+    result += `${newline}${newline}${imageMcpBlock(opts.imageMcp, newline)}`;
+  }
   result += suffix ? `${newline}${newline}${suffix}` : newline;
   return `${bom}${result}`;
 }
@@ -549,6 +600,7 @@ function restoreCodexConfigContents(liveSource, backupSource = "", options = {})
   // user-owned definition with that name will be restored from the baseline.
   const removalRanges = managedTables.filter(table =>
     !profileNames.has(providerName(table)) || restorableNames.has(providerName(table)));
+  removalRanges.push(...liveScan.tables.map(table => managedImageMcpRange(table, liveScan, live.body)));
 
   // A non-TokenX selection may have been added while the bridge was running;
   // never delete it. Remove only a selection tied to a managed local section.
@@ -600,6 +652,7 @@ function restoreCodexConfigContents(liveSource, backupSource = "", options = {})
 function isTokenXManagedConfig(source, proxyPort) {
   const { body } = withoutBom(source);
   const scan = scanToml(body);
+  if (scan.tables.some(table => managedImageMcpRange(table, scan, body))) return true;
   const selectedNames = new Set(
     rootAssignments(scan, "model_provider")
       .map(assignment => assignmentStringValue(body, assignment))

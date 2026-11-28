@@ -278,6 +278,10 @@ async function prove(request,env,purpose) {
   const leaseExpires=Math.min(now()+1200,tokenExpires,current.expires_at||Infinity);
   const usage=p.usageProtocol===2?await dailySnapshot(env,current,now(),p.deviceHash):{serverTime:now(),quota:await quotaSnapshot(env,current,now())};
   const signedSession=await session(env,current,p.deviceHash,p.serviceProtocol);
+  // Use the credential identity that actually issued this bearer. Scope the
+  // external value to the license so separate activations cannot correlate sources.
+  const modelCatalogScope=hasInferenceAccess?
+    await hmac(env.LICENSE_SECRET,'model-catalog:v1:'+current.id+':'+token.fingerprint):null;
   // A service/source may be removed while awaiting quota or signing the
   // response. Recheck the grant snapshot just before credential release.
   const confirmed=await license(env,p.licenseId);allowed(confirmed);
@@ -286,7 +290,7 @@ async function prove(request,env,purpose) {
   if(confirmed.source_id!==current.source_id)fail('source_switch_pending',503);
   if(confirmed.services_version!==current.services_version||confirmed.daily_settings_version!==current.daily_settings_version||
       confirmed.expires_at!==current.expires_at)fail('retry_later',429);
-  return json({...usage,ok:true,usageReporting:true,aiCreditsReporting:1,creditQuotaProtocol:2,codexProviderIds:CODEX_COMPATIBILITY_PROVIDER_IDS,licenseExpiresAt:current.expires_at,licenseId:current.id,session:signedSession,
+  return json({...usage,ok:true,usageReporting:true,aiCreditsReporting:1,imageUsageReporting:1,modelCatalogScope,creditQuotaProtocol:2,codexProviderIds:CODEX_COMPATIBILITY_PROVIDER_IDS,licenseExpiresAt:current.expires_at,licenseId:current.id,session:signedSession,
     ...serviceSnapshot(current,p.serviceProtocol??1),copilotToken:hasInferenceAccess?token.token:null,
     tokenExpiresAt:tokenExpires,leaseExpiresAt:leaseExpires,renewAfter:Math.min(now()+870+Math.floor(Math.random()*30),leaseExpires-120)});
 }

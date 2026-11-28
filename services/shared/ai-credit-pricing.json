@@ -1,11 +1,15 @@
 {
-  "version": "github-2026-11-26-grok",
+  "version": "github-2026-11-28-image",
   "source": "https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing",
-  "retrievedAt": "2026-11-26",
+  "retrievedAt": "2026-11-28",
   "currency": "USD",
   "unitTokens": 1000000,
   "creditUsd": 0.01,
   "models": {
+    "gpt-image-2.5-flare": {
+      "contextThreshold": null,
+      "default": {"input":5,"cachedInput":1.25,"cacheWrite":0,"imageInput":8,"cachedImageInput":2,"output":30}
+    },
     "grok-4.5": {
       "contextThreshold": 200000,
       "default": {"input":2,"cachedInput":0.5,"cacheWrite":0,"output":6},

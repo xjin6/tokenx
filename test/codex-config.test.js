@@ -8,6 +8,101 @@ const {
   parseCodexNativeAuthPreference,
 } = require("../src/codex-config");
 
+const imageMcp = {
+  command: "C:\\Program Files\\TokenX\\TokenX.exe",
+  args: ["--image-mcp", "quoted value"],
+  startupTimeoutSec: 20,
+  toolTimeoutSec: 700,
+};
+
+test("injects the managed image MCP idempotently with safely quoted command arguments", () => {
+  const baseline = `[mcp_servers.other]
+command = "other-server"
+`;
+  const live = injectCodexConfig(baseline, 18921, { imageMcp });
+  assert.match(live, /^\[mcp_servers\.tokenx_image\]$/m);
+  assert.match(live, /^# TokenX managed image tool$/m);
+  assert.match(live, /^command = "C:\\\\Program Files\\\\TokenX\\\\TokenX\.exe"$/m);
+  assert.match(live, /^args = \["--image-mcp", "quoted value"\]$/m);
+  assert.match(live, /^startup_timeout_sec = 20$/m);
+  assert.match(live, /^tool_timeout_sec = 700$/m);
+  assert.match(live, /^\[mcp_servers\.other\]$/m);
+  assert.equal((live.match(/\[mcp_servers\.tokenx_image\]/g) || []).length, 1);
+  assert.equal(injectCodexConfig(live, 18921, { imageMcp }), live);
+  assert.equal(isTokenXManagedConfig(`[mcp_servers.tokenx_image]\n` +
+    `# TokenX managed image tool\ncommand = "fixture"\n`), true,
+  "a surviving managed MCP still identifies a TokenX-owned live config");
+});
+
+test("an existing user image MCP section is preserved and blocks managed injection", () => {
+  const baseline = `[mcp_servers.tokenx_image]
+command = "user-owned-image-server"
+args = ["--keep"]
+
+[mcp_servers.other]
+command = "other-server"
+`;
+  const live = injectCodexConfig(baseline, 18921, { imageMcp });
+  assert.equal((live.match(/\[mcp_servers\.tokenx_image\]/g) || []).length, 1);
+  assert.match(live, /^command = "user-owned-image-server"$/m);
+  assert.match(live, /^args = \["--keep"\]$/m);
+  assert.doesNotMatch(live, /TokenX managed image tool/);
+});
+
+test("restore removes only the managed image MCP and preserves other live MCP changes", () => {
+  const backup = `[mcp_servers.original]
+command = "original-server"
+`;
+  const injected = injectCodexConfig(backup, 18921, { imageMcp });
+  const live = `${injected.trimEnd()}
+
+[mcp_servers.added_while_running]
+command = "new-server"
+`;
+  const restored = restoreCodexConfigContents(live, backup, { imageMcp });
+  assert.doesNotMatch(restored, /mcp_servers\.tokenx_image|TokenX managed image tool/);
+  assert.match(restored, /^\[mcp_servers\.original\]$/m);
+  assert.match(restored, /^\[mcp_servers\.added_while_running\]$/m);
+  assert.match(restored, /^command = "new-server"$/m);
+  assert.equal(restoreCodexConfigContents(restored, backup, { imageMcp }), restored);
+});
+
+test("restore without a backup removes a managed image MCP but retains user configuration", () => {
+  const live = injectCodexConfig("theme = \"dark\"\n", 18921, { imageMcp });
+  const restored = restoreCodexConfigContents(live, "", { imageMcp });
+  assert.match(restored, /^theme = "dark"$/m);
+  assert.doesNotMatch(restored, /mcp_servers\.tokenx_image|TokenX managed image tool/);
+});
+
+test("quoted, dotted, inline and nested image server definitions belong to the user", () => {
+  for (const baseline of [
+    'mcp_servers = { tokenx_image = { command = "keep" } }\n',
+    'mcp_servers."tokenx_image".command = "keep"\n',
+    '[mcp_servers]\ntokenx_image = { command = "keep" }\n',
+    '[mcp_servers."tokenx_image".env]\nSETTING = "keep"\n',
+    '[mcp_servers."tokenx_image"]\ncommand = "keep"\nnotes = """\n# TokenX managed image tool\n"""\n',
+  ]) {
+    const live = injectCodexConfig(baseline, 18921, { imageMcp });
+    assert.ok(live.includes(baseline));
+    assert.doesNotMatch(live, /^args = \["--image-mcp"/m);
+    assert.ok(restoreCodexConfigContents(live, baseline).includes(baseline));
+  }
+});
+
+test("live custom settings keep their image server definition and unrelated comments survive cleanup", () => {
+  const initial = injectCodexConfig("", 18921, { imageMcp });
+  for (const edit of ['enabled = false\n', '[mcp_servers.tokenx_image.env]\nUSER_SETTING = "keep"\n']) {
+    const customized = initial + edit;
+    const reinjected = injectCodexConfig(customized, 18921, { imageMcp });
+    const restored = restoreCodexConfigContents(reinjected);
+    assert.match(restored, /^\[mcp_servers\.tokenx_image\]$/m);
+    assert.ok(restored.includes('args = ["--image-mcp", "quoted value"]'));
+    assert.ok(restored.includes(edit));
+  }
+  const next = '# My other server\n[mcp_servers.other]\ncommand = "keep"\n';
+  assert.ok(restoreCodexConfigContents(initial + next).includes(next));
+});
+
 test("native ChatGPT authentication applies to every owned provider alias", () => {
   for (const platform of ["darwin", "win32"]) {
     const options = { platform, chatgptAuth: true, compatibilityProviderIds: ["PreviousClient"] };
@@ -387,11 +482,12 @@ show-context-window-usage = true
 test("CRLF and UTF-8 BOM are retained without introducing lone LF characters", () => {
   const source = "\uFEFFmodel_context_window = 1000000\r\n\r\n\r\n" +
     "[desktop]\r\nshow-context-window-usage = true\r\n";
-  const options = { modelCatalogPath: "C:\\Users\\me\\models.json" };
+  const options = { modelCatalogPath: "C:\\Users\\me\\models.json", imageMcp };
 
   const live = injectCodexConfig(source, 18921, options);
   assert.equal(live.startsWith("\uFEFF"), true);
   assert.equal(/(^|[^\r])\n/.test(live), false);
+  assert.match(live, /\[mcp_servers\.tokenx_image\]\r\n# TokenX managed image tool\r\n/);
 
   const restored = restoreCodexConfigContents(live, source, options);
   assert.equal(restored, source);
