@@ -114,12 +114,13 @@ function add(target,record,price,provisional){
 }
 export function creditSummary(row){
   const historical=row?.historical_microcredits??0,historicalRequests=row?.historical_estimated_requests??0;
-  return {estimatedCredits:row?.priced_requests>0||historicalRequests>0?((row?.microcredits??0)+historical)/1000000:null,
+  const reported=(row?.priced_requests||0)+(row?.unpriced_requests||0);
+  return {estimatedCredits:row&&(reported===0||row.priced_requests>0||historicalRequests>0)?((row.microcredits??0)+historical)/1000000:null,
     historicalEstimateCredits:historical/1000000,historicalEstimatedRequests:historicalRequests,
     provisionalCredits:(row?.provisional_microcredits??0)/1000000,provisionalRequests:row?.provisional_requests??0,
     pricedRequests:row?.priced_requests||0,unpricedRequests:row?.unpriced_requests||0,
     incompleteRequests:row?.incomplete_requests||0,
-    reportedRequests:(row?.priced_requests||0)+(row?.unpriced_requests||0),
+    reportedRequests:reported,
     inputTokens:row?.input_tokens||0,outputTokens:row?.output_tokens||0,
     cachedInputTokens:row?.cached_input_tokens||0,cacheWriteTokens:row?.cache_write_tokens||0,
     firstReportedAt:row?.first_reported_at??null,lastReportedAt:row?.last_reported_at??null,
@@ -234,7 +235,8 @@ export async function recordCredits(env,identity,batchId,records,recordsHash,t){
   for(let attempt=0;attempt<6;attempt++){
     const [row,pricing]=await Promise.all([env.DB.prepare('SELECT * FROM licenses WHERE id=?').bind(identity.id).first(),loadCreditRates(env)]);
     if(!row||row.status==='replaced'||row.binding_version!==identity.binding_version)fail('authorization_changed',409);
-    const {total,days,groups}=summarizeBatch(records,pricing);
+    const currentRecords=records.filter(record=>record.completedAt>=(row.usage_reset_at||0));
+    const {total,days,groups}=summarizeBatch(currentRecords,pricing);
     const operation=crypto.randomUUID();
     const statements=[env.DB.prepare(`INSERT INTO license_credit_batches
         (license_id,device_hash,batch_id,records_hash,operation_id,pricing_version,received_at)
@@ -243,9 +245,12 @@ export async function recordCredits(env,identity,batchId,records,recordsHash,t){
         ON CONFLICT(license_id,device_hash,batch_id) DO NOTHING`)
       .bind(identity.device_hash,batchId,recordsHash,operation,pricing.version,t,identity.id,identity.binding_version,row.daily_settings_version,
         identity.device_hash,bundledCreditRates.version,pricing.version),
-      summaryStatement(env,'license_credit_totals',identity.id,null,total,t,identity,batchId,operation,pricing.version)];
-    for(const [day,summary] of days)statements.push(summaryStatement(env,'license_credit_days',identity.id,day,summary,t,identity,batchId,operation,pricing.version));
-    if(groups.size)statements.push(pendingStatement(env,identity,batchId,operation,pricing.version,groups));
+    ];
+    if(currentRecords.length){
+      statements.push(summaryStatement(env,'license_credit_totals',identity.id,null,total,t,identity,batchId,operation,pricing.version));
+      for(const [day,summary] of days)statements.push(summaryStatement(env,'license_credit_days',identity.id,day,summary,t,identity,batchId,operation,pricing.version));
+      if(groups.size)statements.push(pendingStatement(env,identity,batchId,operation,pricing.version,groups));
+    }
     // D1 batch is one transaction; all summaries share the receipt's unique
     // operation ID. A simultaneous duplicate performs zero counter updates.
     const results=await env.DB.batch(statements);

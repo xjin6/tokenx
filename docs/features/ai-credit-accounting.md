@@ -30,6 +30,11 @@ The one-time November adjustment used the old reports for Beijing dates from 202
 - Records are accepted up to 30 days old. Deduplication receipts remain for 90 days. Local queue bounds and diagnostics make dropped coverage explicit; those missing requests cannot be reconstructed remotely.
 - A definitive invalid-batch reply (including a timestamp made invalid by a computer-clock jump) retires that whole batch with a coverage-gap diagnostic, so later valid records can proceed. Network failures keep the original immutable batch. Acknowledgements must echo the expected batch ID.
 - Counters use integer microcredits (one million microcredits per credit). No paid service or additional provider is introduced. Reporting adds requests and D1 writes to the existing free-tier usage.
+- An administrator accounting reset stores a per-license cutoff. Delayed batches completed before that cutoff are acknowledged for idempotence but do not repopulate cleared totals or daily history. A zero baseline is distinguishable from an account that has never been tracked.
+
+## December 2026 baseline
+
+On 2026-12-01 the online connected-time and AI-credit ledgers were reset for all 19 existing accounts. The reset removed online daily history, request receipts, repricing details and the earlier internal historical estimate while retaining every account setting, binding, expiration and allowance. The reset boundary is Beijing 2026-12-01 09:00:37. Activity completed after that point accumulates under the new baseline; the pre-reset database and usage tables are retained privately offline.
 
 ## UI
 

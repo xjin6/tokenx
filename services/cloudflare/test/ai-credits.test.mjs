@@ -98,8 +98,36 @@ test('unknown model and missing usage are unpriced; absent cache details are vis
   assert.deepEqual(estimateCreditRecord(sample(1,{cacheWriteTokens:null})),{microcredits:150000000,priced:true,incomplete:true});
   assert.equal(estimateCreditRecord(sample(1,{model:'gpt-5.3-codex',cacheWriteTokens:null})).incomplete,false);
   assert.equal(creditSummary(null).estimatedCredits,null);
+  assert.equal(creditSummary({priced_requests:0,unpriced_requests:0,microcredits:0}).estimatedCredits,0);
   assert.equal(creditSummary({priced_requests:1,microcredits:0}).estimatedCredits,0);
   assert.equal(creditSummary({unpriced_requests:1,microcredits:0}).estimatedCredits,null);
+});
+
+test('an accounting reset receipts delayed batches without restoring old credits',async t=>{
+  const app=setup(t),dev=await device(),issued=await app.issue(),grant=await app.grant(issued,dev);
+  const resetAt=app.now;
+  await app.env.DB.prepare('UPDATE licenses SET usage_reset_at=? WHERE id=?').bind(resetAt,issued.id).run();
+  const old=sample(resetAt-1),fresh=sample(resetAt,{inputTokens:10,outputTokens:1});
+  const oldBatch=crypto.randomUUID();
+  const ignored=await app.call('/v1/credits',await app.payload(grant,dev,[old],oldBatch));
+  assert.equal(ignored.status,200);assert.equal(ignored.body.duplicate,false);
+  assert.equal(await app.env.DB.prepare('SELECT * FROM license_credit_totals WHERE license_id=?').bind(issued.id).first(),null);
+  const duplicate=await app.call('/v1/credits',await app.payload(grant,dev,[old],oldBatch));
+  assert.equal(duplicate.body.duplicate,true);
+  const mixed=await app.call('/v1/credits',await app.payload(grant,dev,[old,fresh]));
+  assert.equal(mixed.status,200);
+  const total=await app.env.DB.prepare('SELECT * FROM license_credit_totals WHERE license_id=?').bind(issued.id).first();
+  assert.equal(total.priced_requests,1);assert.equal(total.input_tokens,10);assert.equal(total.output_tokens,1);
+});
+
+test('accounting reset migration preserves licenses and defaults the cutoff to zero',()=>{
+  const db=new DatabaseSync(':memory:'),dir=new URL('../migrations/',import.meta.url),target='0025_accounting_reset.sql';
+  for(const name of readdirSync(dir).filter(name=>name.endsWith('.sql')&&name<target).sort())db.exec(readFileSync(new URL(name,dir),'utf8'));
+  db.prepare("INSERT INTO licenses(id,code_digest,prefix,note,source_id,created_at,status) VALUES('reset-license','digest','TX-RESET','Reset','default',1,'active')").run();
+  db.exec(readFileSync(new URL(target,dir),'utf8'));
+  const row=db.prepare("SELECT id,status,usage_reset_at FROM licenses WHERE id='reset-license'").get();
+  assert.deepEqual({...row},{id:'reset-license',status:'active',usage_reset_at:0});
+  db.close();
 });
 
 test('reject malformed/oversized counters, inconsistent cache subsets, unknown fields and old/future records',()=>{
