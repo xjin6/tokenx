@@ -3,7 +3,7 @@ name: Native Windows and Apple Silicon packages
 "on":
   workflow_dispatch:
   push:
-    branches: ["codex/kobashi-3-1-parity"]
+    branches: [main, "codex/kobashi-3-1-parity"]
 
 permissions:
   contents: read

@@ -25,9 +25,65 @@ phase. Native font rasterization must be distinguished from geometry/color parit
 
 ## Verification and packages
 
-Build and validation results will be recorded here after both platform jobs finish.
-The workflow builds only the existing user's repository branch and stores artifacts;
-it does not publish an application update or deploy the service.
+Both platform jobs passed in [Actions 47822829507](https://github.com/xjin6/tokenx/actions/runs/47822829507),
+from commit `e05cb4c5c24927bf788034f8c7f72a73c4ae38d9` on
+`codex/kobashi-3-1-parity`. Their 196-file build-source maps are byte-identical
+and every digest was checked against that exact Git commit after download.
+
+| Target | File | Bytes | Unpacked bytes | Validation host |
+| --- | --- | ---: | ---: | --- |
+| Apple Silicon | `TokenX-macOS-arm64.zip` | 4,192,138 | 9,635,882 | macOS arm64 |
+| Windows x64 | `TokenX.exe` | 10,032,128 | 10,032,128 | Windows amd64 |
+
+```text
+48bf22c17b3e996329088a3c343c75f8acfeeb3e191eb2f392ae3193adbe456a  TokenX-macOS-arm64.zip
+451e9822160bbfd3a9c630fd7854e0f9a744658309204f2e77a832110ec1f4af  TokenX.exe
+```
+
+Finished packages, the combined `SHA256SUMS.txt` and `BUILDINFO.json` are in
+`dist/3.1.0`. Both jobs ran Go race/vet and the administrator/licensing tests;
+the focused Node suite had 249 passes and two device-helper skips. Cocoa
+lifecycle and six visual states passed. Windows exercised live native paint,
+menu access, quota-paused selection, DPI and lifecycle. The final Windows
+download passed its self-test on the user's Windows host as well. The ARM
+bundle's launcher/core/helper architectures, mode 755 and complete ad-hoc
+signature were verified on macOS, with a successful native runtime self-test.
+The downloaded ZIP also passed the existing native updater archive policy.
+
+The official Antigravity CLI passed isolated GenAI and Chat tests, including
+four reasoning efforts, text-tool round trips and GenAI tool images/signatures.
+An isolated copy of the installed Codex app-server passed logged-in and
+logged-out provider, image-MCP and mock-inference checks. The licensed
+Antigravity integration used an actual in-memory Worker: 45 Gemini credits,
+150 search-helper credits and 45 Chat credits were charged once, while a
+revocation cancelled an in-flight stalled stream. These are isolated contract
+checks, not real-account paid inference or Desktop composer acceptance.
+
+The full retained JavaScript suite on Windows retained six macOS Grok-launcher
+fixture failures (`desktop_not_found`); none is in the new native runtime.
+
+## Visual evidence
+
+The macOS runner's classic scrollbar setting reserves 17 px in the unchanged
+HTML reference. The harness keeps all six `reference-classic-*` captures, then
+captures a second set with test-only overlay scrollbars so the comparison uses
+the native window's no-gutter geometry. `reference-scrollbars.json` records that
+normalization; the production HTML was not changed to hide a difference.
+With the same 400×622 viewport, synthetic state, animation phase and sRGB color
+space, the normalized six-state comparisons have mean absolute channel error
+0.709–1.463 / 255, with 97.38–98.67% of pixels within eight levels in every
+channel. Connected is 1.447 / 255 and 97.55%. The layout is aligned; this is not
+a claim of mathematically identical pixels across native and HTML rasterizers.
+
+The first Windows CI fixture extended below the runner's 768px-high desktop.
+The test now uses the same monitor-fitting path as the application before live
+pixel capture; exact live-versus-custom pixel assertions remain enabled. The
+second full two-platform run passed. A disconnected-state activity bug found
+during the comparison was fixed in both native renderers.
+
+The workflow stores build artifacts only; it does not publish an application
+update or deploy the service. Existing installed applications were not replaced
+or restarted.
 
 ## Server rollout requirement
 
@@ -42,7 +98,9 @@ Record and limited-administrator extensions. Merge the service/Admin changes int
 that production source before deployment; preserve the extensions, bindings and
 customer data. Apply migration 0026 before the new server code, then verify both
 administrator roles and Record access boundaries. This source/build task does not
-claim that a production migration or deployment occurred.
+claim that a production migration or deployment occurred. A focused server/Admin
+patch is prepared at `output/antigravity-server-3.1.0.patch`; apply it selectively
+to the production source, preserving its Record/limited-admin differences.
 
 Apple Silicon packages are manual-install ARM packages. The existing
 `darwin-universal` signed feed must not be pointed at a thin archive. The current
