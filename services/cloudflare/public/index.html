@@ -33,12 +33,6 @@
   <p class="source-intro">GitHub account usage · AI credits used this billing period</p>
   <div id="source-cards" class="source-cards"></div>
 </section>
-<dialog id="edit-user-dialog"><form id="edit-user-form">
-  <p class="eyebrow">EDIT USER</p><h2>Update user name</h2>
-  <label for="edit-user-name">User name</label><input id="edit-user-name" maxlength="180" autocomplete="off" required>
-  <p class="hint">The activation code, token source and device binding stay the same.</p>
-  <div class="dialog-actions"><button type="button" id="cancel-edit-user" class="quiet">Cancel</button><button class="outline">Save changes</button></div>
-</form></dialog>
 <dialog id="edit-source-dialog"><form id="edit-source-form">
   <p class="eyebrow">EDIT ACCOUNT</p><h2>Update account name</h2>
   <label for="edit-source-name">Account name</label><input id="edit-source-name" maxlength="60" autocomplete="off" required>
@@ -77,10 +71,10 @@
 <div id="admin-support-panel" role="tabpanel" aria-labelledby="admin-support" hidden><iframe id="admin-support-frame" title="Administrator support inbox" sandbox="allow-scripts allow-forms allow-same-origin" allow="clipboard-write" referrerpolicy="no-referrer"></iframe></div>
 <p id="message" role="status" aria-live="polite"></p>
 </main>
-<dialog id="daily-dialog" aria-labelledby="daily-user">
+<dialog id="daily-dialog" aria-label="User details">
   <div class="usage-topbar"><p class="eyebrow">USAGE HISTORY</p><div class="usage-mode-controls"><div class="daily-source-picker"><button type="button" id="daily-source-trigger" class="daily-source-trigger" aria-label="Change token source" aria-haspopup="listbox" aria-expanded="false" aria-controls="daily-source-menu"><span id="daily-source-value" class="source-key">—</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button><div id="daily-source-menu" class="source-menu daily-source-menu" role="listbox" aria-label="Token source for this activation code" hidden></div></div><div class="usage-tabs" role="tablist" aria-label="Usage statistics"><button type="button" id="usage-time-tab" role="tab" aria-selected="true" aria-controls="usage-statistics" data-usage-mode="time">Time</button><button type="button" id="usage-credits-tab" role="tab" aria-selected="false" aria-controls="usage-statistics" tabindex="-1" data-usage-mode="credits">AI credits</button></div><button type="button" id="close-daily" class="quiet" aria-label="Close usage history">✕</button></div></div>
   <p id="daily-source-status" class="daily-source-status" role="status" aria-live="polite" hidden></p>
-  <div class="daily-dialog-heading"><h2 id="daily-user"></h2><div class="daily-policy"><strong id="daily-rule"></strong><button id="edit-daily">Edit limit</button></div></div><p id="daily-rule-note" class="account-rule-note"></p>
+  <div class="daily-dialog-heading"><form id="daily-user-form" class="daily-user-form"><label for="daily-user-name">User name</label><div class="daily-user-control"><input id="daily-user-name" maxlength="180" placeholder="Unnamed user" autocomplete="off" aria-describedby="daily-user-status" required><button id="save-daily-user" class="outline">Save</button></div><span id="daily-user-status" class="daily-user-status" role="status" aria-live="polite"></span></form><div class="daily-policy"><strong id="daily-rule"></strong><button id="edit-daily" type="button">Edit limit</button></div></div><p id="daily-rule-note" class="account-rule-note"></p>
     <form id="account-services" class="service-policy">
       <fieldset class="service-options"><legend>Services</legend>
         <label><input id="account-service-codex" type="checkbox"><svg class="service-icon codex" aria-hidden="true" focusable="false"><use href="#service-icon-codex"/></svg><span>Codex</span></label>

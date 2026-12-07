@@ -252,7 +252,7 @@ async function refresh(){
   if(!d.licenses.length){const tr=document.createElement('tr');const td=cell('No activation codes yet. Create your first code above.','empty-state');td.colSpan=8;tr.append(td);$('rows').append(tr);}
   $('previous').disabled=offset===0;$('next').disabled=d.licenses.length<100;$('page').textContent='Page '+(offset/100+1);
 }
-function signOut(){tokenFitObserver.disconnect();secret='';window.dispatchEvent(new CustomEvent('tokenx-admin-session',{detail:{signedIn:false}}));sourceGeneration++;sources=[];$('source-cards').replaceChildren();$('source-menu').replaceChildren();closeEditSource();closeEditUser();$('secret').value='';$('codes').value='';$('issued').hidden=true;$('rows').replaceChildren();closeSavedCode();closeRenew();closeFullCode();closeDaily();$('workspace').hidden=true;$('login').hidden=false;$('logout').hidden=true;}
+function signOut(){tokenFitObserver.disconnect();secret='';window.dispatchEvent(new CustomEvent('tokenx-admin-session',{detail:{signedIn:false}}));sourceGeneration++;sources=[];$('source-cards').replaceChildren();$('source-menu').replaceChildren();closeEditSource();$('secret').value='';$('codes').value='';$('issued').hidden=true;$('rows').replaceChildren();closeSavedCode();closeRenew();closeFullCode();closeDaily();$('workspace').hidden=true;$('login').hidden=false;$('logout').hidden=true;}
 $('login-form').onsubmit=e=>{e.preventDefault();action(async()=>{secret=$('secret').value.trim();await refresh();$('secret').value='';$('login').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;message('');window.dispatchEvent(new CustomEvent('tokenx-admin-session',{detail:{signedIn:true}}));void refreshUsage();});};
 $('logout').onclick=()=>{signOut();message('Signed out.');};
 $('issue-form').onsubmit=e=>{
@@ -325,7 +325,7 @@ $('next').onclick=()=>action(async()=>{offset+=100;await refresh();});
 window.addEventListener('pagehide',signOut);
 
 // Source management uses the same administrator transport as connection checks.
-let sources=[],selectedSource='default',editingUserId=null,editingSourceId=null,sourceGeneration=0,usageLoading=false;
+let sources=[],selectedSource='default',editingSourceId=null,sourceGeneration=0,usageLoading=false;
 const editSVG='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m12.5 4 3.5 3.5M4 12.5 13.5 3a1.8 1.8 0 0 1 2.5 0l1 1a1.8 1.8 0 0 1 0 2.5L7.5 16l-4.5 1z" stroke-linejoin="round"/></svg>';
 const eyeSVG='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5Z"/><circle cx="10" cy="10" r="2"/></svg>';
 const sourceApi=(action,values={})=>api('upstream-check',{action,...values});
@@ -344,9 +344,7 @@ function sourceUserCell(row){
   const name=button(row.note||'No name',()=>openDaily(row));
   name.className='user-name';name.title=row.note||'No name';
   name.setAttribute('aria-label','View account details for '+(row.note||row.prefix));
-  const edit=button('',()=>{editingUserId=row.id;$('edit-user-name').setCustomValidity('');$('edit-user-name').value=row.note||'';$('edit-user-dialog').showModal();$('edit-user-name').focus();});
-  edit.className='edit-user';edit.innerHTML=editSVG;edit.title='Edit user name';edit.setAttribute('aria-label','Edit user name for '+(row.note||row.prefix));
-  line.append(tag,name,edit);td.append(line);return td;
+  line.append(tag,name);td.append(line);return td;
 }
 function fitSourceToken(token){
   if(!token.isConnected)return;
@@ -450,11 +448,6 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('source-menu').h
 document.addEventListener('pointerdown',e=>{if(!e.target.closest('.source-picker'))closeSourceMenu();});
 $('refresh-usage').onclick=()=>action(()=>refreshUsage({reloadSources:true}));
 setInterval(()=>{if(!document.hidden)void refreshUsage();},60000);
-function closeEditUser(){editingUserId=null;$('edit-user-dialog').close();$('edit-user-name').value='';}
-$('cancel-edit-user').onclick=closeEditUser;
-$('edit-user-dialog').addEventListener('cancel',()=>{editingUserId=null;$('edit-user-name').value='';});
-$('edit-user-name').oninput=()=>{$('edit-user-name').setCustomValidity('');};
-$('edit-user-form').onsubmit=e=>{e.preventDefault();action(async()=>{const name=$('edit-user-name').value.trim();if(!name){$('edit-user-name').setCustomValidity('Enter a user name.');$('edit-user-name').reportValidity();return;}await api('licenses',{action:'rename-user',id:editingUserId,note:name});closeEditUser();await refresh();message('User name updated.');});};
 function closeEditSource(){editingSourceId=null;$('edit-source-dialog').close();$('edit-source-name').value='';}
 $('cancel-edit-source').onclick=closeEditSource;
 $('edit-source-dialog').addEventListener('cancel',()=>{editingSourceId=null;$('edit-source-name').value='';});
@@ -465,7 +458,8 @@ $('edit-source-form').onsubmit=e=>{e.preventDefault();action(async()=>{
 });};
 
 // Daily periods and quota are authoritative server values, in Beijing (UTC+8).
-let dailyRow=null,dailyRange=7,dailyHistory=[],selectedDay=null,dailyGeneration=0,dailySaving=false,dailyMode='time',dailyCredits=null;
+let dailyRow=null,dailyRange=7,dailyHistory=[],selectedDay=null,dailyGeneration=0,dailySaving=false,dailyMode='time',dailyCredits=null,dailyNameDraft=null;
+const dailyNameSaves=new Map();
 let dailySourceSaving=false,dailySourceGeneration=0;
 function dailySourceStatus(text,error=false){const status=$('daily-source-status');status.textContent=text;status.hidden=!text;status.classList.toggle('error',error);}
 function closeDailySource(focus=false){$('daily-source-menu').hidden=true;$('daily-source-trigger').setAttribute('aria-expanded','false');if(focus)$('daily-source-trigger').focus();}
@@ -600,15 +594,75 @@ function dailyUsageButton(row){
   b.title=(row.usage_tracked?'All-time connected time: '+usageDuration(row.usage_seconds):'No usage reports received. Connected time is unknown.')+' · '+quotaRule(row)+' · View usage and settings';
   return b;
 }
+function resetDailyName(row=null){
+  const input=$('daily-user-name'),status=$('daily-user-status'),save=$('save-daily-user');
+  const pending=row&&dailyNameSaves.get(row.id),sameSession=pending&&pending.authorization===secret&&pending.generation===sourceGeneration;
+  dailyNameDraft=row?{id:row.id,original:row.note||'',dirty:false,saving:!!pending}:null;
+  input.value=sameSession?pending.name:row?.note||'';input.disabled=!!pending;input.setCustomValidity('');
+  status.textContent='';status.classList.remove('error');save.textContent=pending?'Saving…':'Save';save.disabled=!row||!!pending;
+}
+function renderDailyName(){
+  if(!dailyRow)return;
+  if(!dailyNameDraft||dailyNameDraft.id!==dailyRow.id)resetDailyName(dailyRow);
+  const draft=dailyNameDraft,input=$('daily-user-name'),save=$('save-daily-user');
+  draft.saving=dailyNameSaves.has(draft.id);
+  if(!draft.dirty&&!draft.saving){
+    const current=dailyRow.note||'';
+    if(current!==draft.original){draft.original=current;input.value=current;}
+  }
+  draft.dirty=input.value.trim()!==draft.original;
+  input.disabled=draft.saving;save.disabled=draft.saving||!draft.dirty;save.textContent=draft.saving?'Saving…':'Save';
+}
 function openDaily(row,mode='time'){
   serviceDraft=null;
   $('account-services-result').textContent='';
   resetDailySource();
-  dailyRow=row;dailyRange=7;selectedDay=null;dailyHistory=[];dailyCredits=null;dailyMode=mode==='credits'?'credits':'time';
+  dailyRow=row;dailyRange=7;selectedDay=null;dailyHistory=[];dailyCredits=null;dailyMode=mode==='credits'?'credits':'time';resetDailyName(row);
   $('daily-settings').hidden=true;$('daily-error').hidden=true;$('daily-edit-error').textContent='';
   renderDaily();$('daily-dialog').showModal();$(dailyMode==='credits'?'usage-credits-tab':'usage-time-tab').focus();void loadDailyHistory();
 }
-function closeDaily(){resetDailySource();dailyGeneration++;dailyRow=null;dailyHistory=[];dailyCredits=null;dailySaving=false;$('daily-settings').hidden=true;$('daily-dialog').close();}
+function closeDaily(){resetDailySource();dailyGeneration++;dailyRow=null;dailyHistory=[];dailyCredits=null;dailySaving=false;resetDailyName();$('daily-settings').hidden=true;$('daily-dialog').close();}
+$('daily-user-name').oninput=()=>{
+  $('daily-user-name').setCustomValidity('');$('daily-user-status').textContent='';$('daily-user-status').classList.remove('error');
+  if(dailyNameDraft){dailyNameDraft.dirty=$('daily-user-name').value.trim()!==dailyNameDraft.original;renderDailyName();}
+};
+$('daily-user-form').onsubmit=async event=>{
+  event.preventDefault();
+  const row=dailyRow,draft=dailyNameDraft,input=$('daily-user-name'),status=$('daily-user-status');
+  if(!row||!draft)return;
+  if(dailyNameSaves.has(row.id)){status.textContent='Saving the previous name…';renderDailyName();return;}
+  const name=input.value.trim();
+  if(!name||name.length>180){input.setCustomValidity(!name?'Enter a user name.':'Use at most 180 characters.');input.reportValidity();return;}
+  if(name===draft.original){renderDailyName();return;}
+  const operation={name,authorization:secret,generation:sourceGeneration};
+  const currentSession=()=>secret===operation.authorization&&sourceGeneration===operation.generation;
+  const showSaved=(text='Saved')=>{
+    if(!currentSession())return;
+    row.note=name;
+    // Reopening uses a fresh table-row object. Match the durable account ID,
+    // not the old object/draft, while the per-account operation remains locked.
+    if(dailyRow?.id===row.id&&dailyNameDraft?.id===row.id){
+      dailyRow.note=name;dailyNameDraft.original=name;dailyNameDraft.dirty=false;input.value=name;
+      status.textContent=text;status.classList.remove('error');
+    }
+  };
+  dailyNameSaves.set(row.id,operation);draft.saving=true;status.textContent='';status.classList.remove('error');renderDailyName();let saved=false;
+  try{
+    await api('licenses',{action:'rename-user',id:row.id,note:name});saved=true;
+    if(!currentSession())return;
+    showSaved();await refresh();
+    if(!currentSession())return;
+    showSaved();message('User name updated.');
+  }catch(error){
+    if(!currentSession())return;
+    if(saved)showSaved('Saved. Refresh the list to confirm.');
+    else if(dailyRow?.id===row.id&&dailyNameDraft?.id===row.id){status.textContent=error.message;status.classList.add('error');}
+    message(saved?'User name updated, but the list could not refresh.':error.message,!saved);
+  }finally{
+    if(dailyNameSaves.get(row.id)===operation)dailyNameSaves.delete(row.id);
+    if(dailyRow?.id===row.id&&dailyNameDraft)renderDailyName();
+  }
+};
 async function loadDailyHistory(){
   if(!dailyRow)return;
   const id=dailyRow.id,generation=++dailyGeneration,days=dailyRange,mode=dailyMode;
@@ -650,10 +704,10 @@ const historyKey=day=>String(day.periodStart??day.date);
 const historyLabel=day=>Number.isFinite(day.periodStart)?beijingDate(day.periodStart):day.date;
 function renderDaily(){
   if(!dailyRow)return;
+  renderDailyName();
   renderAccountServices();
   renderDailySource();
   const row=dailyRow,usage=dailyValues(row),quota=quotaValues(row),tracked=usage.tracked===true||usage.tracked===1;
-  $('daily-user').textContent=row.note||row.prefix||'Unnamed user';
   $('daily-period').textContent=Number.isFinite(usage.periodStart)&&Number.isFinite(usage.periodEnd)?'Today: '+beijingDate(usage.periodStart)+' → '+beijingDate(usage.periodEnd)+' · Beijing (UTC+8)':'Daily periods use Beijing time (UTC+8).';
   $('daily-used').textContent=tracked?knownUsage(usage.usedSeconds):'—';
   $('daily-left').textContent=usage.limitSeconds===null?'No limit':tracked?knownUsage(usage.remainingSeconds):'—';
@@ -823,7 +877,13 @@ function renderCreditHistory(){
 }
 document.querySelector('.history-ranges').onclick=e=>{const b=e.target.closest('[data-days]');if(b&&dailyRow&&!dailySaving&&Number(b.dataset.days)!==dailyRange){dailyRange=Number(b.dataset.days);selectedDay=null;dailyHistory=[];dailyCredits=null;renderDaily();void loadDailyHistory();}};
 $('close-daily').onclick=closeDaily;
-$('daily-dialog').addEventListener('cancel',()=>{resetDailySource();dailyGeneration++;dailyRow=null;dailyHistory=[];dailyCredits=null;});
+function isDialogBackdropClick(event,dialog){
+  if(event.target!==dialog)return false;
+  const bounds=dialog.getBoundingClientRect();
+  return event.clientX<bounds.left||event.clientX>bounds.right||event.clientY<bounds.top||event.clientY>bounds.bottom;
+}
+$('daily-dialog').addEventListener('click',event=>{if(isDialogBackdropClick(event,$('daily-dialog')))closeDaily();});
+$('daily-dialog').addEventListener('cancel',event=>{event.preventDefault();closeDaily();});
 $('edit-daily').onclick=()=>{
   if(!dailyRow)return;
   const usage=dailyValues(dailyRow),minutes=(usage.limitSeconds??7200)/60;

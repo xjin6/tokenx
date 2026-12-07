@@ -5,13 +5,15 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'../services/cloudflare/public/admin.js'),'utf8');
+const style=fs.readFileSync(path.join(__dirname,'../services/cloudflare/public/admin.css'),'utf8');
+const page=fs.readFileSync(path.join(__dirname,'../services/cloudflare/public/index.html'),'utf8');
 const formatter=source.slice(source.indexOf('function usageDuration('),source.indexOf('const nameCollator='));
 const daily=source.slice(source.indexOf('let dailyRow='),source.indexOf('// Account device allowance'));
 const wrappers=source.slice(source.indexOf('const originalRenderDaily='));
 
 function harness(){
   const elements=new Map(),calls=[],mutations=[],scrolls=[];
-  let mutation=async()=>({ok:true});
+  let mutation=async()=>({ok:true}),reload=async()=>{};
   const doc={activeElement:null};
   function create(tag='div'){
     const attrs={},classes=new Set(),events={};
@@ -21,6 +23,8 @@ function harness(){
       classList:{add(k){classes.add(k);},remove(k){classes.delete(k);},toggle(k,on){on?classes.add(k):classes.delete(k);},contains(k){return classes.has(k);}},
       addEventListener(type,fn){(events[type]??=[]).push(fn);},fire(type,event={}){for(const fn of events[type]||[])fn(event);},
       focus(){doc.activeElement=this;},showModal(){this.open=true;},close(){this.open=false;this.fire('close');},scrollIntoView(){},
+      setCustomValidity(message){this.validationMessage=message;},reportValidity(){this.reportedValidity=true;return !this.validationMessage;},
+      getBoundingClientRect(){return {left:100,right:600,top:50,bottom:500,width:500,height:450};},
       closest(){return this;},
     };return node;
   }
@@ -32,14 +36,14 @@ function harness(){
   const context=vm.createContext({document:doc,window:{scrollX:0,scrollY:321,scrollTo:(...args)=>scrolls.push(args)},
     $:el,Intl,Date,errors:{invalid_daily_limit:'Invalid limit',invalid_reset_time:'Invalid reset',invalid_device_limit:'Invalid devices',invalid_credit_limit:'Invalid credit limit',invalid_quota_mode:'Invalid mode'},
     sourceApi:(action,values)=>new Promise((resolve,reject)=>calls.push({action,values,resolve,reject})),
-    api:async(...args)=>{mutations.push(args);return mutation(...args);},refresh:async()=>{},message(){},
+    api:async(...args)=>{mutations.push(args);return mutation(...args);},refresh:()=>reload(),message(){},
     cell:(text,className='')=>Object.assign(create('td'),{textContent:text,className}),
     button:(text,onclick)=>Object.assign(create('button'),{textContent:text,onclick}),
   });
   const run=code=>vm.runInContext(code,context);
   run("let secret='fixture-admin',sourceGeneration=0,sources=[{id:'default',key:'A',name:'Account A',available:true}];"+formatter+daily+wrappers);
   const flush=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
-  return {run,el,calls,tabs,ranges,mutations,scrolls,flush,setMutation(fn){mutation=fn;},open(row,mode='time'){context.fixtureRow=row;run('openDaily(fixtureRow,'+JSON.stringify(mode)+')');}};
+  return {run,el,calls,tabs,ranges,mutations,scrolls,flush,setMutation(fn){mutation=fn;},setRefresh(fn){reload=fn;},open(row,mode='time'){context.fixtureRow=row;run('openDaily(fixtureRow,'+JSON.stringify(mode)+')');}};
 }
 const summary=(value,extra={})=>({estimatedCredits:value,pricedRequests:value===null?0:1,unpricedRequests:0,incompleteRequests:0,reportedRequests:value===null?0:1,...extra});
 const row=(id='one')=>({id,note:id==='one'?'Jamie':'Sam',prefix:'TX-DEMO',status:'active',expires_at:null,device_limit:2,bound_devices:1,usage_tracked:1,usage_seconds:3600,
@@ -107,6 +111,77 @@ test('Time and AI credits cells open the same modal on their corresponding tab',
   assert.equal(h.el('device-summary-value').textContent,'1 / 2');
 });
 
+test('the detail dialog edits the selected name without losing a draft during rerenders',async()=>{
+  const h=harness();h.open(row());const input=h.el('daily-user-name'),save=h.el('save-daily-user');
+  assert.equal(input.value,'Jamie');assert.equal(save.disabled,true);
+  input.value='  Jamie Updated  ';input.oninput();assert.equal(save.disabled,false);
+  h.run('renderDaily()');assert.equal(input.value,'  Jamie Updated  ','history and tab rerenders must preserve the draft');
+  await h.el('daily-user-form').onsubmit({preventDefault(){}});
+  assert.deepEqual(JSON.parse(JSON.stringify(h.mutations[0])),['licenses',{action:'rename-user',id:'one',note:'Jamie Updated'}]);
+  assert.equal(h.run('dailyRow.note'),'Jamie Updated');assert.equal(input.value,'Jamie Updated');assert.equal(save.disabled,true);
+  assert.equal(h.el('daily-user-status').textContent,'Saved');
+});
+
+test('closing and reopening with a fresh row cannot race a second rename ahead of the first request',async()=>{
+  const h=harness(),account=row();h.open(account);let finish;h.setMutation(()=>new Promise(resolve=>{finish=resolve;}));
+  const input=h.el('daily-user-name');input.value='First saved name';input.oninput();
+  const firstSave=h.el('daily-user-form').onsubmit({preventDefault(){}});await h.flush();
+  assert.equal(input.disabled,true);h.run('closeDaily()');h.open({...row(),note:'Jamie'});
+  assert.equal(h.el('daily-user-name').disabled,true);assert.equal(h.el('save-daily-user').disabled,true);
+  await h.el('daily-user-form').onsubmit({preventDefault(){}});
+  assert.equal(h.mutations.length,1,'a second mutation cannot start while the first is in flight');
+  finish({ok:true});await firstSave;
+  assert.equal(h.el('daily-user-name').disabled,false);assert.equal(h.el('daily-user-name').value,'First saved name');
+  h.el('daily-user-name').value='Second name';h.el('daily-user-name').oninput();
+  h.setMutation(async()=>({ok:true}));await h.el('daily-user-form').onsubmit({preventDefault(){}});
+  assert.equal(h.mutations.length,2);assert.equal(h.run('dailyRow.note'),'Second name');
+});
+
+test('rename lock spans commit and refresh and survives closing after commit',async()=>{
+  const h=harness();h.open(row());let finishRefresh;
+  h.setRefresh(()=>new Promise(resolve=>{finishRefresh=resolve;}));
+  const input=h.el('daily-user-name');input.value='Committed name';input.oninput();
+  const save=h.el('daily-user-form').onsubmit({preventDefault(){}});await h.flush();
+  assert.equal(h.run('dailyRow.note'),'Committed name');h.run('closeDaily()');h.open({...row(),note:'Old list name'});
+  assert.equal(input.value,'Committed name');assert.equal(input.disabled,true);
+  await h.el('daily-user-form').onsubmit({preventDefault(){}});assert.equal(h.mutations.length,1);
+  finishRefresh();await save;
+  assert.equal(h.run('dailyRow.note'),'Committed name');assert.equal(input.value,'Committed name');assert.equal(h.el('save-daily-user').disabled,true);
+});
+
+test('failed rename preserves the draft and refresh failure preserves the committed name',async()=>{
+  const h=harness();h.open(row());const input=h.el('daily-user-name');input.value='Retry me';input.oninput();
+  h.setMutation(async()=>{throw Error('Rename unavailable');});await h.el('daily-user-form').onsubmit({preventDefault(){}});
+  assert.equal(input.value,'Retry me');assert.equal(h.run('dailyRow.note'),'Jamie');assert.equal(h.el('save-daily-user').disabled,false);assert.equal(h.el('daily-user-status').classList.contains('error'),true);
+  h.setMutation(async()=>({ok:true}));h.setRefresh(async()=>{throw Error('List unavailable');});
+  await h.el('daily-user-form').onsubmit({preventDefault(){}});
+  assert.equal(h.run('dailyRow.note'),'Retry me');assert.equal(h.el('save-daily-user').disabled,true);assert.match(h.el('daily-user-status').textContent,/Saved/);assert.equal(h.el('daily-user-status').classList.contains('error'),false);
+});
+
+test('late rename cannot write into another account or a replacement administrator session',async()=>{
+  for(const newSession of [false,true]){
+    const h=harness();h.open(row());let finish;h.setMutation(()=>new Promise(resolve=>{finish=resolve;}));
+    const input=h.el('daily-user-name');input.value='Old session name';input.oninput();const save=h.el('daily-user-form').onsubmit({preventDefault(){}});
+    h.run('closeDaily()');if(newSession)h.run('sourceGeneration++');h.open(newSession?row():row('two'));
+    finish({ok:true});await save;
+    assert.equal(input.value,newSession?'Jamie':'Sam');assert.equal(h.el('daily-user-status').textContent,'');assert.equal(input.disabled,false);
+  }
+});
+
+test('blank names stay local and report validity instead of sending a rename',async()=>{
+  const h=harness();h.open(row());const input=h.el('daily-user-name');input.value='   ';input.oninput();
+  await h.el('daily-user-form').onsubmit({preventDefault(){}});
+  assert.equal(h.mutations.length,0);assert.equal(input.validationMessage,'Enter a user name.');assert.equal(input.reportedValidity,true);
+});
+
+test('only the backdrop closes the detail dialog, while clicks inside its bounds or controls do not',()=>{
+  const h=harness();h.open(row());const dialog=h.el('daily-dialog'),input=h.el('daily-user-name');
+  dialog.fire('click',{target:dialog,clientX:200,clientY:100});assert.equal(dialog.open,true,'dialog padding is not the backdrop');
+  dialog.fire('click',{target:input,clientX:20,clientY:20});assert.equal(dialog.open,true,'a child control never counts as the backdrop');
+  dialog.fire('click',{target:dialog,clientX:50,clientY:100});assert.equal(dialog.open,false);assert.equal(h.run('dailyRow'),null);
+  assert.deepEqual(h.scrolls.at(-1),[0,321]);
+});
+
 test('switching tabs ignores old responses and retains the selected 30-day range',async()=>{
   const h=harness();h.open(row());
   h.el('.history-ranges').onclick({target:h.ranges[1]});
@@ -131,7 +206,7 @@ test('range changes and reopening another user cannot display stale credit histo
   assert.equal(h.el('history-rows').children.length,0);assert.equal(h.el('daily-left').textContent,'—');
   h.run('closeDaily()');h.open(row('two'),'credits');
   h.calls[1].resolve(creditResponse({total:summary(999)}));await h.flush();
-  assert.equal(h.el('daily-user').textContent,'Sam');assert.equal(h.el('daily-total').textContent,'80');
+  assert.equal(h.el('daily-user-name').value,'Sam');assert.equal(h.el('daily-total').textContent,'80');
   h.calls[2].resolve(creditResponse({total:summary(4),today:summary(4)}));await h.flush();
   assert.equal(h.el('daily-total').textContent,'4');
 });
@@ -166,6 +241,16 @@ test('credit history errors never fall back to unrelated time data or prevent a 
   assert.equal(h.el('daily-used').textContent,'—');assert.equal(h.el('history-rows').children.length,0);
   h.run("switchDailyMode('time')");assert.equal(h.el('daily-error').hidden,true);
   h.calls[1].resolve({usage:row().usage,history:[]});await h.flush();assert.equal(h.el('daily-used').textContent,'10 min');
+});
+
+test('the user row has no edit pen and reserves more width before the activation code',()=>{
+  const userCell=source.slice(source.indexOf('function sourceUserCell('),source.indexOf('function fitSourceToken('));
+  assert.doesNotMatch(userCell,/className='edit-user'/);assert.match(userCell,/line\.append\(tag,name\)/);
+  assert.match(source,/class="edit-user edit-source"/,'token-source editing remains available');
+  assert.doesNotMatch(page,/id="edit-user-dialog"/);assert.match(page,/id="daily-user-name"/);
+  assert.match(style,/\.user-inline\{display:grid;grid-template-columns:16px 18px minmax\(0,1fr\);/);
+  assert.match(style,/\.table-wrap>table col:nth-child\(1\)\{width:14\.5%\}/);
+  assert.match(style,/\.table-wrap>table col:nth-child\(2\)\{width:29\.4%\}/);
 });
 
 
