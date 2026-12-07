@@ -33,6 +33,12 @@ type Device interface {
 }
 type NativeDevice struct{ HelperPath, TestNamespace string }
 
+// Every operation uses the same platform store, including inbox signatures
+// outside Client.op. Queue here instead of starting competing helper processes
+// that exhaust the native mutex or Secure Enclave service. The wait is part of
+// the same deadline and can be cancelled by the caller.
+var nativeDeviceCalls = make(chan struct{}, 1)
+
 func (d NativeDevice) call(ctx context.Context, action string, fields map[string]any) (map[string]any, error) {
 	if d.TestNamespace != "" && !regexp.MustCompile(`^test-[a-zA-Z0-9-]{1,75}$`).MatchString(d.TestNamespace) {
 		return nil, Error("invalid_request")
@@ -65,19 +71,54 @@ func (d NativeDevice) call(ctx context.Context, action string, fields map[string
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	select {
+	case nativeDeviceCalls <- struct{}{}:
+		defer func() { <-nativeDeviceCalls }()
+	case <-ctx.Done():
+		return nil, Error("operation_cancelled")
+	}
+	// Retry only a positively classified temporary store failure. A locked
+	// Keychain, denied access, corrupt DPAPI data or missing key must still fail
+	// closed. No retry path changes identity, provider or session contents.
+	delays := [...]time.Duration{100 * time.Millisecond, 300 * time.Millisecond, 900 * time.Millisecond}
+	for attempt := 0; ; attempt++ {
+		result, err := runDeviceHelper(ctx, helper, payload)
+		if Code(err) != "device_store_busy" || attempt == len(delays) {
+			return result, err
+		}
+		timer := time.NewTimer(delays[attempt])
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, Error("operation_cancelled")
+		case <-timer.C:
+		}
+	}
+}
+
+func runDeviceHelper(ctx context.Context, helper string, payload []byte) (map[string]any, error) {
+	if ctx.Err() != nil {
+		return nil, Error("operation_cancelled")
+	}
 	command := exec.CommandContext(ctx, helper)
 	configureCommand(command)
 	command.Stdin = bytes.NewReader(payload)
 	output := &boundedBuffer{limit: 16384}
 	command.Stdout = output
 	command.Stderr = &boundedBuffer{limit: 16384}
-	_ = command.Run()
+	runErr := command.Run()
+	if ctx.Err() != nil {
+		return nil, Error("operation_cancelled")
+	}
 	var result map[string]any
 	if output.exceeded || json.Unmarshal(output.Bytes(), &result) != nil {
 		return nil, Error("device_store_unavailable")
 	}
 	if result["ok"] != true {
 		return nil, Error(str(result["error"], "device_store_unavailable"))
+	}
+	if runErr != nil {
+		return nil, Error("device_store_unavailable")
 	}
 	return result, nil
 }

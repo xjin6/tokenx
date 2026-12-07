@@ -137,7 +137,19 @@ func beijingDate(value any) string {
 	return time.Unix(int64(seconds), 0).In(time.FixedZone("Asia/Shanghai", 8*3600)).Format("2006-01-02 15:04") + " · UTC+8"
 }
 func activationError(code string) string {
-	messages := map[string]string{"invalid_code": "That activation code isn't valid. Check the code you received.", "device_mismatch": "This code is already bound to another device. Contact the administrator to change devices.", "device_limit_reached": "This code has reached its allowed device count. Contact the administrator.", "license_disabled": "This code has been disabled. Contact the administrator.", "license_expired": "This code has expired. Contact the administrator.", "invalid_session": "Please enter your activation code again.", "authorization_changed": "Your activation has changed. Please enter your current code again.", "retry_later": "Please wait a few seconds and try again.", "service_not_enabled": "This service is not enabled for your activation code."}
+	messages := map[string]string{
+		"invalid_code":          "That activation code isn't valid. Check the code you received.",
+		"device_mismatch":       "This code is already bound to another device. Contact the administrator to change devices.",
+		"device_limit_reached":  "This code has reached its allowed device count. Contact the administrator.",
+		"license_disabled":      "This code has been disabled. Contact the administrator.",
+		"license_expired":       "This code has expired. Contact the administrator.",
+		"invalid_session":       "Please enter your activation code again.",
+		"authorization_changed": "Your activation has changed. Please enter your current code again.",
+		"retry_later":           "Please wait a few seconds and try again.",
+		"service_not_enabled":   "This service is not enabled for your activation code.",
+		"device_store_busy":     "Your system's secure storage is busy. Please retry shortly.",
+		"device_store_locked":   "Unlock your system's secure storage, then retry.",
+	}
 	if message, ok := messages[code]; ok {
 		return message
 	}

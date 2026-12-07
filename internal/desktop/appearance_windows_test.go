@@ -3,7 +3,9 @@
 package desktop
 
 import (
+	"bytes"
 	"image"
+	"image/draw"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -12,6 +14,78 @@ import (
 	"testing"
 	"unsafe"
 )
+
+func TestWindowsAntigravityArtworkPreservesGrantedColors(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	services := statusObject(w.status["services"])
+	for _, theme := range []string{"dark", "light"} {
+		w.status["appearance"] = theme
+		services["antigravity"] = true
+		w.status["antigravityEnabled"] = true
+		w.status["antigravityEffectiveActive"] = true
+		w.render()
+		flushNativePaint(w)
+		if proc("IsWindowEnabled", w.control(idOpenAntigravity)) == 0 {
+			t.Fatal("granted active Antigravity launch is disabled")
+		}
+		active := captureClient(t, w.control(idOpenAntigravity), 32, 32)
+		artwork := w.artworkAt("antigravity", 20)
+		box := w.visualBounds(idOpenAntigravity)
+		background := w.surface.NRGBAAt(int(box.X)+16, int(box.Y)+16)
+		reference := image.NewNRGBA(artwork.Bounds())
+		draw.Draw(reference, reference.Bounds(), image.NewUniform(background), image.Point{}, draw.Src)
+		draw.Draw(reference, reference.Bounds(), artwork, image.Point{}, draw.Over)
+		for y := 0; y < 20; y++ {
+			for x := 0; x < 20; x++ {
+				got, want := active.NRGBAAt(x+6, y+6), reference.NRGBAAt(x, y)
+				for _, delta := range []int{int(got.R) - int(want.R), int(got.G) - int(want.G), int(got.B) - int(want.B)} {
+					if delta < -1 || delta > 1 {
+						t.Fatalf("%s granted icon dims original artwork at (%d,%d): got %v want %v", theme, x, y, got, want)
+					}
+				}
+			}
+		}
+
+		w.status["antigravityEnabled"] = false
+		w.status["antigravityEffectiveActive"] = false
+		w.render()
+		flushNativePaint(w)
+		paused := captureClient(t, w.control(idOpenAntigravity), 32, 32)
+		if !bytes.Equal(active.Pix, paused.Pix) {
+			t.Fatalf("%s granted paused icon changed its brand colors", theme)
+		}
+		if proc("IsWindowEnabled", w.control(idOpenAntigravity)) != 0 {
+			t.Fatal("paused Antigravity launch should remain disabled")
+		}
+
+		services["antigravity"] = false
+		w.render()
+		flushNativePaint(w)
+		denied := captureClient(t, w.control(idOpenAntigravity), 32, 32)
+		if bytes.Equal(active.Pix, denied.Pix) {
+			t.Fatalf("%s unavailable icon lost its distinct appearance", theme)
+		}
+		if proc("IsWindowEnabled", w.control(idAntigravity)) != 0 || proc("IsWindowEnabled", w.control(idOpenAntigravity)) != 0 {
+			t.Fatal("unavailable Antigravity controls remain interactive")
+		}
+		if output := os.Getenv("TOKENX_UI_CAPTURE_DIR"); output != "" {
+			if err := os.MkdirAll(output, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for name, frame := range map[string]*image.NRGBA{"active": active, "paused": paused, "unavailable": denied} {
+				f, err := os.Create(filepath.Join(output, "antigravity-"+theme+"-"+name+".png"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = png.Encode(f, frame)
+				f.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}
 
 func captureClient(t *testing.T, hwnd uintptr, width, height int) *image.NRGBA {
 	return captureWindowPixels(t, hwnd, width, height, true)

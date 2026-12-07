@@ -415,7 +415,7 @@ func (a *App) prepareLicensedRequest(ctx context.Context, method, address string
 	if err != nil || u.Hostname() != "api.githubcopilot.com" {
 		return nil, err
 	}
-	if !strings.HasSuffix(u.Path, "/responses") && !strings.HasSuffix(u.Path, "/chat/completions") && !strings.HasSuffix(u.Path, "/messages") {
+	if !strings.HasSuffix(u.Path, "/responses") && !strings.HasSuffix(u.Path, "/responses/compact") && !strings.HasSuffix(u.Path, "/chat/completions") && !strings.HasSuffix(u.Path, "/messages") {
 		return nil, nil
 	}
 	var payload object

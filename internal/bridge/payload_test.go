@@ -226,7 +226,7 @@ func TestPayloadDoesNotReplayNetworkServerOrOtherRoutes(t *testing.T) {
 		raw        []byte
 	}{
 		{"server", "/v1/responses", 500, payloadTestRaw()},
-		{"compact", "/v1/responses/compact", 413, payloadTestRaw()},
+		{"otherRoute", "/v1/embeddings", 413, payloadTestRaw()},
 		{"invalidJSON", "/v1/responses", 413, []byte("{bad")},
 		{"small", "/v1/responses", 413, []byte("{}")},
 	} {

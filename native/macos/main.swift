@@ -1426,7 +1426,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
           "invalid_session":"Please enter your activation code again.",
           "service_not_enabled":"This service is not enabled for your activation code.",
           "device_key_missing":"This device's credentials are missing. Contact the administrator to reactivate.",
-          "device_store_locked":"Your system's secure storage is locked or unavailable. Sign in again, then retry.",
+          "device_store_busy":"Your system's secure storage is busy. Please retry shortly.",
+          "device_store_locked":"Unlock your system's secure storage, then retry.",
           "retry_later":"Please wait a few seconds and try again.",
           "source_unavailable":"The model service is temporarily unavailable. Please try again later."
         ]

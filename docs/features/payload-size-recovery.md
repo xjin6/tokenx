@@ -1,8 +1,94 @@
 # Large request recovery and diagnostics
 
-Status: implemented in the standard TokenX source on 2026-11-20. This is a
-client-side change; existing installed clients need a new build to receive it.
-No hosted service, activation database or official release feed was changed.
+Status: native source extended on 2026-12-07; **not packaged or deployed**. The
+current 3.1.0 artifacts do not contain this follow-up. The retained JavaScript
+reference still implements the original lossless-only 2026-11-20 behavior.
+No hosted service, activation database, live identity or update feed was changed.
+
+## December 7 findings
+
+The reported failures were not reproduced against a live model account. The
+inspected local diagnostic metadata contained 117 successful requests, including
+28 inline images and request bodies up to 14,296,608 bytes. The cached model
+catalog nevertheless advertises `max_prompt_images: 1`; that field is therefore
+not enforced as a Responses limit. No universal 50-image cap is assumed.
+
+Copilot also uses a definite HTTP 400 error of the form
+`invalid_request_body: too many images: maximum allowed for model ... is 10, got 13`.
+Some gateways describe payload overflow using 403. The classifier recognizes
+explicit image-count/byte-size errors on 400/403/413/422, while preserving ordinary
+authorization, policy, invalid-image and individual-image-size failures. Flat,
+nested and string error envelopes all give denial signals precedence.
+
+The installed Codex `0.174.0-alpha.17` source (public commit `097a2c3`) was checked:
+custom providers compact through ordinary `/responses`; a normal sampling turn
+that receives `context_length_exceeded` ends rather than compacting and replaying
+that same turn. Compaction may run before the next turn. TokenX does not relabel
+image overflow as token overflow to claim seamless recovery.
+
+References: [Codex source](https://github.com/openai/codex/tree/097a2c3/codex-rs),
+[observed Copilot image-count error](https://github.com/sherlockBJ/copilot-api/pull/4).
+
+## Current native recovery contract
+
+Normal requests are untouched. Recovery happens only after a definite upstream
+validation refusal and before any response stream is delivered to Codex.
+
+1. A byte-size rejection permits one lossless gzip retry, only if smaller.
+   Image-count errors skip gzip because it cannot change the image count.
+2. If necessary, one additional Responses retry replaces eligible **older** image
+   parts with explicit text markers. A known image cap removes only the excess,
+   oldest first; an unknown cap or persistent byte limit omits eligible older
+   images. Byte recovery must also make the serialized body smaller.
+3. The latest multipart user input and subsequent tool images remain intact.
+   All text, tool calls/results, call IDs and other request fields are retained,
+   including exact JSON integers. Both function and custom tool output content
+   arrays are supported. Original chat files and images are never rewritten.
+4. The marker states that an image was omitted and **no image summary was
+   generated**. This is request-side image omission, not semantic summarization;
+   visual details of an omitted image require reattachment when needed.
+5. Unknown image shapes, server-owned history (`previous_response_id`,
+   `conversation`, item references) and ambiguous current-turn boundaries are
+   not rewritten. Explicit turn IDs are honored when present; current Codex
+   custom-provider serialization usually strips them. Adjacent untagged user
+   messages are conservatively protected as one input.
+6. Gzip and historical-image recovery each have a single budget shared across
+   bounded authentication/parameter retries. Those retries reuse the reduction
+   rather than restoring the original oversized history. Unsupported gzip may
+   fall back to smaller ordinary JSON. Every send rechecks access/source state.
+7. Failed requests do not create usage observations; the final successful reply
+   is observed once. No successful response, network error, 5xx or interrupted
+   stream is replayed. A large 413 error page can still permit bounded lossless
+   recovery, but cannot by itself authorize a lossy retry.
+
+Both `/responses` and legacy `/responses/compact` are supported; the legacy route
+also runs the inference permission and usage guards. Chat Completions retains
+lossless gzip only. The new image fallback is native Codex Responses behavior,
+not a change to the Claude/Grok/Antigravity gateways.
+
+If the current turn alone exceeds the provider cap, or the protected/opaque
+history cannot be safely reduced, the upstream refusal remains. A request over
+the local 128 MiB memory guard is rejected before complete JSON parsing. The
+implementation cannot guarantee arbitrary attachment counts or raise provider
+limits. Terminal byte errors suggest `/compact` or smaller new attachment groups.
+
+Successful/final responses after reduction carry `X-TokenX-Payload-Recovery:
+historical_images` and an omitted-image count. Local diagnostics record
+`historical_images` and numeric `historicalImagesOmitted`; they retain no prompts,
+images, tools, URLs or upstream body excerpts.
+
+Verification uses mock HTTP services, synthetic images and an isolated Worker:
+same-request stream recovery, later turns adding images, gzip rejection and
+decompressed limits, authorization revocation/source changes, retry bounds,
+cancellation, unchanged saved input and one successful charge. See the
+`history_images*`, `payload_history*` and `history_recovery_integration*` tests.
+The native full Go race suite and vet are recorded in `FEATURE_UPDATES.md`.
+
+## Historical 2.x implementation and evidence (November 20–21)
+
+The following sections record the original lossless-only implementation and
+its earlier tests. The December 7 native contract above supersedes its retry
+rules; no earlier test-build artifact was replaced during this source work.
 
 Mac test build 2.3.4 was prepared on 2026-11-21 at
 `/Users/xinjin/Desktop/TokenX-413-Test-2.3.4/TokenX.app`, with a short README beside

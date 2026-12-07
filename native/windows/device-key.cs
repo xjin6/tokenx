@@ -149,6 +149,30 @@ internal static class DeviceKey
         return CanUseSoftwareFallback(unchecked((uint)error.HResult), NoCompatibleTpm);
     }
 
+    internal static string StoreError(uint code)
+    {
+        // These are temporary provider/service conditions, not permission to
+        // replace a key. The Go caller retries the same operation and identity
+        // under one bounded deadline. Access denial, damaged DPAPI ciphertext,
+        // TPM lockout and unknown failures remain locked and are never retried.
+        switch (code)
+        {
+            case 0x80090030: // NTE_DEVICE_NOT_READY (resume/startup)
+            case 0x80284008: // TBS_E_SERVICE_NOT_RUNNING
+            case 0x8028400B: // TBS_E_SERVICE_START_PENDING
+            case 0x80280800: // TPM_E_RETRY
+            case 0x80280908: // TPM_20_E_YIELDED
+            case 0x8028090A: // TPM_20_E_TESTING
+            case 0x80280922: // TPM_20_E_RETRY
+            case 0x80070020: // HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION)
+            case 0x80070021: // HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION)
+            case 0x800700AA: // HRESULT_FROM_WIN32(ERROR_BUSY)
+                return "device_store_busy";
+            default:
+                return "device_store_locked";
+        }
+    }
+
     private static CngKey OpenKey(string provider, bool optionalProvider)
     {
         try
@@ -158,7 +182,7 @@ internal static class DeviceKey
         catch (CryptographicException error)
         {
             if (MissingKey(error) || (optionalProvider && CanUseSoftwareFallback(error))) return null;
-            throw new DeviceFailure("device_store_locked");
+            throw new DeviceFailure(StoreError(unchecked((uint)error.HResult)));
         }
     }
 
@@ -198,7 +222,7 @@ internal static class DeviceKey
             try { key = CreateKey(HardwareProvider); }
             catch (CryptographicException error)
             {
-                if (!CanUseSoftwareFallback(error)) throw new DeviceFailure("device_store_locked");
+                if (!CanUseSoftwareFallback(error)) throw new DeviceFailure(StoreError(unchecked((uint)error.HResult)));
                 key = CreateKey(SoftwareProvider);
             }
         }
@@ -340,7 +364,7 @@ internal static class DeviceKey
                 bool acquired;
                 try { acquired = mutex.WaitOne(15000); }
                 catch (AbandonedMutexException) { acquired = true; }
-                if (!acquired) throw new DeviceFailure("device_store_locked");
+                if (!acquired) throw new DeviceFailure("device_store_busy");
                 try
                 {
                     switch (action)
@@ -363,7 +387,12 @@ internal static class DeviceKey
         }
         catch (DeviceFailure error) { Emit(new { ok = false, error = error.Message }); }
         catch (UnauthorizedAccessException) { Emit(new { ok = false, error = "device_store_locked" }); }
-        catch (CryptographicException) { Emit(new { ok = false, error = "device_store_locked" }); }
+        catch (CryptographicException error) { Emit(new { ok = false, error = StoreError(unchecked((uint)error.HResult)) }); }
+        catch (IOException error)
+        {
+            string code = StoreError(unchecked((uint)error.HResult));
+            Emit(new { ok = false, error = code == "device_store_busy" ? code : "device_store_unavailable" });
+        }
         catch { Emit(new { ok = false, error = "device_store_unavailable" }); }
         return 1;
     }

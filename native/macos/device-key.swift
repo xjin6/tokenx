@@ -7,6 +7,15 @@ let input = FileHandle.standardInput.readDataToEndOfFile()
 func failure(_ code: String) throws -> Never { throw DeviceFailure(code: code) }
 func base64url(_ data: Data) -> String { data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "") }
 func emit(_ result: [String: Any]) { if let data = try? JSONSerialization.data(withJSONObject: result) { FileHandle.standardOutput.write(data) } }
+func storeError(_ status: OSStatus) -> String {
+    // securityd can be briefly unavailable during login/resume. Do not retry
+    // an actually locked Keychain, denied authorization or invalid data.
+    return status == errSecNotAvailable ? "device_store_busy" : "device_store_locked"
+}
+func securityStatus(_ error: Unmanaged<CFError>?) -> OSStatus {
+    guard let error = error?.takeRetainedValue(), CFErrorGetDomain(error) as String == NSOSStatusErrorDomain else { return errSecInternalComponent }
+    return OSStatus(CFErrorGetCode(error))
+}
 
 do {
     guard input.count <= 131072,
@@ -14,7 +23,9 @@ do {
           let action = command["action"] as? String else { try failure("invalid_request") }
     // A separate namespace is available only for disposable native tests.
     let testNamespace = command["testNamespace"] as? String
-    if let value = testNamespace, !value.hasPrefix("test-") || value.count > 80 || value.range(of: "^[a-zA-Z0-9-]+$", options: .regularExpression) == nil { try failure("invalid_request") }
+    if command["testNamespace"] != nil {
+        guard let value = testNamespace, value.range(of: "\\Atest-[a-zA-Z0-9-]{1,75}\\z", options: .regularExpression) != nil else { try failure("invalid_request") }
+    }
     let namespace = testNamespace ?? "v1"
     let tag = Data("app.tokenx.device.\(namespace)".utf8)
     let service = "app.tokenx.license.\(namespace)"
@@ -25,7 +36,7 @@ do {
         var found: CFTypeRef?
         let status = SecItemCopyMatching(keyQuery as CFDictionary, &found)
         if status == errSecSuccess, let key = found { return (key as! SecKey) }
-        guard status == errSecItemNotFound else { try failure("device_store_locked") }
+        guard status == errSecItemNotFound else { try failure(storeError(status)) }
         guard create else { try failure("device_key_missing") }
         var error: Unmanaged<CFError>?
         guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, [.privateKeyUsage], &error) else { try failure("device_store_unavailable") }
@@ -35,8 +46,17 @@ do {
             kSecAttrKeySizeInBits as String: 256, kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
             kSecPrivateKeyAttrs as String: privateAttrs]
         if let key = SecKeyCreateRandomKey(attrs as CFDictionary, &error) { return key }
-        // Older Intel Macs may lack Secure Enclave. Keep the fallback in Keychain,
-        // with an explicit lower protection level; never export it to a file.
+        let creationStatus = securityStatus(error)
+        error = nil
+        if creationStatus == errSecDuplicateItem {
+            // Another process may have created the same permanent key after
+            // our lookup. Recover that key; never replace the device identity.
+            return try deviceKey(create: false)
+        }
+        // Older Intel Macs and virtual Macs may lack Secure Enclave. Keep the
+        // existing first-activation fallback in Keychain; never export it to a
+        // file. Existing identities are always returned above, and signing
+        // uses create:false, so a busy/locked key cannot reach this fallback.
         let fallback: [String: Any] = [kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
             kSecAttrKeySizeInBits as String: 256,
             kSecPrivateKeyAttrs as String: [kSecAttrIsPermanent as String: true,
@@ -56,14 +76,15 @@ do {
     case "sign":
         guard let message = command["message"] as? String, message.utf8.count <= 65536 else { try failure("invalid_request") }
         let key = try deviceKey(create: false)
-        guard let signature = SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256, Data(message.utf8) as CFData, nil) as Data? else { try failure("device_store_locked") }
+        var error: Unmanaged<CFError>?
+        guard let signature = SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256, Data(message.utf8) as CFData, &error) as Data? else { try failure(storeError(securityStatus(error))) }
         emit(["ok": true, "signature": signature.base64EncodedString()])
     case "read-session":
         var query = sessionQuery; query[kSecReturnData as String] = true
         var result: CFTypeRef?; let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { emit(["ok": true, "session": NSNull()]) }
         else if status == errSecSuccess, let data = result as? Data, let value = String(data: data, encoding: .utf8) { emit(["ok": true, "session": value]) }
-        else { try failure("device_store_locked") }
+        else { try failure(storeError(status)) }
     case "write-session":
         guard let value = command["session"] as? String, value.utf8.count <= 4096 else { try failure("invalid_request") }
         let changes = [kSecValueData as String: Data(value.utf8)]
@@ -72,11 +93,12 @@ do {
             var query = sessionQuery; query[kSecValueData as String] = Data(value.utf8)
             query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             status = SecItemAdd(query as CFDictionary, nil)
+            if status == errSecDuplicateItem { status = SecItemUpdate(sessionQuery as CFDictionary, changes as CFDictionary) }
         }
-        guard status == errSecSuccess else { try failure("device_store_locked") }; emit(["ok": true])
+        guard status == errSecSuccess else { try failure(storeError(status)) }; emit(["ok": true])
     case "delete-session":
         let status = SecItemDelete(sessionQuery as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { try failure("device_store_locked") }; emit(["ok": true])
+        guard status == errSecSuccess || status == errSecItemNotFound else { try failure(storeError(status)) }; emit(["ok": true])
     case "cleanup-test":
         guard testNamespace != nil else { try failure("invalid_request") }
         SecItemDelete(sessionQuery as CFDictionary)

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -83,6 +84,7 @@ type PayloadInfo struct {
 	Source                                                            string
 	RequestBytes, WireBytes, LimitBytes, ReceivedBytes, DeclaredBytes int64
 	Recovery, RequestID                                               string
+	HistoricalImages                                                  int
 }
 
 func payloadTooLargeResponse(p PayloadInfo) object {
@@ -100,7 +102,7 @@ func payloadTooLargeResponse(p PayloadInfo) object {
 		}
 		message = "TokenX stopped this request at its local " + mib(p.LimitBytes) + " memory limit. Reduce large attachments or continue in a new conversation."
 	} else {
-		message = "The model service rejected the " + mib(p.RequestBytes) + " request (HTTP 413: payload too large). "
+		message = "The model service rejected the " + mib(p.RequestBytes) + " request as too large. "
 		switch p.Recovery {
 		case "rejected":
 			message += "A lossless gzip retry (" + mib(p.WireBytes) + ") was also too large. "
@@ -111,7 +113,11 @@ func payloadTooLargeResponse(p PayloadInfo) object {
 		default:
 			message += "Automatic lossless recovery was unavailable. "
 		}
-		message += "Reduce large attachments or continue in a new conversation. No conversation content was removed."
+		message += "Use /compact to reduce older context, or split the newest attachments into smaller messages. "
+		if p.HistoricalImages > 0 {
+			message += "TokenX also retried with older image data omitted from this request; the newest turn was preserved. "
+		}
+		message += "Your saved conversation and original images were not changed."
 	}
 	detail := object{"type": "invalid_request_error", "code": "request_body_too_large", "message": message, "source": p.Source, "requestBytes": p.RequestBytes, "wireBytes": p.WireBytes, "limitBytes": nil, "recovery": p.Recovery}
 	if p.LimitBytes > 0 {
@@ -124,20 +130,27 @@ func payloadTooLargeResponse(p PayloadInfo) object {
 	if p.RequestID != "" {
 		detail["requestId"] = p.RequestID
 	}
+	if p.HistoricalImages > 0 {
+		detail["historicalImagesOmitted"] = p.HistoricalImages
+	}
 	return object{"error": detail}
 }
 
 type payloadContextKey struct{}
 type payloadRecovery struct {
-	mu             sync.Mutex
-	requestID      string
-	receivedBytes  int64
-	started        time.Time
-	diagnostics    *ProxyDiagnostics
-	attempted      bool
-	compressed     []byte
-	compressedHash [32]byte
-	attempts       int
+	mu                     sync.Mutex
+	requestID              string
+	receivedBytes          int64
+	started                time.Time
+	diagnostics            *ProxyDiagnostics
+	attempted              bool
+	compressed             []byte
+	compressedHash         [32]byte
+	attempts               int
+	historyAttempted       bool
+	historyOverflow        payloadOverflow
+	historyRemoved         int
+	compressionUnsupported bool
 }
 
 func withPayloadRecovery(ctx context.Context, requestID string, receivedBytes int64, diagnostics *ProxyDiagnostics) context.Context {
@@ -229,7 +242,7 @@ func payloadEligible(req *http.Request, raw []byte) bool {
 		return false
 	}
 	path := strings.TrimPrefix(req.URL.Path, "/v1")
-	if path != "/responses" && path != "/chat/completions" {
+	if path != "/responses" && path != "/responses/compact" && path != "/chat/completions" {
 		return false
 	}
 	if !strings.Contains(strings.ToLower(req.Header.Get("Content-Type")), "json") {
@@ -253,6 +266,11 @@ func boundedErrorResponse(response *http.Response) ([]byte, error) {
 	return raw, nil
 }
 func compressionRejection(status int, raw []byte) bool {
+	// An explicit image/permission refusal is not an encoding failure, even
+	// when a gateway labels it 415. Reuse the exclusions before generic 415.
+	if classifyPayloadOverflow(413, raw).kind != "bytes" {
+		return false
+	}
 	if status == 415 {
 		return true
 	}
@@ -279,6 +297,7 @@ func syntheticPayloadResponse(req *http.Request, state *payloadRecovery, rawByte
 	info := PayloadInfo{Source: "upstream", RequestBytes: int64(rawBytes), WireBytes: int64(wireBytes), Recovery: recovery}
 	if state != nil {
 		info.RequestID = state.requestID
+		info.HistoricalImages = state.historyRemoved
 	}
 	data := jsonBytes(payloadTooLargeResponse(info))
 	h := make(http.Header)
@@ -295,8 +314,9 @@ func syntheticPayloadResponse(req *http.Request, state *payloadRecovery, rawByte
 }
 
 // Callers attach one recovery context to the original request, outside their
-// authentication and compatibility loops. Only an explicit HTTP 413 permits a
-// gzip retry. Network failures, 5xx, or stream interruptions never trigger replay.
+// authentication and compatibility loops. Only an explicit payload rejection
+// permits recovery: one lossless gzip retry and one older-image reduction.
+// Network failures, 5xx, or stream interruptions never trigger replay.
 // beforeRetry reruns current access/source guards and may replace Authorization.
 func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, beforeRetry func(context.Context, *http.Request) error) (*http.Response, error) {
 	state := payloadState(req.Context())
@@ -309,15 +329,25 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 		return nil, err
 	}
 	eligible := payloadEligible(req, raw)
-	wire := raw
-	compressed := false
-	if state.attempted && eligible {
+	// Authentication/parameter retries receive the caller's original body. Apply
+	// the same request-only image decision again rather than resurrecting images.
+	if state.historyAttempted && eligible {
+		if reduced, removed := reduceHistoricalImages(raw, state.historyOverflow); removed > 0 {
+			raw = reduced
+		}
+	}
+	wire, compressed := raw, false
+	selectWire := func() error {
+		wire, compressed = raw, false
+		if !state.attempted || !eligible || state.compressionUnsupported {
+			return nil
+		}
 		sum := sha256.Sum256(raw)
 		if state.compressed == nil || sum != state.compressedHash {
 			var err error
 			state.compressed, err = smallerGzip(req.Context(), raw)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			state.compressedHash = sum
 		}
@@ -325,6 +355,10 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 			wire = state.compressed
 			compressed = true
 		}
+		return nil
+	}
+	if err := selectWire(); err != nil {
+		return nil, err
 	}
 	for {
 		current := payloadRequest(req, wire, compressed)
@@ -355,61 +389,104 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 		if err != nil {
 			return response, err
 		}
-		if response.StatusCode == 413 {
-			if response.Body != nil {
-				_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, MaxProxyErrorBytes+1))
-				_ = response.Body.Close()
-			}
-			_ = current.Body.Close()
-			if state.attempted || !eligible {
-				return syntheticPayloadResponse(current, state, len(raw), len(wire), map[bool]string{true: "rejected", false: "unavailable"}[state.attempted]), nil
-			}
-			state.attempted = true
-			state.compressed, err = smallerGzip(req.Context(), raw)
-			state.compressedHash = sha256.Sum256(raw)
-			if err != nil {
-				if req.Context().Err() != nil {
-					return nil, req.Context().Err()
-				}
-				return syntheticPayloadResponse(current, state, len(raw), len(wire), "unavailable"), nil
-			}
-			if state.compressed == nil {
-				return syntheticPayloadResponse(current, state, len(raw), len(wire), "not_smaller"), nil
-			}
-			wire = state.compressed
-			compressed = true
-			if state.diagnostics != nil {
-				state.diagnostics.Record(object{"kind": "payload_recovery", "source": "upstream", "requestId": state.requestID, "path": req.URL.Path, "attempt": state.attempts, "requestBytes": len(raw), "wireBytes": len(wire), "receivedBytes": state.receivedBytes, "encoding": "gzip", "status": 413, "recovery": "gzip_retry"})
-			}
-			// Use a fresh clone so the access callback can replace headers without
-			// retaining a stream/body from the failed transmission.
-			retry := payloadRequest(req, wire, true)
-			if beforeRetry != nil {
-				if err = beforeRetry(req.Context(), retry); err != nil {
-					_ = retry.Body.Close()
-					return nil, err
-				}
-			}
-			if err = req.Context().Err(); err != nil {
-				return nil, err
-			}
-			req = retry
-			continue
-		}
 		if response.StatusCode >= 400 {
 			data, readErr := boundedErrorResponse(response)
+			completeError := true
 			if readErr != nil {
-				return nil, readErr
+				var limitError *PayloadError
+				if response.StatusCode != 413 || !errors.As(readErr, &limitError) || limitError.Code != "upstream_error_too_large" {
+					return nil, readErr
+				}
+				// A large gateway error page does not erase the definite 413.
+				// Allow lossless gzip from status alone, but no lossy retry based
+				// on a truncated/uninspectable refusal. Never retain the page.
+				completeError = false
+				data = nil
 			}
 			response.Body = io.NopCloser(bytes.NewReader(data))
 			response.ContentLength = int64(len(data))
+			overflow := classifyPayloadOverflow(response.StatusCode, data)
+			recovery := "rejected"
 			if compressed && compressionRejection(response.StatusCode, data) {
-				_ = response.Body.Close()
-				return syntheticPayloadResponse(current, state, len(raw), len(wire), "unsupported"), nil
+				// A provider without gzip may still accept the reduced history as
+				// ordinary JSON. Do not retry the same oversized identity body.
+				state.compressionUnsupported = true
+				overflow = payloadOverflow{kind: "bytes"}
+				recovery = "unsupported"
 			}
+			shouldRetry, retryKind := false, ""
+			if overflow.kind == "bytes" && eligible && !state.attempted {
+				state.attempted = true
+				if err = selectWire(); err != nil {
+					_ = response.Body.Close()
+					return nil, err
+				}
+				shouldRetry = compressed
+				retryKind = "gzip_retry"
+				if !compressed {
+					recovery = "not_smaller"
+				}
+			}
+			if !shouldRetry && completeError && overflow.kind != "" && eligible && !state.historyAttempted && responsesPayloadPath(req.URL.Path) {
+				if reduced, removed := reduceHistoricalImages(raw, overflow); removed > 0 {
+					state.historyAttempted = true
+					state.historyOverflow = overflow
+					state.historyRemoved = removed
+					raw = reduced
+					if err = selectWire(); err != nil {
+						_ = response.Body.Close()
+						return nil, err
+					}
+					shouldRetry, retryKind = true, "historical_images"
+				}
+			}
+			if shouldRetry {
+				_ = response.Body.Close()
+				_ = current.Body.Close()
+				if state.diagnostics != nil {
+					encoding := "identity"
+					if compressed {
+						encoding = "gzip"
+					}
+					state.diagnostics.Record(object{"kind": "payload_recovery", "source": "upstream", "requestId": state.requestID, "path": req.URL.Path, "attempt": state.attempts, "requestBytes": len(raw), "wireBytes": len(wire), "receivedBytes": state.receivedBytes, "encoding": encoding, "status": response.StatusCode, "recovery": retryKind, "historicalImagesOmitted": state.historyRemoved})
+				}
+				// Every replay passes the same current authorization/source guard.
+				retry := payloadRequest(req, wire, compressed)
+				if beforeRetry != nil {
+					if err = beforeRetry(req.Context(), retry); err != nil {
+						_ = retry.Body.Close()
+						return nil, err
+					}
+				}
+				if err = req.Context().Err(); err != nil {
+					_ = retry.Body.Close()
+					return nil, err
+				}
+				req = retry
+				continue
+			}
+			if overflow.kind == "bytes" {
+				_ = response.Body.Close()
+				if !state.attempted {
+					recovery = "unavailable"
+				}
+				response = syntheticPayloadResponse(current, state, len(raw), len(wire), recovery)
+			}
+		}
+		if state.historyRemoved > 0 {
+			if response.Header == nil {
+				response.Header = make(http.Header)
+			}
+			response.Header.Set("X-TokenX-Payload-Recovery", "historical_images")
+			response.Header.Set("X-TokenX-Historical-Images-Omitted", strconv.Itoa(state.historyRemoved))
 		}
 		return response, nil
 	}
+}
+
+func responsesPayloadPath(path string) bool {
+	path = strings.TrimPrefix(path, "/v1")
+	return path == "/responses" || path == "/responses/compact"
 }
 
 func payloadComposition(value any) object {

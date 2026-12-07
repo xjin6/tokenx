@@ -5,6 +5,35 @@ The current 3.1.0 catch-up is documented in
 service and December 7 fixes while preserving the TokenX-specific behavior below.
 The older candidate hashes in this document remain historical 3.0.0 evidence.
 
+## December 7 follow-up: source only, not packaged
+
+- Windows Antigravity was missing from the launch-control service-name map,
+  causing an extra 0.49 alpha even when granted. Its PNG is byte-identical to
+  Kobashi. The map now preserves original artwork alpha for granted active and
+  paused states; denied services remain dim/disabled. Native dark/light pixel
+  regressions reproduce the old bug and verify the fix. Cocoa already uses the
+  correct generic mapping.
+- Native Codex Responses now recovers explicit image-count/payload refusals with
+  bounded gzip and request-only older-image omission. Current attachments and
+  saved transcripts remain intact. This is not semantic image summarization;
+  see [payload recovery](payload-size-recovery.md) for boundaries and tests.
+- Native device-helper calls are queued in-process and only the new, explicit
+  `device_store_busy` classification retries at 100/300/900 ms, at most four
+  attempts sharing the existing 20-second deadline. Windows distinguishes
+  transient TPM/CNG/mutex conditions from access denial, corruption and lockout;
+  macOS distinguishes temporary securityd unavailability and preserves signing
+  errors. Truly locked/missing/unknown failures remain blocked. Identity and
+  activation session are preserved; unlocking allows the original session to
+  recover. UI messages distinguish busy from locked without suggesting rebinding.
+- C# policy and synthetic helper/preflight tests pass without touching live
+  device storage. Mac helper execution still requires a Mac. Windows embedded
+  helper bytes and cross-build source/provenance hashes were deliberately not
+  refreshed: a future native Windows build must compile/verify the updated helper
+  before a cross-build is allowed to reuse it. No installed app was restarted,
+  no release was built, and the existing `dist/3.1.0` artifacts remain unchanged.
+
+## Original native migration
+
 The 3.0.0 source uses the shared Go bridge from Kobashi 3.0.0 (`500c27e`, release ledger `d323696`), a Cocoa/Swift macOS interface and a Win32/Go Windows interface. TokenX authentication, service permissions, quotas, telemetry, inbox and signed updates remain TokenX-specific. The existing Worker, D1 schema, Tencent relay and activation-code protocols are unchanged by this migration.
 
 **Source/build status:** the later December 7 Claude/Grok upgrade audit added
@@ -25,7 +54,7 @@ and restoration without touching installed application settings.
 
 - `cmd/tokenx`: native executable, local control authentication, helper discovery, image MCP mode and isolated-home options.
 - `internal/bridge`: shared Codex/Claude/Grok behavior plus TokenX authorization and response accounting hooks. The production executable always constructs a licensing client; the shared bridge's direct-account behavior exists only in isolated reference fixtures.
-- `internal/bridge/payload*.go`: preserved TokenX-specific lossless HTTP 413 recovery, identity/gzip 128 MiB input bounds, one recovery across authentication/compatibility retries, and private bounded diagnostic metadata. An isolated real-Worker test proves the failed 413 is not charged and the successful retry is charged once.
+- `internal/bridge/payload*.go` and `history_images.go`: TokenX-specific bounded payload recovery, identity/gzip 128 MiB input bounds and private diagnostic metadata. One gzip and one older-image retry share their budgets across authentication/compatibility retries. Isolated Worker tests prove failed refusals are not charged, access is rechecked and the successful reply is charged once.
 - `internal/license`: existing secure device helper, activation/renewal, monotonic leases, shared time and credit quotas, service checks and durable reporting.
 - `internal/communications`: existing signed inbox and Ed25519 update-feed contract, bounded downloads, hash/archive/native binary validation and recoverable install.
 - `native/macos/main.swift`: Cocoa dashboard, menu bar, Dock/window lifecycle, notifications and updates.

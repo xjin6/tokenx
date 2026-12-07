@@ -624,7 +624,7 @@ func (w *Window) paintControl(c control, dc uintptr) {
 				p.groupOpacity = .65
 				p.groupBack = visualRGB(w.surface.NRGBAAt((c.x+c.w+2)*w.dpi/96, (c.y+16)*w.dpi/96))
 			}
-			name := map[int]string{idOpenClaude: "claude", idOpenCodex: "codex", idOpenGrok: "grok"}[c.id]
+			name := map[int]string{idOpenClaude: "claude", idOpenCodex: "codex", idOpenGrok: "grok", idOpenAntigravity: "antigravity"}[c.id]
 			if !serviceAllowed(w.status, name) {
 				p.groupOpacity = .49
 				p.groupBack = bg
