@@ -15,8 +15,8 @@ One desktop control panel for Codex, Claude, and Grok.
 
 ## Download
 
-- [macOS — Apple silicon and Intel](https://github.com/xjin6/tokenx/releases/latest/download/TokenX_Mac.zip)
-- [Windows x64](https://github.com/xjin6/tokenx/releases/latest/download/tokenx.exe)
+- [macOS — Apple Silicon](https://github.com/xjin6/tokenx/releases/latest/download/TokenX-macOS-arm64.zip)
+- [Windows x64](https://github.com/xjin6/tokenx/releases/latest/download/TokenX.exe)
 
 Download TokenX, enter your activation code, and enable the apps you want to use.
 
