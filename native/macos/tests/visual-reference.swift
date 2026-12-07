@@ -14,10 +14,11 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         window.fetch=async()=>({ok:true,status:200,json:async()=>({connected:false,version:'3.0.0'})});
         window.setInterval=()=>0;window.requestAnimationFrame=()=>0;window.cancelAnimationFrame=()=>{};navigator.sendBeacon=()=>true;
         """,injectionTime:.atDocumentStart,forMainFrameOnly:true))
-        web=WKWebView(frame:NSRect(x:0,y:0,width:400,height:576),configuration:config);web.navigationDelegate=self
+        web=WKWebView(frame:NSRect(x:0,y:0,width:400,height:622),configuration:config);web.navigationDelegate=self
         window=NSWindow(contentRect:web.frame,styleMask:[.titled],backing:.buffered,defer:false);window.contentView=web;window.orderFront(nil)
         var html=try! String(contentsOf:source.appendingPathComponent("ui.html"),encoding:.utf8)
         html=html.replacingOccurrences(of:"/codex-logo.png",with:"data:image/png;base64,"+(try! Data(contentsOf:source.appendingPathComponent("codex.png"))).base64EncodedString())
+        html=html.replacingOccurrences(of:"/antigravity-logo.png",with:"data:image/png;base64,"+(try! Data(contentsOf:source.appendingPathComponent("antigravity.png"))).base64EncodedString())
         html=html.replacingOccurrences(of:"var P=4,D=3,W=0,H=0,t=0,",with:"var P=4,D=3,W=0,H=0,t=1.25,")
         web.loadHTMLString(html,baseURL:nil)
     }
@@ -26,7 +27,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         guard index<fixtures.count else{NSApp.terminate(nil);return}
         let fixture=fixtures[index], connected = !["idle","token-error"].contains(fixtures[index])
         let script="""
-        (()=>{applyStatus({connected:\(connected),verified:true,effectiveActive:\(fixture != "paused"),codexEnabled:\(fixture != "paused"),claudeEnabled:false,grokEnabled:false,services:{codex:true,claude:\(fixture != "unavailable"),grok:\(fixture != "unavailable")},desktopLaunchSupported:true,claudeDesktopLaunchSupported:true,grokDesktopLaunchSupported:true,licenseExpiresAt:1798718400,usage:{tracked:true,usedSeconds:3780,limitSeconds:7200,remainingSeconds:3420,resetTime:'00:00',lastSyncedAgoSeconds:4},quota:\(fixture == "credit" ? "{mode:'credits',usedCredits:1234.56,creditLimit:5000,remainingCredits:3765.44,lastSyncedAgoSeconds:4}" : "{mode:'time'}")});
+        (()=>{applyStatus({connected:\(connected),verified:true,effectiveActive:\(fixture != "paused"),codexEnabled:\(fixture != "paused"),claudeEnabled:false,grokEnabled:false,antigravityEnabled:false,services:{codex:true,claude:\(fixture != "unavailable"),grok:\(fixture != "unavailable"),antigravity:\(fixture != "unavailable")},desktopLaunchSupported:true,claudeDesktopLaunchSupported:true,grokDesktopLaunchSupported:true,antigravityDesktopLaunchSupported:true,licenseExpiresAt:1798718400,usage:{tracked:true,usedSeconds:3780,limitSeconds:7200,remainingSeconds:3420,resetTime:'00:00',lastSyncedAgoSeconds:4},quota:\(fixture == "credit" ? "{mode:'credits',usedCredits:1234.56,creditLimit:5000,remainingCredits:3765.44,lastSyncedAgoSeconds:4}" : "{mode:'time'}")});
         \(fixture == "token-error" ? "document.getElementById('token-input').value='example';tokenFail('invalid_code');document.activeElement?.blur();" : "document.activeElement?.blur();")
         document.getAnimations().forEach(a=>{a.pause();a.currentTime=1250});
         let metrics=[];for(const s of ['.logo','.sub','.state-stage','#view-idle','#token-area','.token-label','#token-input','#token-err','#token-errmsg','.panel','.service-list','.panel-row','.bridge-logo','.panel-label','.panel-value','.toggle','.today-card','.today-head','.today-numbers','.today-track','.today-meta','.plan-expiry','#token-submit','#dx','#dx-canvas'])document.querySelectorAll(s).forEach(e=>{const r=e.getBoundingClientRect();if(r.width&&r.height)metrics.push({selector:s,x:r.x,y:r.y,width:r.width,height:r.height,text:e.innerText})});return JSON.stringify(metrics);})()
@@ -34,7 +35,7 @@ final class Reference: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         web.evaluateJavaScript(script){value,error in
             if let error{fputs("Reference: \(error)\n",stderr);exit(1)}
             try! (value as! String).write(to:self.output.appendingPathComponent("reference-\(fixture).json"),atomically:true,encoding:.utf8)
-            DispatchQueue.main.asyncAfter(deadline:.now()+0.2){let config=WKSnapshotConfiguration();config.rect=NSRect(x:0,y:0,width:400,height:576);config.snapshotWidth=400
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.2){let config=WKSnapshotConfiguration();config.rect=NSRect(x:0,y:0,width:400,height:622);config.snapshotWidth=400
                 self.web.takeSnapshot(with:config){image,error in
                     guard let image,let tiff=image.tiffRepresentation,let bitmap=NSBitmapImageRep(data:tiff),let png=bitmap.representation(using:.png,properties:[:]) else{exit(1)}
                     try! png.write(to:self.output.appendingPathComponent("reference-\(fixture).png"));self.index+=1;self.next()

@@ -43,3 +43,14 @@ func TestTokenXUsagePreservesTimeCreditExpiryAndMissingValues(t *testing.T) {
 		t.Fatal("small or missing values")
 	}
 }
+
+func TestAntigravityOnlySharesUsageAndCannotEscapeTheGrantedService(t *testing.T) {
+	s := map[string]any{"connected": true, "verified": true, "antigravityEnabled": true, "antigravityEffectiveActive": true, "services": map[string]any{"codex": false, "claude": false, "grok": false, "antigravity": true}, "quota": map[string]any{"mode": "credits", "usedCredits": 1234.56, "creditLimit": 5000, "remainingCredits": 3765.44, "lastSyncedAgoSeconds": 4}}
+	if !anyServiceActive(s) || serviceState(s, "antigravity") != "Active" || tokenxUsage(s).Sync != "Synced just now" {
+		t.Fatal("Antigravity-only license is not reflected in shared activity")
+	}
+	s["services"] = map[string]any{"antigravity": false}
+	if anyServiceActive(s) || serviceState(s, "antigravity") != "Unavailable" {
+		t.Fatal("revoked Antigravity grant remained active")
+	}
+}

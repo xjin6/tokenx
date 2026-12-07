@@ -37,7 +37,7 @@ function previewPeriod(resetTime='00:00'){
 }
 function previewDate(seconds){return new Date((seconds+8*3600)*1000).toISOString().slice(0,10);}
 function preparePreviewRow(row,options={}){
- row.services??=options.services||{codex:true,claude:options.index===1,grok:options.index===1};
+ row.services??=options.services||{codex:true,claude:options.index===1,grok:options.index===1,antigravity:options.index===1};
  row.servicesVersion??=0;
  row.ai_credits??={estimatedCredits:null,pricedRequests:0,unpricedRequests:0,incompleteRequests:0,reportedRequests:0,inputTokens:0,outputTokens:0,cachedInputTokens:0,cacheWriteTokens:0,firstReportedAt:null,lastReportedAt:null,pricingVersion:'preview'};
  row.quota_mode=options.quotaMode||(options.dailyLimit!=null?'time':'none');row.credit_limit=row.quota_mode==='credits'?options.creditLimit??100:null;

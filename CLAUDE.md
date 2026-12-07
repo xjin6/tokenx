@@ -1,6 +1,6 @@
 # TokenX
 
-Native local bridge for Codex, Claude and Grok: shared Go core, Cocoa/Swift on macOS, Win32/Go on Windows. The 3.0.0 native package contains no Node runtime or HTML interface. Existing TokenX device/session identities remain stable during upgrades. Read FEATURE_UPDATES.md and docs/features/native-client.md for the current migration and validation status.
+Native local bridge for Codex, Claude, Grok and Antigravity: shared Go core, Cocoa/Swift on macOS, Win32/Go on Windows. The 3.1.0 native package contains no Node runtime or HTML interface. Existing TokenX device/session identities remain stable during upgrades. Read FEATURE_UPDATES.md and docs/releases/native-3.1.0.md for current parity, validation and server-rollout status.
 
 ## NEVER kill a running TokenX or Kobashi process
 
@@ -31,6 +31,7 @@ Editing files, building, and verifying logic against a copy are all fine — non
 - `18922` — TokenX interface and control API
 - `18923` — Claude gateway
 - `18924` — Grok gateway
+- `18925` — Antigravity gateway, with an isolated TokenX-managed profile
 
 The Codex provider is written at startup and restored on exit. A port showing as busy is normal operation, not a stale process to clean up.
 
@@ -71,6 +72,6 @@ npm run build:win     # Go + embedded native credential helper; single Windows x
 
 Version comes from `package.json` only. `cmd/build` copies approved client sources to a unique temporary workspace outside OneDrive, sets the version through Go linker flags and verifies that the source snapshot did not change during the build. Go 1.26 and Xcode command-line tools are required for macOS. Target requirements are macOS 12+ and Windows 10/11 x64. Old Node/pkg helpers are retained for historic builds only.
 
-The default Mac build produces `TokenX-macOS-arm64.zip` and `TokenX-macOS-x64.zip`. Explicit `-arch universal` retains `TokenX.zip` compatibility with the current signed update feed without changing the backend. `-output` may put finished artifacts outside OneDrive. Compiler output, the unpacked app and extraction checks stay outside OneDrive and are removed after success or failure. `TOKENX_BUILD_TMPDIR` selects local scratch and may not point into the repository or OneDrive. Source changes during a build block publication rather than overwriting edits.
+The default Mac build produces `TokenX-macOS-arm64.zip`. Explicit `-arch amd64` and `-arch universal` remain for compatibility; the latter retains `TokenX.zip` compatibility with the current signed update feed without changing the backend. `-output` may put finished artifacts outside OneDrive. Compiler output, the unpacked app and extraction checks stay outside OneDrive and are removed after success or failure. `TOKENX_BUILD_TMPDIR` selects local scratch and may not point into the repository or OneDrive. Source changes during a build block publication rather than overwriting edits.
 
 The ZIP must pass the updater's archive validation and a real extraction check: 755 permissions for wrapper, both runtimes and device helper; expected CPU architectures; valid complete bundle signature. Existing legacy `dist/TokenX.app` is not automatically deleted or used as a build target. Archive it only after the user has a verified replacement. Extract installation ZIPs outside the checkout: `open -a TokenX` can select a same-ID build copy instead of the installed app.

@@ -1,5 +1,10 @@
 # Native TokenX client
 
+The current 3.1.0 catch-up is documented in
+[native-3.1.0](../releases/native-3.1.0.md). It adds Kobashi's fourth Antigravity
+service and December 7 fixes while preserving the TokenX-specific behavior below.
+The older candidate hashes in this document remain historical 3.0.0 evidence.
+
 The 3.0.0 source uses the shared Go bridge from Kobashi 3.0.0 (`500c27e`, release ledger `d323696`), a Cocoa/Swift macOS interface and a Win32/Go Windows interface. TokenX authentication, service permissions, quotas, telemetry, inbox and signed updates remain TokenX-specific. The existing Worker, D1 schema, Tencent relay and activation-code protocols are unchanged by this migration.
 
 **Source/build status:** the later December 7 Claude/Grok upgrade audit added

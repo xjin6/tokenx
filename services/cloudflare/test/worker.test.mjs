@@ -50,7 +50,7 @@ test('administrator authentication, encrypted code retrieval, secret redaction a
 
 const codexOnly = {codex:true,claude:false}, claudeOnly = {codex:false,claude:true};
 const allServices = {codex:true,claude:true}, noServices = {codex:false,claude:false};
-const adminServices = services => ({...services,grok:false});
+const adminServices = services => ({grok:false,antigravity:false,...services});
 
 async function serviceGrant(app, dev, issued, options = {}) {
   await app.resetRate(issued.id);
@@ -171,7 +171,7 @@ test('an upstream token arriving after both services were turned off is withheld
 test('Grok uses negotiated v2 grants while a v1 client sees its original two services',async t=>{
   const app=setup(t),dev=await device(),onlyGrok={codex:false,claude:false,grok:true};
   const issued=(await app.call('/admin/api/licenses',{note:'Grok',services:onlyGrok},true)).body.codes[0];
-  assert.deepEqual(issued.services,onlyGrok);
+  assert.deepEqual(issued.services,adminServices(onlyGrok));
   const old=(await serviceGrant(app,dev,issued)).body;
   assert.equal(old.serviceProtocol,1);assert.deepEqual(old.services,noServices);
   assert.equal(old.copilotToken,null);assert.equal(app.upstreamCalls,0);
@@ -192,13 +192,13 @@ test('an older Admin edit preserves Grok and code replacement inherits all three
   const app=setup(t),all={codex:true,claude:true,grok:true};
   const issued=(await app.call('/admin/api/licenses',{note:'Three services',services:all},true)).body.codes[0];
   const changed=await editServices(app,issued.id,claudeOnly,0);
-  assert.equal(changed.status,200);assert.deepEqual(changed.body.services,{...claudeOnly,grok:true});
+  assert.equal(changed.status,200);assert.deepEqual(changed.body.services,adminServices({...claudeOnly,grok:true}));
   const retry=await editServices(app,issued.id,claudeOnly,0);
   assert.equal(retry.body.changed,false);assert.equal(retry.body.servicesVersion,1);
   const replacement=await app.call('/admin/api/licenses/'+issued.id+'/replace',{},true);
-  assert.deepEqual(replacement.body.services,{...claudeOnly,grok:true});
+  assert.deepEqual(replacement.body.services,adminServices({...claudeOnly,grok:true}));
   const full=await editServices(app,replacement.body.id,{...noServices,grok:false},0);
-  assert.equal(full.status,200);assert.deepEqual(full.body.services,{...noServices,grok:false});
+  assert.equal(full.status,200);assert.deepEqual(full.body.services,adminServices(noServices));
 });
 
 test('a Grok grant revoked while its upstream credential is minted returns only metadata',async t=>{
@@ -224,6 +224,75 @@ test('Grok migration adds a disabled service without rewriting the existing mask
   assert.equal(grok_enabled,0);assert.deepEqual(after,before);
   assert.throws(()=>db.prepare("UPDATE licenses SET grok_enabled=2 WHERE id='old'").run(),/CHECK/);
   assert.throws(()=>db.prepare("UPDATE licenses SET service_mask=4 WHERE id='old'").run(),/CHECK/);
+});
+
+test('Antigravity is a v3 grant; old clients retain their original shapes and cannot request it',async t=>{
+  const app=setup(t),dev=await device(),onlyAntigravity={codex:false,claude:false,grok:false,antigravity:true};
+  const issued=(await app.call('/admin/api/licenses',{note:'Antigravity',services:onlyAntigravity},true)).body.codes[0];
+  assert.deepEqual(issued.services,onlyAntigravity);assert.equal(issued.serviceProtocol,3);
+  for(const protocol of [1,2]){
+    const old=(await serviceGrant(app,dev,issued,{serviceProtocol:protocol})).body;
+    assert.equal(old.serviceProtocol,protocol);assert.equal(old.copilotToken,null);
+    assert.equal(Object.hasOwn(old.services,'antigravity'),false);assert.equal(Object.keys(old.services).length,protocol+1);
+    assert.equal((await serviceReport(app,dev,old,{service:'antigravity',serviceProtocol:protocol})).status,400);
+    assert.equal((await serviceReport(app,dev,old,{service:'antigravity',serviceProtocol:3})).status,400);
+    assert.equal((await serviceReport(app,dev,old,{event:'start'})).status,403);
+  }
+  const fresh=(await serviceGrant(app,dev,issued,{serviceProtocol:3})).body;
+  assert.equal(fresh.copilotToken,'temporary-test-token');assert.deepEqual(fresh.services,onlyAntigravity);
+  assert.equal((await serviceReport(app,dev,fresh,{service:'antigravity',serviceProtocol:3,model:'gemini-4-neon'})).status,200);
+  assert.equal((await serviceReport(app,dev,fresh,{service:'grok',serviceProtocol:3})).status,403);
+  assert.equal((await serviceGrant(app,dev,issued,{legacy:true})).status,426);
+});
+
+test('Antigravity grants survive old Admin edits and replacement while stale conflicting edits are rejected',async t=>{
+  const app=setup(t),services={codex:true,claude:true,grok:true,antigravity:true};
+  const issued=(await app.call('/admin/api/licenses',{note:'Four services',services},true)).body.codes[0];
+  const changed=await editServices(app,issued.id,{codex:false,claude:true,grok:false},0);
+  assert.equal(changed.status,200);assert.deepEqual(changed.body.services,{codex:false,claude:true,grok:false,antigravity:true});
+  const denied=await editServices(app,issued.id,{...services,antigravity:false},0);
+  assert.equal(denied.status,409);assert.equal(denied.body.error,'services_changed');assert.equal(denied.body.services.antigravity,true);
+  const replacement=await app.call('/admin/api/licenses/'+issued.id+'/replace',{},true);
+  assert.deepEqual(replacement.body.services,changed.body.services);
+  const list=(await app.call('/admin/api/licenses',undefined,true)).body.licenses;
+  assert.equal(list.find(r=>r.id===replacement.body.id).services.antigravity,true);
+  assert.equal(list.find(r=>r.id===replacement.body.id).antigravity_enabled,undefined,'internal flags stay behind the service snapshot');
+});
+
+test('Gemini inference and hosted search share one Antigravity quota and revocation boundary',async t=>{
+  const app=setup(t),dev=await device(),services={codex:false,claude:false,grok:false,antigravity:true};
+  const issued=(await app.call('/admin/api/licenses',{note:'Gemini credits',services,quotaMode:'credits',creditLimit:1000},true)).body.codes[0];
+  const grant=(await serviceGrant(app,dev,issued,{serviceProtocol:3})).body;
+  for(const model of ['gemini-4-neon','gpt-6-sol']){
+    const preflight=await serviceReport(app,dev,grant,{service:'antigravity',serviceProtocol:3,model});
+    assert.equal(preflight.status,200);assert.equal(preflight.body.quota.usedCredits,0);
+  }
+  assert.equal((await serviceReport(app,dev,grant,{service:'antigravity',serviceProtocol:3,model:'unknown-model'})).body.error,'model_pricing_unavailable');
+  const batchId=crypto.randomUUID(),message=JSON.stringify({domain:'tokenx-ai-credits-v1',session:grant.session,batchId,records:[
+    {model:'gemini-4-neon',inputTokens:100000,outputTokens:1000,cachedInputTokens:10000,cacheWriteTokens:0,completedAt:Math.floor(Date.now()/1000)},
+    {model:'gpt-6-sol',inputTokens:1000,outputTokens:100,cachedInputTokens:0,cacheWriteTokens:0,completedAt:Math.floor(Date.now()/1000)},
+  ]});
+  const body={message,signature:await dev.sign(message)};
+  const reported=await app.call('/v1/credits',body);
+  assert.equal(reported.status,200);assert.equal(reported.body.quota.usedCredits,28.95);assert.equal(reported.body.quota.remainingCredits,971.05);
+  const replay=await app.call('/v1/credits',body);assert.equal(replay.body.quota.usedCredits,28.95);
+  assert.equal((await editServices(app,issued.id,{...services,antigravity:false},0)).status,200);
+  const denied=await serviceReport(app,dev,grant,{service:'antigravity',serviceProtocol:3,model:'gemini-4-neon'});
+  assert.equal(denied.status,403);assert.equal(denied.body.services.antigravity,false);assert.equal(denied.body.servicesVersion,1);
+  const renewed=(await serviceGrant(app,dev,issued,{serviceProtocol:3,session:grant.session})).body;
+  assert.equal(renewed.copilotToken,null);assert.equal(renewed.quota.usedCredits,28.95);
+});
+
+test('Antigravity migration starts disabled and preserves every existing license field',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const dir=new URL('../migrations/',import.meta.url),target='0026_antigravity_service.sql';
+  for(const file of readdirSync(dir).filter(f=>f.endsWith('.sql')&&f<target).sort())db.exec(readFileSync(new URL(file,dir),'utf8'));
+  db.prepare("INSERT INTO licenses(id,code_digest,prefix,note,source_id,created_at,status,service_mask,grok_enabled,services_version,daily_limit_seconds) VALUES('old','old','old','Existing','default',10,'disabled',3,1,7,7200)").run();
+  const before={...db.prepare("SELECT * FROM licenses WHERE id='old'").get()};
+  db.exec(readFileSync(new URL(target,dir),'utf8'));
+  const {antigravity_enabled,...after}=db.prepare("SELECT * FROM licenses WHERE id='old'").get();
+  assert.equal(antigravity_enabled,0);assert.deepEqual(after,before);
+  assert.throws(()=>db.prepare("UPDATE licenses SET antigravity_enabled=2 WHERE id='old'").run(),/CHECK/);
 });
 
 test('a signed model preflight rechecks an admin service change during upstream verification',async t=>{

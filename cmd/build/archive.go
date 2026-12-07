@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // TokenX's signed-update contract deliberately rejects archive content outside
@@ -41,6 +42,16 @@ func archiveMac(app, destination string) error {
 			return e
 		}
 		header.Name = filepath.ToSlash(rel)
+		// Windows file modes cannot express executable bits. The bundle's
+		// executable directories have a fixed contract on both build hosts.
+		mode := os.FileMode(0644)
+		if info.IsDir() || strings.Contains(header.Name, "/MacOS/") || strings.Contains(header.Name, "/Resources/bin/") {
+			mode = 0755
+		}
+		if info.IsDir() {
+			mode |= os.ModeDir
+		}
+		header.SetMode(mode)
 		if info.IsDir() {
 			header.Name += "/"
 			header.Method = zip.Store

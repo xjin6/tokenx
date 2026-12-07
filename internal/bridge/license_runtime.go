@@ -37,10 +37,15 @@ func (a *App) readLicensePreferences() (session, error) {
 func (a *App) saveLicensePreferences() error {
 	s := a.snapshot()
 	return writeJSON(a.path("session.json"), object{"version": 1, "codexEnabled": s.Codex,
-		"claudeEnabled": s.Claude, "grokEnabled": s.Grok, "grokRevision": s.GrokRevision})
+		"claudeEnabled": s.Claude, "grokEnabled": s.Grok, "grokRevision": s.GrokRevision, "antigravityEnabled": s.Antigravity})
 }
 
 func (a *App) initializeLicense(saved session) {
+	if !saved.Antigravity {
+		if err := a.restoreAntigravity(); err != nil {
+			a.report(err)
+		}
+	}
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 	restored, err := a.license.LoadSessionLocal(ctx)
 	cancel()
@@ -77,7 +82,7 @@ func (a *App) initializeLicense(saved session) {
 }
 func (a *App) anyLicensedService() bool {
 	s := a.snapshot()
-	return a.license.HasSession() && (s.Codex && a.license.Allows("codex") || s.Claude && a.license.Allows("claude") || s.Grok && a.license.Allows("grok"))
+	return a.license.HasSession() && (s.Codex && a.license.Allows("codex") || s.Claude && a.license.Allows("claude") || s.Grok && a.license.Allows("grok") || s.Antigravity && a.license.Allows("antigravity"))
 }
 func (a *App) prepareSelectedServices() {
 	s := a.snapshot()
@@ -96,6 +101,11 @@ func (a *App) prepareSelectedServices() {
 			a.report(err)
 		}
 	}
+	if s.Antigravity {
+		if err := a.injectAntigravity(a.ctx); err != nil {
+			a.report(err)
+		}
+	}
 	a.startWatcher()
 	a.mu.Lock()
 	a.preparedLicenseScope = s.Token
@@ -110,7 +120,7 @@ func (a *App) activateLicense(ctx context.Context, code string) (object, error) 
 		return nil, err
 	}
 	a.mu.Lock()
-	a.state.Codex, a.state.Claude, a.state.Grok = a.license.Allows("codex"), false, false
+	a.state.Codex, a.state.Claude, a.state.Grok, a.state.Antigravity = a.license.Allows("codex"), false, false, false
 	a.state.GrokRevision = rand.Text()
 	a.mu.Unlock()
 	a.syncLicenseState()
@@ -151,6 +161,7 @@ func (a *App) syncLicenseState() {
 		a.resetImagesLocked()
 		a.resetServiceLocked("claude")
 		a.resetServiceLocked("grok")
+		a.resetServiceLocked("antigravity")
 	}
 	if policyKnown && !a.license.Allows("codex") {
 		a.state.Codex = false
@@ -170,10 +181,21 @@ func (a *App) syncLicenseState() {
 			a.resetServiceLocked("grok")
 		}
 	}
-	live := a.state
+	if policyKnown && !a.license.Allows("antigravity") {
+		a.state.Antigravity = false
+		if old.Antigravity {
+			a.resetServiceLocked("antigravity")
+		}
+	}
+	live, passive := a.state, a.passiveSession
 	a.mu.Unlock()
 	if changed {
 		a.models.setAccount(scope)
+	}
+	if passive {
+		// A standalone gateway reloads the desktop-owned selection; it must
+		// never rewrite that file or restore another process's client profiles.
+		return
 	}
 	// This routine is called on the serialized lifecycle queue.
 	if old.Codex && !live.Codex {
@@ -186,7 +208,12 @@ func (a *App) syncLicenseState() {
 			a.report(err)
 		}
 	}
-	if old.Codex != live.Codex || old.Claude != live.Claude || old.Grok != live.Grok {
+	if old.Antigravity && !live.Antigravity {
+		if err := a.restoreAntigravity(); err != nil {
+			a.report(err)
+		}
+	}
+	if old.Codex != live.Codex || old.Claude != live.Claude || old.Grok != live.Grok || old.Antigravity != live.Antigravity {
 		_ = a.saveLicensePreferences()
 	}
 }
@@ -234,20 +261,25 @@ func (a *App) licenseStatus() object {
 	delete(status, "modelCatalogScope")
 	a.mu.RLock()
 	s, ready, errText, effort := a.state, a.stateReady, a.lastError, a.lastEffort
+	appearance := a.appearance
 	a.mu.RUnlock()
+	status["appearance"] = appearance
 	status["ready"], status["initializing"] = ready, !ready
 	status["connected"] = a.license.HasSession()
 	status["verified"] = a.license.Authorized()
 	status["codexEnabled"], status["claudeEnabled"], status["grokEnabled"] = s.Codex, s.Claude, s.Grok
+	status["antigravityEnabled"] = s.Antigravity
 	status["effectiveActive"] = s.Codex && a.license.Allows("codex") && a.license.Authorized()
 	status["claudeEffectiveActive"] = s.Claude && a.license.Allows("claude") && a.license.Authorized()
 	status["grokEffectiveActive"] = s.Grok && a.license.Allows("grok") && a.license.Authorized()
+	status["antigravityEffectiveActive"] = s.Antigravity && a.license.Allows("antigravity") && a.license.Authorized()
 	status["version"], status["releaseDate"] = a.options.Version, a.options.ReleaseDate
 	if str(status["authError"]) == "" && errText != "" {
 		status["authError"] = errText
 	}
 	status["proxyPort"], status["lastEffort"] = a.options.Ports.Codex, effort
 	status["desktopLaunchSupported"], status["claudeDesktopLaunchSupported"], status["grokDesktopLaunchSupported"] = true, true, grokDesktopSupported()
+	status["antigravityDesktopLaunchSupported"] = true
 	status["codexModels"] = a.models.status()
 	if a.options.Inbox != nil {
 		status["inbox"] = a.options.Inbox.Status()
@@ -320,7 +352,7 @@ func (a *App) licensedHandler(service string, next http.HandlerFunc) http.Handle
 					return
 				case <-ticker.C:
 					s := a.snapshot()
-					selected := map[string]bool{"codex": s.Codex, "claude": s.Claude, "grok": s.Grok}[service]
+					selected := map[string]bool{"codex": s.Codex, "claude": s.Claude, "grok": s.Grok, "antigravity": s.Antigravity}[service]
 					mode := str(nested(a.license.Snapshot(), "quota", "mode"))
 					if !selected || !a.license.HasSession() || !a.license.Allows(service) || a.license.Generation() != gen || a.license.Scope() != scope || (mode == "time" && !a.license.Authorized()) {
 						cancel()
@@ -338,7 +370,7 @@ func withLicensedService(ctx context.Context, service string) context.Context {
 func (a *App) licensedToken(ctx context.Context) (string, error) {
 	service, _ := ctx.Value(licensedServiceContext{}).(string)
 	if service == "" {
-		for _, name := range []string{"codex", "claude", "grok"} {
+		for _, name := range []string{"codex", "claude", "grok", "antigravity"} {
 			if a.license.Allows(name) {
 				service = name
 				break

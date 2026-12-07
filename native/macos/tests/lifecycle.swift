@@ -10,7 +10,7 @@ final class Subject:AppDelegate {
 }
 let subject=Subject();subject.setUpMainMenu();subject.setUpStatusItem()
 check(subject.createWindow(),"Native TokenX assets load")
-check(subject.window.contentView?.bounds.size==NSSize(width:400,height:576),"TokenX preserves original content size")
+check(subject.window.contentView?.bounds.size==NSSize(width:400,height:622),"TokenX extends original compact content by one service row")
 check(!subject.window.styleMask.contains(.resizable),"Native window keeps fixed layout")
 check(subject.statusItem?.button?.image?.isTemplate==true && subject.statusItem?.button?.accessibilityLabel()=="TokenX","Menu bar uses adaptive TokenX brand")
 let bundle:[String:Any]=["TokenXVersion":"3.0.0","CFBundleShortVersionString":"3.0.0","CFBundleVersion":"3.0.0"]
@@ -20,7 +20,7 @@ check(about[.applicationVersion] as? String=="3.0.0" && about[.version] as? Stri
 subject.startupState = .ready;subject.currentView="connected"
 subject.status=["connected":true,"verified":true,"services":["codex":true,"claude":true,"grok":false],"codexEnabled":true,"effectiveActive":true,"claudeEnabled":false,"grokEnabled":false]
 subject.render()
-check(subject.statusBridgeItems.count==3 && subject.statusBridgeItems.values.allSatisfy{!$0.isHidden},"Status menu fixes three service rows")
+check(subject.statusBridgeItems.count==4 && subject.statusBridgeItems.values.allSatisfy{!$0.isHidden},"Status menu fixes four service rows")
 check(subject.statusBridgeItems["codexEnabled"]?.isEnabled==true && subject.statusBridgeItems["claudeEnabled"]?.isEnabled==true && subject.statusBridgeItems["grokEnabled"]?.isEnabled==false,"Menu respects activation service access")
 check(subject.statusBridgeArtwork.values.allSatisfy{$0.active.isTemplate && $0.inactive.isTemplate},"All service menu artwork is adaptive")
 check((subject.statusBridgeItems["codexEnabled"]?.attributedTitle?.attribute(.foregroundColor,at:0,effectiveRange:nil) as? NSColor)==NSColor.labelColor,"Active service uses normal menu color")

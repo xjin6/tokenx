@@ -1,7 +1,7 @@
 {
   "name": "tokenx",
-  "version": "3.0.0",
-  "description": "Unlimited tokens. The latest OpenAI models. All in Codex.",
+  "version": "3.1.0",
+  "description": "Native licensed bridge for Codex, Claude Code, Grok and Antigravity.",
   "license": "SEE LICENSE IN LICENSE",
   "main": "index.js",
   "bin": "index.js",
@@ -13,7 +13,7 @@
     "test:mac": "go run ./cmd/build -test-mac",
     "test:mac:smoke": "go run ./cmd/build -test-mac -smoke",
     "start": "go run ./cmd/tokenx --no-open",
-    "build:mac": "go run ./cmd/build -target darwin",
+    "build:mac": "go run ./cmd/build -target darwin -arch arm64",
     "build:win": "go run ./cmd/build -target windows",
     "test:device": "node scripts/device-key-check.js",
     "build:device": "node scripts/build-device-helper.js",

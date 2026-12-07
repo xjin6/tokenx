@@ -56,7 +56,7 @@ func visualOver(dst, src color.NRGBA) color.NRGBA {
 }
 
 func dashboardBackground(dark bool) *image.NRGBA {
-	const width, height = 400, 576
+	const width, height = 400, dashboardHeight
 	theme := dashboardTheme(dark)
 	layers := []struct {
 		x, y, stop, alpha float64
@@ -128,7 +128,7 @@ func dashboardPanelTop(index int, usage bool) float64 {
 	return 139 + 46*float64(index)
 }
 func dashboardFooter(view string, usage bool) (host, canvas visualRect) {
-	return visualRect{32, 480, 336, 80}, visualRect{32, 496, 336, 64}
+	return visualRect{32, 526, 336, 80}, visualRect{32, 542, 336, 64}
 }
 func dashboardPulse(seconds float64) float64 {
 	t := math.Mod(seconds, 2)

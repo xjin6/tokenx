@@ -207,7 +207,7 @@ func (a *App) injectCodex() error {
 			source = []byte(restoreConfig(string(source), "", a.path("codex-model-catalog.json")))
 		}
 	}
-	args := []string{"--image-mcp", "--home", a.options.Home, "--port-offset", fmt.Sprint(a.options.Ports.Codex - 18921)}
+	args := []string{"--image-mcp", "--home", a.options.Home, "--port-offset", fmt.Sprint(a.options.Ports.Codex - 18921), "--bridge-pid", fmt.Sprint(os.Getpid())}
 	var aliases []string
 	if a.license != nil {
 		aliases = stringsOf(nested(a.license.Snapshot(), "grant", "codexProviderIds"))

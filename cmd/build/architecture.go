@@ -24,8 +24,7 @@ const (
 func releasePlans(target, architecture string) ([]releasePlan, error) {
 	if target == "darwin" && architecture == "" {
 		arm, _ := planRelease(target, "arm64")
-		intel, _ := planRelease(target, "amd64")
-		return []releasePlan{arm, intel}, nil
+		return []releasePlan{arm}, nil
 	}
 	p, err := planRelease(target, architecture)
 	if err != nil {
@@ -52,7 +51,7 @@ func planRelease(target, architecture string) (releasePlan, error) {
 		case "universal":
 			p.Architectures, p.Filename = []string{"arm64", "amd64"}, legacyUniversalZIP
 		default:
-			return p, errors.New("macOS -arch must be arm64 or amd64; omit it to build both ZIPs")
+			return p, errors.New("macOS -arch must be arm64, amd64 or universal; the default release is Apple Silicon")
 		}
 	default:
 		return p, errors.New("target must be windows or darwin")

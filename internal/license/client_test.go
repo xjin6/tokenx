@@ -89,6 +89,7 @@ type serviceFixture struct {
 	used, limit        float64
 	services           map[string]any
 	serviceVersion     int
+	serviceProtocol    int
 	token, scope       string
 	requests           []string
 	challenge          map[string]string
@@ -101,7 +102,7 @@ type serviceFixture struct {
 }
 
 func fixture(t *testing.T) *serviceFixture {
-	f := &serviceFixture{t: t, now: time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC), mode: "none", limit: 100, token: "temporary-copilot", scope: strings.Repeat("a", 43), services: map[string]any{"codex": true, "claude": true, "grok": false}, challenge: map[string]string{}, sequence: map[string]int{}, batches: map[string]string{}}
+	f := &serviceFixture{t: t, now: time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC), mode: "none", limit: 100, token: "temporary-copilot", scope: strings.Repeat("a", 43), serviceProtocol: 3, services: map[string]any{"codex": true, "claude": true, "grok": false, "antigravity": false}, challenge: map[string]string{}, sequence: map[string]int{}, batches: map[string]string{}}
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.server.Close)
 	return f
@@ -125,7 +126,14 @@ func (f *serviceFixture) snapshot() map[string]any {
 		u["limitSeconds"] = 120
 		u["remainingSeconds"] = 120
 	}
-	return map[string]any{"ok": true, "serverTime": now, "quota": q, "usage": u, "usageLeaseExpiresAt": now + 60, "reportAfter": 50, "serviceProtocol": 2, "servicesVersion": f.serviceVersion, "services": f.services, "licenseExpiresAt": now + 86400}
+	services := clone(f.services)
+	if f.serviceProtocol < 3 {
+		delete(services, "antigravity")
+	}
+	if f.serviceProtocol < 2 {
+		delete(services, "grok")
+	}
+	return map[string]any{"ok": true, "serverTime": now, "quota": q, "usage": u, "usageLeaseExpiresAt": now + 60, "reportAfter": 50, "serviceProtocol": f.serviceProtocol, "servicesVersion": f.serviceVersion, "services": services, "licenseExpiresAt": now + 86400}
 }
 func (f *serviceFixture) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
@@ -141,11 +149,15 @@ func (f *serviceFixture) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	reject := func(code string, status int) {
 		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": code, "services": f.services, "servicesVersion": f.serviceVersion, "serviceProtocol": 2})
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": code, "services": out["services"], "servicesVersion": f.serviceVersion, "serviceProtocol": f.serviceProtocol})
 	}
 	switch r.URL.Path {
 	case "/v1/challenge":
-		if num(b["usageProtocol"]) != 2 || num(b["creditQuotaProtocol"]) != 2 || num(b["serviceProtocol"]) != 2 {
+		if num(b["serviceProtocol"]) > float64(f.serviceProtocol) {
+			reject("invalid_request", 400)
+			return
+		}
+		if num(b["usageProtocol"]) != 2 || num(b["creditQuotaProtocol"]) != 2 || num(b["serviceProtocol"]) != float64(f.serviceProtocol) {
 			f.t.Errorf("wrong negotiation: %v", b)
 		}
 		if b["purpose"] == "renew" && f.rejectRenew != "" {
@@ -154,7 +166,7 @@ func (f *serviceFixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		f.public = obj(b["publicKey"])
 		id := uuid()
-		proof := map[string]any{"domain": "tokenx-device-proof-v1", "purpose": b["purpose"], "id": id, "publicKey": f.public, "serviceProtocol": 2}
+		proof := map[string]any{"domain": "tokenx-device-proof-v1", "purpose": b["purpose"], "id": id, "publicKey": f.public, "serviceProtocol": f.serviceProtocol}
 		p, _ := json.Marshal(proof)
 		f.challenge[id] = string(p)
 		_ = json.NewEncoder(w).Encode(map[string]any{"challengeId": id, "message": string(p)})
@@ -312,6 +324,82 @@ func TestActivationProtocolDeviceRestoreAndScope(t *testing.T) {
 	data, e := os.ReadFile(filepath.Join(home, ".tokenx", "session.json"))
 	if e == nil && strings.Contains(string(data), "temporary-copilot") {
 		t.Fatal("bearer persisted")
+	}
+}
+
+func TestAntigravityGrantRequiresProtocolThreeAndPreservesLegacyFallback(t *testing.T) {
+	for _, protocol := range []int{1, 2, 3} {
+		t.Run(string(rune('0'+protocol)), func(t *testing.T) {
+			f := fixture(t)
+			f.serviceProtocol = protocol
+			f.services["antigravity"] = true
+			d := &memoryDevice{}
+			c := f.client(t, d, t.TempDir())
+			activate(t, c)
+			if c.Allows("antigravity") != (protocol == 3) {
+				t.Fatal(c.Snapshot())
+			}
+			if num(c.Snapshot()["serviceProtocol"]) != float64(protocol) {
+				t.Fatal(c.Snapshot())
+			}
+			if protocol < 3 {
+				if e := c.BeforeInference(context.Background(), "gemini-4-neon", "antigravity"); Code(e) != "service_not_enabled" {
+					t.Fatal(e)
+				}
+				f.mu.Lock()
+				f.serviceProtocol = 3
+				f.mu.Unlock()
+				if e := c.Renew(context.Background(), true); e != nil {
+					t.Fatal(e)
+				}
+			}
+			if !c.Allows("antigravity") {
+				t.Fatal("v3 upgrade did not learn independent grant")
+			}
+			if e := c.BeforeInference(context.Background(), "gemini-4-neon", "antigravity"); e != nil {
+				t.Fatal(e)
+			}
+			f.mu.Lock()
+			f.services["antigravity"] = false
+			f.serviceVersion++
+			f.mu.Unlock()
+			if e := c.BeforeInference(context.Background(), "gemini-4-neon", "antigravity"); Code(e) != "service_not_enabled" {
+				t.Fatal(e)
+			}
+			if c.Allows("antigravity") || !c.Allows("codex") {
+				t.Fatal(c.Snapshot())
+			}
+		})
+	}
+}
+
+func TestSavedProtocolThreeDoesNotDowngradeToOldServer(t *testing.T) {
+	f := fixture(t)
+	c := f.client(t, &memoryDevice{}, t.TempDir())
+	activate(t, c)
+	f.mu.Lock()
+	f.serviceProtocol = 2
+	before := len(f.requests)
+	f.mu.Unlock()
+	if e := c.Renew(context.Background(), true); Code(e) != "invalid_request" {
+		t.Fatal(e)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.requests)-before != 1 {
+		t.Fatal("saved v3 policy silently downgraded", f.requests[before:])
+	}
+}
+
+func TestProtocolThreeRejectsMissingOrAmbiguousAntigravityGrants(t *testing.T) {
+	for _, services := range []map[string]any{
+		{"codex": true, "claude": false, "grok": false},
+		{"codex": true, "claude": false, "grok": false, "antigravity": "true"},
+		{"codex": true, "claude": false, "grok": false, "antigravity": true, "other": true},
+	} {
+		if _, _, _, e := parseServices(map[string]any{"serviceProtocol": 3, "servicesVersion": 0, "services": services}, true); Code(e) != "invalid_service_policy" {
+			t.Fatal(e, services)
+		}
 	}
 }
 func TestTimeLeaseUsesMonotonicSnapshotAndStops(t *testing.T) {

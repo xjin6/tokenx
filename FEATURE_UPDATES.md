@@ -1,5 +1,15 @@
 # TokenX 功能更新
 
+## 2026-12-07 · 3.1.0 四服务原生对齐
+
+- **基准**：逐项对齐 Kobashi 3.1.0，源码 `be08fc1`（发布代码 `308bba1`），以上一同步点 `500c27e` 为三方合并基线。Codex、Claude、Grok 的既有模型目录、窗口/effort、启动顺序、流式协议、配置恢复和 TokenX 专属升级修复继续保留。
+- **Antigravity（KB-014）**：移植完整独立托管 profile、动态 Gemini 目录、默认 GenAI 与显式 Chat 兼容、工具名双向别名、根对象 schema 修复、工具图片/thought signature 往返、带引用的 hosted Web Search、两个平台的 Desktop 启动与窗口复用。默认个人 Google profile 不被接管，模型档位来自上游。
+- **退出与诊断（KB-004/012）**：图片 MCP 绑定当前 bridge PID，主进程退出后自行取消等待和在途请求；语义 ownership 标记兼容被 TOML formatter 移除注释的精确旧配置。Windows GUI 的无效 stderr 不再阻止私有日志落盘。
+- **原生 UI（KB-009/013）**：保留 TokenX 非原生参考的紧凑共用卡片、字体/色彩/间距和激活/额度/消息/更新入口，增加第四行 Antigravity，内容区由 400×576 扩为 400×622。同步 Cocoa 与 Win32；移植 Windows 文字重绘、主题缓存、DPI 图标和四项托盘控制，状态菜单使用空心 Codex 专用图标与 Grok 光学尺寸。TokenX 品牌素材继续独立。
+- **授权与账单**：新增 service protocol 3、独立 Antigravity grant 和迁移 0026。旧码默认关闭，旧 Admin 省略字段保留权限；旧客户端仍使用 v1/v2 原有形状。原生主请求与搜索 helper 统一经过 TokenX 授权、限额及实际模型计量。Google Gemini 费率来自当前 GitHub 官方价目表，保留 vendor 隔离和未知价格保护。
+- **构建**：默认交付 Apple Silicon 与 Windows x64；Intel/Universal 的显式构建入口仅保留现有更新器兼容用途。本次两个新包使用相同源码提交，由平台原生工具链构建；不把旧 Universal 包发布为这次 ARM 包。
+- **发布边界**：当前工作区的 Cloudflare 源仍不含线上 Record/limited-admin 扩展。四服务后台与迁移已在本地实现和联测；生产启用需要选择性合并到生产源并迁移，不可从此工作区整体覆盖。详细成品及验证状态见 `docs/releases/native-3.1.0.md`。
+
 ## 2026-12-07 · Claude / Grok 原生升级复核（源码修复，尚未重打包）
 
 - **已包含的上游修复**：Claude 两处 effort 字段兼容、`behavesAs/maxEffort`、`xhigh/max`、首次启动前完整模型目录、1M 与实际输入预算；Grok 逐模型窗口/effort 更新、已确认窗口刷新、SSE 首包等，与 Kobashi 3.0.0 后续修复保持一致。

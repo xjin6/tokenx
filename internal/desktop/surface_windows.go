@@ -102,15 +102,22 @@ func (w *Window) rebuildSurface() {
 		return
 	}
 	if w.backdrop == nil || w.backdropDark != w.dark {
-		w.backdrop = dashboardBackground(w.dark)
+		index := 0
+		if w.dark {
+			index = 1
+		}
+		if w.backgrounds[index] == nil {
+			w.backgrounds[index] = dashboardBackground(w.dark)
+		}
+		w.backdrop = w.backgrounds[index]
 		w.backdropDark = w.dark
 	}
 	scale := float64(w.dpi) / 96
-	img := image.NewNRGBA(image.Rect(0, 0, 400*w.dpi/96, 576*w.dpi/96))
+	img := image.NewNRGBA(image.Rect(0, 0, 400*w.dpi/96, dashboardHeight*w.dpi/96))
 	theme := w.visualTheme()
 	for y := 0; y < img.Bounds().Dy(); y++ {
 		for x := 0; x < img.Bounds().Dx(); x++ {
-			bg := w.backdrop.NRGBAAt(min(399, int(float64(x)/scale)), min(575, int(float64(y)/scale)))
+			bg := w.backdrop.NRGBAAt(min(399, int(float64(x)/scale)), min(dashboardHeight-1, int(float64(y)/scale)))
 			if w.highContrast {
 				bg = visualNRGBA(w.palette.background, 1)
 			}
@@ -138,13 +145,13 @@ func (w *Window) rebuildSurface() {
 	offset := float64(w.pageOffset())
 	switch w.view {
 	case "connected":
-		round(visualRect{40, 122 + offset, 320, 298}, 12, theme.Panel, theme.PanelBorder)
-		round(visualRect{57, 280 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
-		round(visualRect{57, 374 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
+		round(visualRect{40, 122 + offset, 320, 344}, 12, theme.Panel, theme.PanelBorder)
+		round(visualRect{57, 326 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
+		round(visualRect{57, 420 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
 		button(idDisconnect)
-		for i, name := range []string{"codex", "claude", "grok"} {
-			id := []int{idCodex, idClaude, idGrok}[i]
-			openID := []int{idOpenCodex, idOpenClaude, idOpenGrok}[i]
+		for i, name := range []string{"codex", "claude", "grok", "antigravity"} {
+			id := []int{idCodex, idClaude, idGrok, idAntigravity}[i]
+			openID := []int{idOpenCodex, idOpenClaude, idOpenGrok, idOpenAntigravity}[i]
 			icon := w.visualBounds(openID)
 			hover := w.hoverAmount(openID)
 			if proc("IsWindowEnabled", w.control(openID)) == 0 || !serviceSelected(w.status, name) {
@@ -167,7 +174,7 @@ func (w *Window) rebuildSurface() {
 				round(icon, 8, theme.Tile, edge)
 			})
 			on := serviceSelected(w.status, name)
-			amount := w.toggleAmount(map[string]int{"claude": 0, "codex": 1, "grok": 2}[name], on)
+			amount := w.toggleAmount(map[string]int{"claude": 0, "codex": 1, "grok": 2, "antigravity": 3}[name], on)
 			track := w.visualBounds(id)
 			opacity = 1
 			if !serviceAllowed(w.status, name) {
@@ -186,10 +193,10 @@ func (w *Window) rebuildSurface() {
 			})
 		}
 		if _, _, ok := w.usage(); ok {
-			round(visualRect{57, 345 + offset, 286, 5}, 3, visualColor{theme.Toggle, 1}, visualColor{})
+			round(visualRect{57, 391 + offset, 286, 5}, 3, visualColor{theme.Toggle, 1}, visualColor{})
 			width := w.usageFill() * 286
 			if width > 0 {
-				fill := visualRect{57, 345 + offset, width, 5}
+				fill := visualRect{57, 391 + offset, width, 5}
 				first, last := theme.Accent, theme.Secondary
 				if !anyServiceActive(w.status) {
 					first, last = 0x6e7681, theme.Muted
@@ -200,7 +207,7 @@ func (w *Window) rebuildSurface() {
 			}
 		}
 	case "idle", "token":
-		input := visualRect{60, 264.5 - float64(w.tokenErrorShift), 280, 39}
+		input := visualRect{60, 287.5 - float64(w.tokenErrorShift), 280, 39}
 		border := theme.CodeBorder
 		if proc("GetFocus") == w.control(idToken) {
 			border = theme.HoverBorder
@@ -214,7 +221,7 @@ func (w *Window) rebuildSurface() {
 		round(input, 10, theme.Code, border)
 		button(idLogin)
 		if w.tokenErrorHeight > 0 {
-			top := 313.5 - float64(w.tokenErrorShift)
+			top := 336.5 - float64(w.tokenErrorShift)
 			round(visualRect{60, top, 280, float64(w.tokenErrorHeight)}, 9, visualColor{theme.Danger, .08}, visualColor{theme.Danger, .3})
 			visualPaint(img, scale, visualRect{72, top + 11, 13, 13}, func(x, y float64) color.NRGBA {
 				cx, cy := 78.5, top+17.5
@@ -235,7 +242,7 @@ func (w *Window) rebuildSurface() {
 		}
 	}
 	if proc("SendMessageW", w.Handle, 0x129, 0, 0)&1 == 0 {
-		for _, id := range []int{idCodex, idClaude, idGrok, idOpenCodex, idOpenClaude, idOpenGrok} {
+		for _, id := range []int{idCodex, idClaude, idGrok, idAntigravity, idOpenCodex, idOpenClaude, idOpenGrok, idOpenAntigravity} {
 			if proc("GetFocus") != w.control(id) || proc("IsWindowEnabled", w.control(id)) == 0 {
 				continue
 			}
@@ -312,7 +319,7 @@ func (w *Window) visualMoving() bool {
 func (w *Window) paintDynamicSurface(img *image.NRGBA, scale float64, theme dashboardColors, usage bool) {
 	pageOffset := float64(w.pageOffset())
 	if w.view == "connected" {
-		for i, name := range []string{"codex", "claude", "grok"} {
+		for i, name := range []string{"codex", "claude", "grok", "antigravity"} {
 			dot := visualRect{101, dashboardPanelTop(i, usage) + pageOffset + 25.5, 6, 6}
 			alpha := w.pageOpacity()
 			rgb := theme.DotGray
@@ -329,12 +336,12 @@ func (w *Window) paintDynamicSurface(img *image.NRGBA, scale float64, theme dash
 		}
 	}
 	if w.view == "device" {
-		spinner := visualRect{32, 385 + pageOffset, 14, 14}
+		spinner := visualRect{32, 425 + pageOffset, 14, 14}
 		angle := math.Mod(w.phase/.7, 1) * 2 * math.Pi
 		visualPaint(img, scale, spinner, func(x, y float64) color.NRGBA {
-			d := math.Hypot(x-39, y-392-pageOffset)
+			d := math.Hypot(x-39, y-432-pageOffset)
 			cover := max(0, min(1, .5-math.Abs(d-6)*scale))
-			theta := math.Atan2(y-392-pageOffset, x-39) - angle
+			theta := math.Atan2(y-432-pageOffset, x-39) - angle
 			for theta < 0 {
 				theta += 2 * math.Pi
 			}

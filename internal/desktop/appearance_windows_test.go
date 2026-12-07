@@ -14,6 +14,10 @@ import (
 )
 
 func captureClient(t *testing.T, hwnd uintptr, width, height int) *image.NRGBA {
+	return captureWindowPixels(t, hwnd, width, height, true)
+}
+
+func captureWindowPixels(t *testing.T, hwnd uintptr, width, height int, print bool) *image.NRGBA {
 	t.Helper()
 	dc := proc("GetDC", hwnd)
 	defer proc("ReleaseDC", hwnd, dc)
@@ -35,7 +39,11 @@ func captureClient(t *testing.T, hwnd uintptr, width, height int) *image.NRGBA {
 	defer gdi.NewProc("DeleteObject").Call(bitmap)
 	old, _, _ := gdi.NewProc("SelectObject").Call(mem, bitmap)
 	defer gdi.NewProc("SelectObject").Call(mem, old)
-	proc("SendMessageW", hwnd, 0x317, mem, 0x14)
+	if print {
+		proc("SendMessageW", hwnd, 0x317, mem, 0x14)
+	} else {
+		gdi.NewProc("BitBlt").Call(mem, 0, 0, uintptr(width), uintptr(height), dc, 0, 0, 0xcc0020)
+	}
 	gdi.NewProc("GdiFlush").Call()
 	im := image.NewNRGBA(image.Rect(0, 0, width, height))
 	kernel.NewProc("RtlMoveMemory").Call(uintptr(unsafe.Pointer(&im.Pix[0])), pixels, uintptr(len(im.Pix)))
@@ -61,13 +69,24 @@ func TestNativeAppearanceMatchesTokenXInterface(t *testing.T) {
 	active = w
 	defer func() { active = nil }()
 	w.fonts()
+	for name, font := range map[string]uintptr{"body": w.font, "button": w.bold, "value": w.heading} {
+		dc, _, _ := gdi.NewProc("CreateCompatibleDC").Call(0)
+		gdi.NewProc("SelectObject").Call(dc, font)
+		face := make([]uint16, 128)
+		gdi.NewProc("GetTextFaceW").Call(dc, 128, uintptr(unsafe.Pointer(&face[0])))
+		got := syscall.UTF16ToString(face)
+		gdi.NewProc("DeleteDC").Call(dc)
+		if got != "Segoe UI" {
+			t.Fatalf("%s font resolved to %q", name, got)
+		}
+	}
 	class := windowClass{Procedure: syscall.NewCallback(windowProc), Name: wide("TokenXAppearanceTest")}
 	class.Size = uint32(unsafe.Sizeof(class))
 	if proc("RegisterClassExW", uintptr(unsafe.Pointer(&class))) == 0 {
 		t.Fatal("could not register isolated UI test class")
 	}
 	defer proc("UnregisterClassW", uintptr(unsafe.Pointer(class.Name)), 0)
-	w.Handle = proc("CreateWindowExW", 0, uintptr(unsafe.Pointer(class.Name)), uintptr(unsafe.Pointer(wide("Isolated TokenX UI test"))), 0x82000000, 0, 0, 400, 576, 0, 0, 0, 0)
+	w.Handle = proc("CreateWindowExW", 0, uintptr(unsafe.Pointer(class.Name)), uintptr(unsafe.Pointer(wide("Isolated TokenX UI test"))), 0x82000000, 0, 0, 400, dashboardHeight, 0, 0, 0, 0)
 	if w.Handle == 0 {
 		t.Fatal("could not create isolated native UI")
 	}
@@ -80,8 +99,8 @@ func TestNativeAppearanceMatchesTokenXInterface(t *testing.T) {
 	if err := w.build(); err != nil {
 		t.Fatal(err)
 	}
-	if w.control(idConnect) != 0 || w.control(idTokenView) != 0 || w.control(idTheme) != 0 {
-		t.Fatal("GitHub login or extra theme controls leaked into TokenX")
+	if w.control(idConnect) != 0 || w.control(idTokenView) != 0 {
+		t.Fatal("GitHub login controls leaked into TokenX")
 	}
 	for _, view := range []string{"starting", "idle", "connected", "settings"} {
 		w.view = view
@@ -98,7 +117,7 @@ func TestNativeAppearanceMatchesTokenXInterface(t *testing.T) {
 			}
 		}
 		if view == "connected" {
-			for id, want := range map[int]visualRect{idCodex: {299, 145, 44, 24}, idClaude: {299, 191, 44, 24}, idGrok: {299, 237, 44, 24}, idOpenCodex: {57, 141, 32, 32}, idOpenClaude: {57, 187, 32, 32}, idOpenGrok: {57, 233, 32, 32}, idDisconnect: {60, 432, 280, 44}, idInbox: {309, 29, 29, 29}, idUpdate: {343, 29, 29, 29}} {
+			for id, want := range map[int]visualRect{idCodex: {299, 145, 44, 24}, idClaude: {299, 191, 44, 24}, idGrok: {299, 237, 44, 24}, idAntigravity: {299, 283, 44, 24}, idOpenCodex: {57, 141, 32, 32}, idOpenClaude: {57, 187, 32, 32}, idOpenGrok: {57, 233, 32, 32}, idOpenAntigravity: {57, 279, 32, 32}, idDisconnect: {60, 478, 280, 44}, idInbox: {309, 29, 29, 29}, idUpdate: {343, 29, 29, 29}} {
 				if got := w.visualBounds(id); got != want {
 					t.Fatalf("TokenX DOM geometry changed id=%d got=%+v want=%+v", id, got, want)
 				}
@@ -115,7 +134,7 @@ func TestNativeAppearanceMatchesTokenXInterface(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = png.Encode(f, captureClient(t, w.Handle, 400, 576))
+			err = png.Encode(f, captureClient(t, w.Handle, 400, dashboardHeight))
 			f.Close()
 			if err != nil {
 				t.Fatal(err)
@@ -140,10 +159,10 @@ func TestNativeAppearanceMatchesTokenXInterface(t *testing.T) {
 		w.render()
 		var client rect
 		proc("GetClientRect", w.Handle, uintptr(unsafe.Pointer(&client)))
-		if int(client.Right) != 400*dpi/96 || int(client.Bottom) != 576*dpi/96 {
+		if int(client.Right) != 400*dpi/96 || int(client.Bottom) != dashboardHeight*dpi/96 {
 			t.Fatalf("DPI scaling changed canvas %d: %+v", dpi, client)
 		}
-		if box := w.visualBounds(idDisconnect); box.Y+box.H > 480 {
+		if box := w.visualBounds(idDisconnect); box.Y+box.H > 526 {
 			t.Fatal("footer overlaps Disconnect")
 		}
 	}

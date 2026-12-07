@@ -56,7 +56,7 @@ func TestNativeWindowControlsSizeSettingsAndTrayLifecycle(t *testing.T) {
 		t.Skip("native tray checks require a Windows graphical login session")
 	}
 	home := t.TempDir()
-	a, err := bridge.New(bridge.Options{Home: home, CodexHome: filepath.Join(home, ".codex"), Desktop: true,
+	a, err := bridge.New(bridge.Options{Home: home, License: uiTestLicense(t, home), CodexHome: filepath.Join(home, ".codex"), Desktop: true,
 		Ports: bridge.Ports{Codex: freePort(t), Control: freePort(t), Claude: freePort(t), Grok: freePort(t)}, Startup: func(bool) error { return nil },
 		ReadEnvironment:  func(string) (*string, error) { t.Fatal("unexpected user environment access"); return nil, nil },
 		WriteEnvironment: func(string, *string) error { t.Fatal("unexpected user environment mutation"); return nil }})
@@ -89,21 +89,23 @@ func TestNativeWindowControlsSizeSettingsAndTrayLifecycle(t *testing.T) {
 	if dpi == 0 {
 		dpi = 96
 	}
-	if int(r.Right) != 400*int(dpi)/96 || int(r.Bottom) != 576*int(dpi)/96 {
+	canvasDPI := (int(r.Right)*96 + 200) / 400
+	if canvasDPI > int(dpi) || int(r.Right) != 400*canvasDPI/96 || int(r.Bottom) != dashboardHeight*canvasDPI/96 {
 		t.Fatal("incorrect fixed content dimensions", r, dpi)
 	}
 	suggested := rect{Left: 100, Top: 100}
-	proc("SendMessageW", h, 0x2e0, 144<<16|144, uintptr(unsafe.Pointer(&suggested)))
+	proc("SendMessageW", h, 0x2e0, 120<<16|120, uintptr(unsafe.Pointer(&suggested)))
 	proc("GetClientRect", h, uintptr(unsafe.Pointer(&r)))
-	if r.Right != 600 || r.Bottom != 864 {
-		t.Fatal("DPI changes did not preserve logical dimensions", r)
+	scaledDPI := active.dpi
+	if scaledDPI > 120 || r.Right != int32(400*scaledDPI/96) || r.Bottom != int32(dashboardHeight*scaledDPI/96) {
+		t.Fatal("DPI changes did not preserve logical dimensions", r, scaledDPI)
 	}
 	proc("SendMessageW", h, 0x2e0, dpi<<16|dpi, uintptr(unsafe.Pointer(&suggested)))
 	style := proc("GetWindowLongW", h, ^uintptr(15))
 	if style&(0x40000|0x10000) != 0 {
 		t.Fatal("resize or maximize enabled")
 	}
-	for id, class := range map[int]string{idToken: "Edit", idStartup: "Button", idTray: "Button", idGrok: "Button", idOpenClaude: "Button", idOpenCodex: "Button", idOpenGrok: "Button"} {
+	for id, class := range map[int]string{idToken: "Edit", idStartup: "Button", idTray: "Button", idGrok: "Button", idAntigravity: "Button", idOpenClaude: "Button", idOpenCodex: "Button", idOpenGrok: "Button", idOpenAntigravity: "Button"} {
 		child := proc("GetDlgItem", h, uintptr(id))
 		buf := make([]uint16, 64)
 		proc("GetClassNameW", child, uintptr(unsafe.Pointer(&buf[0])), 64)

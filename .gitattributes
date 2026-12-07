@@ -1,0 +1,7 @@
+# Keep source snapshots identical on Windows, macOS and OneDrive.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.zip binary
+*.exe binary

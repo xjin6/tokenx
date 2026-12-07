@@ -14,9 +14,9 @@ const invalid = () => { throw new SourceError('invalid_document'); };
 function normalizedModel(id) {
   if (typeof id !== 'string' || id.length > 160) return '';
   const raw = id.trim().toLowerCase();
-  const provider = /^(openai|anthropic|xai)[/:](.+)$/.exec(raw);
+  const provider = /^(openai|anthropic|xai|google)[/:](.+)$/.exec(raw);
   const name = provider ? provider[2] : raw;
-  const vendor = name.startsWith('claude-') ? 'anthropic' : name.startsWith('grok-') ? 'xai' : 'openai';
+  const vendor = name.startsWith('claude-') ? 'anthropic' : name.startsWith('grok-') ? 'xai' : name.startsWith('gemini-') ? 'google' : 'openai';
   if (provider && provider[1] !== vendor) return '';
   if (vendor === 'xai') return name.replace(/^(grok-\d{1,3})-(\d{1,2})(?=-|$)/, '$1.$2');
   if (!name.startsWith('claude-')) return name;
@@ -29,6 +29,8 @@ function normalizedModel(id) {
 }
 
 function modelFamily(id) {
+  const gemini = /^gemini-(\d{1,3})(?:\.(\d{1,3}))?-(neon|argon|carbon|hydrogen|pro|flash|flash-lite)(?:-(?:preview|exp))?$/.exec(id);
+  if (gemini) return {series:'gemini',family:gemini[3],generation:Number(gemini[1]),revision:Number(gemini[2]||0)};
   const grokCode = /^grok-code-fast-(\d{1,3})$/.exec(id);
   if (grokCode) return {series:'grok',family:'code',generation:Number(grokCode[1]),revision:0};
   const grok = /^grok-(\d{1,3})(?:\.(\d{1,3}))?(?:-(fast|mini|code|reasoning|non-reasoning|preview)(?:-(reasoning|non-reasoning))?)?$/.exec(id);
@@ -52,6 +54,9 @@ function modelFamily(id) {
 
 function referenceDistance(target, candidate) {
   const nearbyVersion = Math.abs(candidate.generation - target.generation) * 1000 + Math.abs(candidate.revision - target.revision);
+  if (target.series === 'gemini' || candidate.series === 'gemini') {
+    return target.series === candidate.series && target.family === candidate.family ? nearbyVersion : Infinity;
+  }
   if (target.series === 'grok' || candidate.series === 'grok') {
     if (target.series !== candidate.series) return Infinity;
     return target.family === candidate.family ? nearbyVersion
@@ -117,7 +122,7 @@ export function parseOfficialCreditRates(document) {
   if (!/per 1 million tokens/i.test(document) || !/1 AI credit\s*=\s*\$0\.01 USD/i.test(document)) invalid();
   const headings = [...document.matchAll(/^#{1,3}\s+(.+?)\s*$/gm)];
   const models = {};
-  for (const provider of ['openai', 'anthropic', 'xai', 'image generation models']) {
+  for (const provider of ['openai', 'anthropic', 'google', 'xai', 'image generation models']) {
     const start = headings.findIndex(h => h[1].toLowerCase() === provider);
     if (provider === 'image generation models' && start === -1) continue;
     if (start < 0 || (provider !== 'image generation models' && !headings[start + 1])) invalid();
@@ -132,14 +137,14 @@ function parseMarkdownTable(section, provider) {
     .map(line => line.slice(1, line.endsWith('|') ? -1 : undefined).split('|').map(cell => cell.trim()));
   const header = rows.shift()?.map(cell => cell.toLowerCase());
   const image = provider === 'image generation models';
-  const columns = image ? IMAGE_COLUMNS : provider === 'xai' ? COLUMNS.filter(column => column !== 'cache write') : COLUMNS;
+  const columns = image ? IMAGE_COLUMNS : ['xai','google'].includes(provider) ? COLUMNS.filter(column => column !== 'cache write') : COLUMNS;
   if (!header || header.length !== columns.length || columns.some(column => !header.includes(column))) invalid();
   const records = [];
   for (const row of rows) {
     if (row.length !== header.length) invalid();
     if (row.every(cell => !cell) || row.every(cell => /^:?-+:?$/.test(cell))) continue;
     const record = Object.fromEntries(header.map((key, i) => [key, row[i]]));
-    if (provider === 'xai') record['cache write'] = 'Not applicable';
+    if (['xai','google'].includes(provider)) record['cache write'] = 'Not applicable';
     records.push(record);
   }
   return image ? parseImageRateRows(records) : parseRateRows(records, provider);
@@ -164,12 +169,14 @@ function parseRateRows(records, provider) {
   const entries = new Map();
   for (const fields of records) {
     if (!COLUMNS.every(key => typeof fields[key] === 'string' && fields[key])) invalid();
-    let name = fields.model.toLowerCase();
+    let name = fields.model.toLowerCase().replace(/\[\^[a-z0-9_-]+\]$/,'');
     if (provider === 'anthropic') {
       if (!name.startsWith('claude ')) invalid();
       name = name.replace(/ \(fast mode\)(?: \(preview\))?$/, ' fast');
     } else if (provider === 'xai') {
       if (!/^grok[- ](?:\d|code[- ]fast[- ]\d)/.test(name)) invalid();
+    } else if (provider === 'google') {
+      if (!/^gemini[- ]\d/.test(name)) invalid();
     } else if (!/^(?:gpt[- ]|o[1-9]\d*(?:[- ]|$))/.test(name)) invalid();
     const id = normalizedModel(name.replace(/\s+/g, '-'));
     if (!/^[a-z0-9][a-z0-9.-]{0,100}$/.test(id) || id.startsWith('gpt-image-')) invalid();
@@ -198,7 +205,7 @@ export function parseRepositoryCreditRates(document, variables, images = null) {
   const creditUnits = variables.split(/\r?\n/).filter(line => /^prodname_ai_credits_value:/.test(line));
   if (creditUnits.length !== 1 || !/^prodname_ai_credits_value:\s*(['"]?)\$0\.01 USD\1\s*$/.test(creditUnits[0])) invalid();
   const models = {};
-  for (const provider of ['OpenAI', 'Anthropic', 'xAI']) {
+  for (const provider of ['OpenAI', 'Anthropic', 'Google', 'xAI']) {
     const body = new RegExp('^# ' + provider + '[ \\t]*\\r?\\n([\\s\\S]*?)^# [A-Za-z]', 'm').exec(document)?.[1];
     Object.assign(models, parseRepositoryTable(body, provider.toLowerCase()));
   }
@@ -233,7 +240,7 @@ function readRepositoryRows(body) {
 function parseRepositoryTable(body, provider) {
   return parseRateRows(readRepositoryRows(body).map(fields => {
     if (fields.provider !== provider) invalid();
-    if (provider === 'xai' && !Object.hasOwn(fields,'cache_write')) fields.cache_write = 'Not applicable';
+    if (['xai','google'].includes(provider) && !Object.hasOwn(fields,'cache_write')) fields.cache_write = 'Not applicable';
     // GitHub's Anthropic YAML omits both fields for a single untiered rate.
     if (provider === 'anthropic' && !Object.hasOwn(fields, 'tier') && !Object.hasOwn(fields, 'threshold')) {
       fields.tier = 'Default';

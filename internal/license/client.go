@@ -123,7 +123,7 @@ func New(o Options) (*Client, error) {
 	return &Client{options: o, device: o.Device, http: o.HTTPClient, services: noServices(), serviceVersion: -1, usagePaused: true, queues: map[string]*creditQueue{}}, nil
 }
 func noServices() map[string]bool {
-	return map[string]bool{"codex": false, "claude": false, "grok": false}
+	return map[string]bool{"codex": false, "claude": false, "grok": false, "antigravity": false}
 }
 func str(value any, fallback string) string {
 	if s, ok := value.(string); ok {
@@ -197,7 +197,7 @@ func (c *Client) blockedLocked() bool {
 	return c.usage != nil && c.usage["limitSeconds"] != nil && (c.usage["quotaExhausted"] == true || num(c.usage["remainingSeconds"]) == 0)
 }
 func (c *Client) authorizedLocked() bool {
-	if !c.hasAuthLocked() || str(c.grant["copilotToken"], "") == "" || !(c.services["codex"] || c.services["claude"] || c.services["grok"]) {
+	if !c.hasAuthLocked() || str(c.grant["copilotToken"], "") == "" || !(c.services["codex"] || c.services["claude"] || c.services["grok"] || c.services["antigravity"]) {
 		return false
 	}
 	if c.isCreditsLocked() {
@@ -295,7 +295,7 @@ func (c *Client) proofOnce(ctx context.Context, purpose, code string, force bool
 	if e != nil {
 		return nil, c.now(), e
 	}
-	request := map[string]any{"purpose": purpose, "publicKey": key, "force": force, "usageProtocol": 2, "creditQuotaProtocol": 2, "serviceProtocol": 2}
+	request := map[string]any{"purpose": purpose, "publicKey": key, "force": force, "usageProtocol": 2, "creditQuotaProtocol": 2, "serviceProtocol": 3}
 	c.mu.RLock()
 	s := c.session
 	c.mu.RUnlock()
@@ -308,6 +308,10 @@ func (c *Client) proofOnce(ctx context.Context, purpose, code string, force bool
 		request["session"] = s.Session
 	}
 	challenge, _, e := c.request(ctx, "/v1/challenge", request)
+	if Code(e) == "invalid_request" && (s == nil || s.ServiceProtocol < 3) {
+		request["serviceProtocol"] = 2
+		challenge, _, e = c.request(ctx, "/v1/challenge", request)
+	}
 	if Code(e) == "invalid_request" && (s == nil || s.ServiceProtocol < 2) {
 		request["serviceProtocol"] = 1
 		challenge, _, e = c.request(ctx, "/v1/challenge", request)
@@ -324,7 +328,7 @@ func (c *Client) proofOnce(ctx context.Context, purpose, code string, force bool
 		return nil, c.now(), Error("invalid_service_response")
 	}
 	protocol := int(num(proof["serviceProtocol"]))
-	if protocol != 0 && protocol != 1 && protocol != 2 || purpose == "renew" && s.ServiceProtocol > protocol {
+	if protocol != 0 && protocol != 1 && protocol != 2 && protocol != 3 || purpose == "renew" && s.ServiceProtocol > protocol {
 		return nil, c.now(), Error("invalid_service_policy")
 	}
 	signature, e := c.device.Sign(ctx, message)
@@ -346,7 +350,7 @@ func (c *Client) proofOnce(ctx context.Context, purpose, code string, force bool
 	if e != nil || protocol > 0 && p != protocol {
 		return nil, started, Error("invalid_service_policy")
 	}
-	anyService := svcs["codex"] || svcs["claude"] || svcs["grok"]
+	anyService := svcs["codex"] || svcs["claude"] || svcs["grok"] || svcs["antigravity"]
 	if anyService && str(grant["copilotToken"], "") == "" || !anyService && grant["copilotToken"] != nil {
 		return nil, started, Error("invalid_service_response")
 	}
@@ -358,14 +362,14 @@ func parseServices(r map[string]any, required bool) (map[string]bool, int, int64
 		if required {
 			return nil, 0, 0, Error("invalid_service_policy")
 		}
-		return map[string]bool{"codex": true, "claude": false, "grok": false}, 0, -1, nil
+		return map[string]bool{"codex": true, "claude": false, "grok": false, "antigravity": false}, 0, -1, nil
 	}
-	if (p != 1 && p != 2) || !integer(r["servicesVersion"]) || version < 0 || len(s) != p+1 {
+	if (p != 1 && p != 2 && p != 3) || !integer(r["serviceProtocol"]) || !integer(r["servicesVersion"]) || version < 0 || len(s) != p+1 {
 		return nil, 0, 0, Error("invalid_service_policy")
 	}
 	out := noServices()
-	for _, key := range []string{"codex", "claude", "grok"} {
-		if key == "grok" && p == 1 {
+	for _, key := range []string{"codex", "claude", "grok", "antigravity"} {
+		if key == "grok" && p < 2 || key == "antigravity" && p < 3 {
 			continue
 		}
 		value, ok := s[key].(bool)
@@ -387,7 +391,7 @@ func (c *Client) applyServicesLocked(r map[string]any, required bool) error {
 	}
 	if v == c.serviceVersion && v >= 0 {
 		for k, value := range s {
-			if k == "grok" && c.protocol < 2 {
+			if k == "grok" && c.protocol < 2 || k == "antigravity" && c.protocol < 3 {
 				continue
 			}
 			if value != c.services[k] {
@@ -643,7 +647,7 @@ func (c *Client) serverNowLocked() int64 {
 func (c *Client) Snapshot() map[string]any {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	out := map[string]any{"connected": c.session != nil, "verified": c.authorizedLocked(), "services": map[string]any{"codex": c.services["codex"], "claude": c.services["claude"], "grok": c.services["grok"]}, "servicesVersion": c.serviceVersion, "serviceProtocol": c.protocol, "usage": c.usageStatusLocked(), "quota": c.quotaStatusLocked(), "licenseExpiresAt": c.licenseExpires, "modelCatalogScope": c.scope, "authError": c.lastError, "generation": c.generation, "grant": clone(c.grant), "serviceUrl": c.options.ServiceURL}
+	out := map[string]any{"connected": c.session != nil, "verified": c.authorizedLocked(), "services": map[string]any{"codex": c.services["codex"], "claude": c.services["claude"], "grok": c.services["grok"], "antigravity": c.services["antigravity"]}, "servicesVersion": c.serviceVersion, "serviceProtocol": c.protocol, "usage": c.usageStatusLocked(), "quota": c.quotaStatusLocked(), "licenseExpiresAt": c.licenseExpires, "modelCatalogScope": c.scope, "authError": c.lastError, "generation": c.generation, "grant": clone(c.grant), "serviceUrl": c.options.ServiceURL}
 	if c.session != nil {
 		s := *c.session
 		out["session"] = map[string]any{"licenseId": s.LicenseID, "session": s.Session, "serviceUrl": s.ServiceURL, "serviceProtocol": s.ServiceProtocol}

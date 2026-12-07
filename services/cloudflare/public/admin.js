@@ -756,9 +756,9 @@ function renderDaily(){
 }
 let serviceDraft=null;
 function readServiceChoices(prefix){
-  return {codex:$(prefix+'-service-codex').checked,claude:$(prefix+'-service-claude').checked,grok:$(prefix+'-service-grok').checked};
+  return {codex:$(prefix+'-service-codex').checked,claude:$(prefix+'-service-claude').checked,grok:$(prefix+'-service-grok').checked,antigravity:$(prefix+'-service-antigravity').checked};
 }
-function grantsFor(row){return row.services?{codex:row.services.codex===true,claude:row.services.claude===true,grok:row.services.grok===true}:{codex:true,claude:false,grok:false};}
+function grantsFor(row){return row.services?{codex:row.services.codex===true,claude:row.services.claude===true,grok:row.services.grok===true,antigravity:row.services.antigravity===true}:{codex:true,claude:false,grok:false,antigravity:false};}
 function renderAccountServices(){
   const row=dailyRow;
   if(!row)return;
@@ -770,6 +770,7 @@ function renderAccountServices(){
     $('account-service-codex').checked=grants.codex===true;
     $('account-service-claude').checked=grants.claude===true;
     $('account-service-grok').checked=grants.grok===true;
+    $('account-service-antigravity').checked=grants.antigravity===true;
     serviceDraft.version=row.servicesVersion??0;
   }
   const selected=readServiceChoices('account');
@@ -777,19 +778,20 @@ function renderAccountServices(){
   $('account-service-codex').disabled=disabled;
   $('account-service-claude').disabled=disabled;
   $('account-service-grok').disabled=disabled;
-  $('account-no-services').hidden=selected.codex||selected.claude||selected.grok;
+  $('account-service-antigravity').disabled=disabled;
+  $('account-no-services').hidden=selected.codex||selected.claude||selected.grok||selected.antigravity;
   $('save-services').hidden=!serviceDraft.dirty;
   $('save-services').disabled=disabled;
 }
-for(const app of ['codex','claude','grok']){
+for(const app of ['codex','claude','antigravity','grok']){
   $('issue-service-'+app).onchange=()=>{
     const choices=readServiceChoices('issue');
-    $('issue-no-services').hidden=choices.codex||choices.claude||choices.grok;
+    $('issue-no-services').hidden=choices.codex||choices.claude||choices.grok||choices.antigravity;
   };
   $('account-service-'+app).onchange=()=>{
     if(!dailyRow||!serviceDraft||serviceDraft.saving)return;
     const selected=readServiceChoices('account'),saved=grantsFor(dailyRow);
-    serviceDraft.dirty=selected.codex!==saved.codex||selected.claude!==saved.claude||selected.grok!==saved.grok;
+    serviceDraft.dirty=selected.codex!==saved.codex||selected.claude!==saved.claude||selected.grok!==saved.grok||selected.antigravity!==saved.antigravity;
     $('account-services-result').textContent='';
     renderAccountServices();
   };
@@ -803,7 +805,7 @@ $('account-services').onsubmit=async event=>{
   draft.saving=true;feedback.classList.remove('error');feedback.textContent='Saving…';renderAccountServices();
   try{
     const result=await api('licenses',{action:'set-services',id:row.id,services,expectedServicesVersion:draft.version});
-    if(!Number.isSafeInteger(result.servicesVersion)||result.services?.codex!==services.codex||result.services?.claude!==services.claude||result.services?.grok!==services.grok){
+    if(!Number.isSafeInteger(result.servicesVersion)||result.services?.codex!==services.codex||result.services?.claude!==services.claude||result.services?.grok!==services.grok||result.services?.antigravity!==services.antigravity){
       throw Error('The service selection could not be confirmed. Reopen account details and try again.');
     }
     row.services=result.services;row.servicesVersion=result.servicesVersion;

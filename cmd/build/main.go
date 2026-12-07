@@ -14,12 +14,14 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/xjin6/tokenx/internal/winicon"
 )
 
 func main() {
 	target := flag.String("target", runtime.GOOS, "windows or darwin")
 	destination := flag.String("output", "", "Directory for finished artifacts; default: dist")
-	architecture := flag.String("arch", "", "macOS: arm64 or amd64 (default: both as separate ZIPs); Windows: amd64")
+	architecture := flag.String("arch", "", "macOS: arm64 (default); amd64/universal retained for updater compatibility; Windows: amd64")
 	testMac := flag.Bool("test-mac", false, "Run isolated Cocoa lifecycle checks on macOS")
 	smoke := flag.Bool("smoke", false, "Run the interactive isolated Cocoa smoke check")
 	flag.Parse()
@@ -293,7 +295,7 @@ func buildPackage(workspace, output string, env []string, version, buildDate str
 		if err = prepareWindowsDeviceHelper(workspace, env); err != nil {
 			return 0, err
 		}
-		icon, readErr := os.ReadFile(filepath.Join(workspace, "assets", "tokenx-icon.ico"))
+		icon, readErr := winicon.ICO()
 		if readErr != nil {
 			return 0, readErr
 		}
@@ -348,7 +350,7 @@ func buildMac(workspace, output string, env []string, version, buildDate string,
 	if err := os.MkdirAll(filepath.Join(app, "MacOS"), 0700); err != nil {
 		return err
 	}
-	for _, name := range []string{"github.png", "claude.png", "codex.png", "grok.png", "theme-sun.png", "theme-moon.png", "native-messages.json", "tokenx-wordmark.png", "tokenx-icon.png"} {
+	for _, name := range []string{"github.png", "claude.png", "codex.png", "codex-menu.png", "grok.png", "antigravity.png", "theme-sun.png", "theme-moon.png", "native-messages.json", "tokenx-wordmark.png", "tokenx-icon.png", "third-party-notices.txt"} {
 		if err := copyFile(filepath.Join(workspace, "assets", name), filepath.Join(app, "Resources", name)); err != nil {
 			return err
 		}

@@ -306,6 +306,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 .service-icon-defs{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
 .service-icon{display:block;width:12px;height:12px;flex:0 0 12px;fill:currentColor}
 .service-icon.claude{color:#d97757}
+.service-icon.antigravity{color:#75a7ff}
 .service-options input:disabled~.service-icon{filter:grayscale(1);opacity:.5}
 .service-options input[type=checkbox]{display:block;flex:none;accent-color:var(--accent);width:14px;height:14px;margin:0;padding:0;cursor:pointer}
 .service-options input[type=checkbox]:focus:not(:focus-visible){outline:none;box-shadow:none}
@@ -463,6 +464,11 @@ html.admin-modal-open{overflow:hidden;overscroll-behavior:none;scrollbar-gutter:
   .daily-create .quota-reset-fields .timezone{font-size:9px}
 }
 /* Give source names the space previously reserved for the user reference. */
+@media(min-width:761px) and (max-width:1100px){
+  .daily-create>.service-options{display:grid;grid-template-columns:repeat(2,max-content);gap:4px 12px}
+  .daily-create>.service-options legend{grid-column:1/-1}
+  .daily-create>.service-options label{min-height:28px}
+}
 @media(min-width:1101px){.issue{grid-template-columns:minmax(150px,1fr) 300px 78px 72px 248px auto}}
 @media(min-width:761px) and (max-width:1100px){.issue{grid-template-columns:minmax(80px,1fr) minmax(190px,1.6fr) 58px 58px 204px auto}}
 #source-value{white-space:normal;overflow-wrap:anywhere;text-overflow:clip;text-align:left;line-height:1.4}
@@ -477,7 +483,7 @@ html.admin-modal-open{overflow:hidden;overscroll-behavior:none;scrollbar-gutter:
   #source-trigger>span:last-child{flex:none}
   .issue>.expiry-create{max-width:none;width:100%}
   .daily-create{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;width:100%}
-  .daily-create .service-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px 6px;width:100%}
+  .daily-create .service-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 6px;width:100%}
   .daily-create .service-options legend{grid-column:1/-1;margin-bottom:0}
   .daily-create .service-options label{min-width:0;min-height:38px;gap:4px;justify-content:flex-start;white-space:nowrap}
   .daily-create .service-options label>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis}

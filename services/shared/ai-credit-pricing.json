@@ -1,11 +1,31 @@
 {
-  "version": "github-2026-11-28-image",
+  "version": "github-2026-12-07-antigravity",
   "source": "https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing",
-  "retrievedAt": "2026-11-28",
+  "retrievedAt": "2026-12-07",
   "currency": "USD",
   "unitTokens": 1000000,
   "creditUsd": 0.01,
   "models": {
+    "gemini-3.8-flash": {
+      "contextThreshold": null,
+      "default": {"input":0.75,"cachedInput":0.075,"cacheWrite":0,"output":3.75}
+    },
+    "gemini-4-argon": {
+      "contextThreshold": null,
+      "default": {"input":4,"cachedInput":0.2,"cacheWrite":0,"output":20}
+    },
+    "gemini-4-carbon": {
+      "contextThreshold": null,
+      "default": {"input":4,"cachedInput":0.2,"cacheWrite":0,"output":20}
+    },
+    "gemini-4-hydrogen": {
+      "contextThreshold": null,
+      "default": {"input":1.5,"cachedInput":0.075,"cacheWrite":0,"output":7.5}
+    },
+    "gemini-4-neon": {
+      "contextThreshold": null,
+      "default": {"input":3,"cachedInput":0.15,"cacheWrite":0,"output":15}
+    },
     "gpt-image-2.5-flare": {
       "contextThreshold": null,
       "default": {"input":5,"cachedInput":1.25,"cacheWrite":0,"imageInput":8,"cachedImageInput":2,"output":30}

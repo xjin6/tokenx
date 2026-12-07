@@ -46,7 +46,7 @@ func TestReleaseArchitecturePlansIncludeServerCompatibleUniversal(t *testing.T) 
 		}
 	}
 	plans, err := releasePlans("darwin", "")
-	if err != nil || len(plans) != 2 || plans[0].Filename != macArmZIP || plans[1].Filename != macIntelZIP {
+	if err != nil || len(plans) != 1 || plans[0].Filename != macArmZIP {
 		t.Fatal(plans, err)
 	}
 	for _, arches := range [][]string{nil, {}, {"arm64", "arm64"}, {"386"}, {"arm64", "amd64", "arm64"}} {

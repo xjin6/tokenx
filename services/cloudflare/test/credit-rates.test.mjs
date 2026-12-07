@@ -46,7 +46,7 @@ const source = (rows, claudeRows = sampleClaude, xaiRows = [xaiRow()]) => [
   '### OpenAI', header, '| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |',
   '| | | | | | | | | |', ...rows,
   '### Anthropic', header, '| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |',
-  ...claudeRows, '### Google', row('Gemini 99 Ignored'),
+  ...claudeRows, '### Google', xaiHeader, xaiRow('Gemini 4 Neon'),
   '### xAI',xaiHeader,'| --- | --- | --- | --- | --- | ---: | ---: | ---: |',...xaiRows,'### Moonshot AI',
   imageMarkdown, '## Code completions',
 ].join('\n');
@@ -95,12 +95,12 @@ test('reasoning models use same-size o-series rates first and otherwise fall bac
   for (const id of ['o0','o3oops','o3-invented','others/o1','anthropic/o3-mini','unknown']) assert.equal(resolveCreditRate(id,catalog), null);
 });
 
-test('reads official units and both supported provider tables without importing other providers', () => {
+test('reads official units and supported provider tables without importing other providers', () => {
   const models = parseOfficialCreditRates(source([
     row('GPT-6.3 Astra', 'Long context', '> 272K', '$16.50'),
     row('GPT-6.3 Astra', 'Default', '≤ 272K', '$8.25'), row('GPT-7 nano'),
   ]));
-  assert.deepEqual(Object.keys(models), ['gpt-6.3-astra', 'gpt-7-nano', 'claude-sonnet-4.6','grok-4.7','gpt-image-2.5-flare']);
+  assert.deepEqual(Object.keys(models), ['gpt-6.3-astra', 'gpt-7-nano', 'claude-sonnet-4.6','gemini-4-neon','grok-4.7','gpt-image-2.5-flare']);
   assert.deepEqual(models['gpt-6.3-astra'], {contextThreshold: 272000,
     longContext: {input: 16.5, cachedInput: 0.1, cacheWrite: 0, output: 5},
     default: {input: 8.25, cachedInput: 0.1, cacheWrite: 0, output: 5}});
@@ -269,7 +269,15 @@ const repositoryYAML = `# Prices are per 1 million tokens.
   output: $50.00
   cache_write: $12.50
 # Google
-- model: Other model
+- model: Gemini 4 Neon
+  provider: google
+  release_status: GA
+  category: Versatile
+  threshold: 'Not applicable'
+  tier: Default
+  input: $3.00
+  cached_input: $0.15
+  output: $15.00
 # xAI
 - model: Grok 4.7
   provider: xai
@@ -297,6 +305,7 @@ test('repository fallback validates the USD conversion, provider, long tier and 
   assert.deepEqual(parseRepositoryCreditRates(repositoryYAML, creditVariable, imageYAML), {
     'gpt-6.3-astra': bundledCreditRates.models['gpt-6.2-astra'],
     'claude-opus-4.8-fast': bundledCreditRates.models['claude-opus-4.8-fast'],
+    'gemini-4-neon': bundledCreditRates.models['gemini-4-neon'],
     'grok-4.7': bundledCreditRates.models['grok-4.7'],
     'gpt-image-2.5-flare': bundledCreditRates.models['gpt-image-2.5-flare'],
   });
@@ -407,6 +416,28 @@ test('missing xAI source rows or incomplete context tiers keep the prior source 
     repositoryYAML.replace('provider: xai','provider: other')]){
     assert.throws(()=>bad.startsWith('# Prices')?parseRepositoryCreditRates(bad,creditVariable,imageYAML):parseOfficialCreditRates(bad));
   }
+});
+
+test('Gemini prices use official Google rows and never borrow OpenAI, Claude or unrelated Gemini families',async t=>{
+  const quote=id=>resolveCreditRate(id);
+  assert.equal(quote('google/Gemini-4-Neon').kind,'official');
+  assert.equal(quote('gemini-4-neon-2026-12-01').kind,'proxy');
+  assert.equal(quote('gemini-4.1-neon').model,'gemini-4-neon');
+  assert.equal(quote('gemini-3.8-flash').rate.default.input,.75);
+  for(const id of ['openai/gemini-4-neon','google/gpt-6-astra','gemini-4-unknown','gemini-internal','gemini-4-neon@high']) assert.equal(quote(id),null);
+  assert.equal(resolveCreditRate('gemini-4-neon',{models:{'gpt-6-astra':bundledCreditRates.models['gpt-6-astra']}}),null);
+  const record={model:'gemini-4-neon',inputTokens:100000,outputTokens:1000,cachedInputTokens:10000,cacheWriteTokens:0};
+  assert.equal(estimateCreditRecord(record).microcredits,28650000);
+  const marked=repositoryYAML.replace('Gemini 4 Neon','Gemini 4 Neon[^gemini-promo]');
+  assert.deepEqual(parseRepositoryCreditRates(marked,creditVariable)['gemini-4-neon'],bundledCreditRates.models['gemini-4-neon']);
+  for(const bad of [repositoryYAML.replace('provider: google','provider: openai'),repositoryYAML.replace('# Google','# Unknown'),source(overlapRows).replace('### Google','### Unknown')]){
+    assert.throws(()=>bad.startsWith('# Prices')?parseRepositoryCreditRates(bad,creditVariable):parseOfficialCreditRates(bad),/source_invalid/);
+  }
+  const env=setup(t),oldModels={...bundledCreditRates.models};
+  for(const id of Object.keys(oldModels))if(id.startsWith('gemini-'))delete oldModels[id];
+  await env.DB.prepare('INSERT INTO credit_rate_catalog VALUES(1,?,?,?)').bind('pre-antigravity',JSON.stringify(oldModels),100).run();
+  assert.equal(await creditModelPriced('gemini-4-neon',env),true);
+  assert.equal((await loadCreditRates(env)).models['gemini-4-neon'].default.output,15);
 });
 
 test('a fresh saved OpenAI-only snapshot gains Claude rates ahead of the next scheduled refresh, with a new guarded version', async t => {
