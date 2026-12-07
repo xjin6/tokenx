@@ -14,7 +14,7 @@ lossless recovery and owned configuration migrations remain product-specific.
 | Grok | Existing catalog, numeric context budgets, profile isolation, streaming and TokenX dynamic-port upgrade behavior retained |
 | Antigravity | Full current GenAI/Chat gateway, Gemini catalog/effort, managed profile, desktop launch, tool schema/name repair, images/signatures and hosted search ported |
 | Native desktop | Both Cocoa and Win32 gain fourth service, menu toggle and icons; Windows repaint, DPI/icon cache and immediate theme updates ported |
-| Licensing/Admin | Protocol 3 and migration 0026 add explicit default-off Antigravity grant; older protocol shapes and older Admin edits remain compatible |
+| Licensing/Admin | Protocol 3 and migration 0027 add explicit default-off Antigravity grant; older protocol shapes and older Admin edits remain compatible |
 | Accounting | Gemini and search-helper requests share TokenX permissions and quotas and are recorded against their actual upstream model |
 
 The TokenX HTML reference retains the original compact shared service card.
@@ -85,31 +85,61 @@ The workflow stores build artifacts only; it does not publish an application
 update or deploy the service. Existing installed applications were not replaced
 or restarted.
 
-## Server rollout requirement
+## Production rollout — 2026-12-07
 
-`services/cloudflare/migrations/0026_antigravity_service.sql` adds the default-off
-column; no existing customer gains a new entitlement automatically. The new native
-client can negotiate an older server and continues to expose existing grants,
-with Antigravity disabled until protocol 3 is available and the administrator
-enables it. A saved protocol-3 session does not silently downgrade.
+The approved rollout is live at https://auth.tokenx.dns.army/admin:
 
-The shared checkout is not the complete production Worker: production includes
-Record and limited-administrator extensions. Merge the service/Admin changes into
-that production source before deployment; preserve the extensions, bindings and
-customer data. Apply migration 0026 before the new server code, then verify both
-administrator roles and Record access boundaries. This source/build task does not
-claim that a production migration or deployment occurred. A focused server/Admin
-patch is prepared at `output/antigravity-server-3.1.0.patch`; apply it selectively
-to the production source, preserving its Record/limited-admin differences.
+- New Worker version: `c1ff094a-939e-4865-921a-4644f0231221`, 100% traffic.
+- Previous/rollback version: `f8b5d1aa-43e9-43af-b7d6-90bf1f36ff14`.
+- Applied migration: `0027_antigravity_service.sql`. Production already used
+  0026 for source-credit reconciliation, so the initially proposed generic 0026
+  Antigravity file was renamed without changing its SQL.
+- All 11 bindings, asset policy, observability and other operational settings
+  were retained. No rollback was needed.
 
-The production dashboard was checked read-only and still showed active version
-`f8b5d1aa` (the earlier inline-name Admin rollout). Wrangler 4.142.0 is now
-available on this Windows machine: a temporary install used the repository's
-existing public npm mirror with all lockfile integrity hashes retained. CLI
-OAuth reached Cloudflare's explicit authorization page for account/user read,
-Worker scripts and D1 write access. That new access was not approved during the
-unattended task; the login flow was cancelled cleanly. No production schema,
-Worker version, grants, customer rows or signed update feed were changed.
+The current production Worker was downloaded through the approved Cloudflare
+API and merged selectively. Thirteen complete modules remained byte-identical,
+including Record, limited-admin enforcement dependencies, source-credit
+reconciliation, actual source allocation, quotas, inbox and signed releases.
+The reviewed four changed sections add only protocol 3, the fourth permission,
+issuance/replacement fields and Google pricing. The candidate passed 2,297 local
+semantic comparisons against the reviewed source.
+
+Production-specific regression validation ran the final deployment module with
+the actual production schema definitions and synthetic rows: 171 tests, 169
+passed, two native helper skips, zero failures. This covered both administrator
+roles, signed/encrypted Record ingestion and export, old/new protocol shapes,
+Antigravity-only grants, stale edits, and allocation/refund accounting.
+
+The three Admin resources were patched from their actual live versions.
+Reversing the approved patch restored every original byte. They are served by
+a small `tokenx-admin-assets.js` module at the original asset-fetch point;
+`keep_assets: true` retains the entire previous ASSETS collection and other
+static routes. The original URL/method gates and security-header handling remain
+in force. This makes the code and three changed resources roll back together.
+
+After deployment, 63 live checks passed at both the Worker authority and the
+Tencent entry. The three resource hashes match exactly, health is configured,
+unauthenticated Admin remains 401, full-admin Record access works, v1/v2/v3
+activation shapes are correct, Gemini and search-helper preflights accept an
+Antigravity-only grant, and revocation immediately rejects its existing signed
+session. No paid inference or fabricated usage was submitted; the disposable
+test code and its temporary device bindings were removed. The 19 original
+licenses retained all codes, names, source assignments, device bindings, existing
+permissions, expiry and quotas. Antigravity remains off on existing licenses
+until the administrator explicitly enables it.
+
+The 4,134,251-byte pre-release database export was restored in memory and passed
+SQLite integrity checking. It, original modules/settings, the reviewed candidate
+and detailed proofs remain in a private local staging directory outside OneDrive.
+No secret or customer-record export is committed to this repository.
+
+The shared generic server source still does not contain every production-only
+extension. Before a future normal Mac/Windows deployment, merge the Antigravity
+changes into that complete production source, including the three Admin assets;
+do not overwrite this deployed version with a generic Worker or an older
+production checkout. The machine-readable public receipt is
+`output/production-antigravity-release-20261207.json`.
 
 Apple Silicon packages are manual-install ARM packages. The existing
 `darwin-universal` signed feed must not be pointed at a thin archive. The current

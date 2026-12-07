@@ -285,7 +285,7 @@ test('Gemini inference and hosted search share one Antigravity quota and revocat
 
 test('Antigravity migration starts disabled and preserves every existing license field',t=>{
   const db=new DatabaseSync(':memory:');t.after(()=>db.close());
-  const dir=new URL('../migrations/',import.meta.url),target='0026_antigravity_service.sql';
+  const dir=new URL('../migrations/',import.meta.url),target='0027_antigravity_service.sql';
   for(const file of readdirSync(dir).filter(f=>f.endsWith('.sql')&&f<target).sort())db.exec(readFileSync(new URL(file,dir),'utf8'));
   db.prepare("INSERT INTO licenses(id,code_digest,prefix,note,source_id,created_at,status,service_mask,grok_enabled,services_version,daily_limit_seconds) VALUES('old','old','old','Existing','default',10,'disabled',3,1,7,7200)").run();
   const before={...db.prepare("SELECT * FROM licenses WHERE id='old'").get()};

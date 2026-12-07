@@ -1,0 +1,54 @@
+{
+  "status": "deployed-and-verified",
+  "worker": "tokenx-licenses",
+  "origin": "https://auth.tokenx.dns.army",
+  "versionId": "c1ff094a-939e-4865-921a-4644f0231221",
+  "previousVersionId": "f8b5d1aa-43e9-43af-b7d6-90bf1f36ff14",
+  "trafficPercent": 100,
+  "verifiedAt": "2026-12-07T13:12:33.349Z",
+  "migrationsApplied": ["0027_antigravity_service.sql"],
+  "existingLicensesPreserved": 19,
+  "newServiceDefault": false,
+  "existingBindingsPreserved": 11,
+  "originalAssetCollectionPreserved": true,
+  "operationalSettingsPreserved": true,
+  "unchangedProductionModules": 13,
+  "modules": {
+    "worker.js": "7badbceb03ba770a64ae6a581667df836bb40c2a06b9d62d223391b1ad906631",
+    "tokenx-admin-assets.js": "81d84c3a0a389b6eb394719d159bb8934b51cef179d076634c393a41c56f54cd"
+  },
+  "adminAssets": {
+    "index.html": "0cbcaffb41be3612b92b40efe1d7d779eb52a25c86796efa0a253adecb902b40",
+    "admin.js": "b04a8a5badef1d4e32d8d10e76b0f7782a67fd6baf5efa88877818e0391c92fc",
+    "admin.css": "a918edd101f7610f5a756f364903df131569f5837fdf90eb86380f50771ddcd0"
+  },
+  "validation": {
+    "semanticComparisons": 2297,
+    "adminMergeChecks": 10,
+    "productionBundleTests": 171,
+    "productionBundlePassed": 169,
+    "productionBundleSkipped": 2,
+    "productionBundleFailed": 0,
+    "liveChecks": 63,
+    "oldProtocolsPreserved": [1,2],
+    "newProtocol": 3,
+    "limitedRoleBoundaryVerifiedOffline": true,
+    "fullRoleAndRecordRouteVerifiedLive": true,
+    "antigravityOnlyGrantVerifiedLive": true,
+    "geminiAndSearchPreflightVerifiedLive": true,
+    "revocationVerifiedLive": true,
+    "noPaidInference": true,
+    "noSyntheticCreditReports": true,
+    "fixtureCleaned": true
+  },
+  "databaseBackup": {
+    "bytes": 4134251,
+    "sha256": "6b462ab305186a1719f91c364172a3b2e0ffb52db46a1cc4ba328cdae4a54a83",
+    "integrity": "ok",
+    "storage": "private local staging outside OneDrive"
+  },
+  "rollbackPerformed": false,
+  "clientPackagesRebuilt": false,
+  "signedUpdateFeedChanged": false,
+  "edgeOneRedeployed": false
+}

@@ -6,9 +6,9 @@
 - **Antigravity（KB-014）**：移植完整独立托管 profile、动态 Gemini 目录、默认 GenAI 与显式 Chat 兼容、工具名双向别名、根对象 schema 修复、工具图片/thought signature 往返、带引用的 hosted Web Search、两个平台的 Desktop 启动与窗口复用。默认个人 Google profile 不被接管，模型档位来自上游。
 - **退出与诊断（KB-004/012）**：图片 MCP 绑定当前 bridge PID，主进程退出后自行取消等待和在途请求；语义 ownership 标记兼容被 TOML formatter 移除注释的精确旧配置。Windows GUI 的无效 stderr 不再阻止私有日志落盘。
 - **原生 UI（KB-009/013）**：保留 TokenX 非原生参考的紧凑共用卡片、字体/色彩/间距和激活/额度/消息/更新入口，增加第四行 Antigravity，内容区由 400×576 扩为 400×622。同步 Cocoa 与 Win32；移植 Windows 文字重绘、主题缓存、DPI 图标和四项托盘控制，状态菜单使用空心 Codex 专用图标与 Grok 光学尺寸。TokenX 品牌素材继续独立。
-- **授权与账单**：新增 service protocol 3、独立 Antigravity grant 和迁移 0026。旧码默认关闭，旧 Admin 省略字段保留权限；旧客户端仍使用 v1/v2 原有形状。原生主请求与搜索 helper 统一经过 TokenX 授权、限额及实际模型计量。Google Gemini 费率来自当前 GitHub 官方价目表，保留 vendor 隔离和未知价格保护。
+- **授权与账单**：新增 service protocol 3、独立 Antigravity grant 和迁移 0027（生产的 0026 已用于来源额度分摊）。旧码默认关闭，旧 Admin 省略字段保留权限；旧客户端仍使用 v1/v2 原有形状。原生主请求与搜索 helper 统一经过 TokenX 授权、限额及实际模型计量。Google Gemini 费率来自当前 GitHub 官方价目表，保留 vendor 隔离和未知价格保护。
 - **构建**：默认交付 Apple Silicon 与 Windows x64；Intel/Universal 的显式构建入口仅保留现有更新器兼容用途。本次两个新包使用相同源码提交，由平台原生工具链构建；不把旧 Universal 包发布为这次 ARM 包。
-- **发布边界**：当前工作区的 Cloudflare 源仍不含线上 Record/limited-admin 扩展。四服务后台与迁移已在本地实现和联测；生产启用需要选择性合并到生产源并迁移，不可从此工作区整体覆盖。详细成品及验证状态见 `docs/releases/native-3.1.0.md`。
+- **生产发布**：授权完成后，已从当前线上版本选择性合并并发布 `c1ff094a-939e-4865-921a-4644f0231221`，100% 流量，迁移 0027 已应用。保留 Record、limited-admin、来源实际额度分摊及全部 11 个绑定；169 项隔离生产回归和 63 项线上验证通过，临时测试码已清理，原 19 个账号的码、绑定、权限及配置保持不变。现有码 Antigravity 默认关闭，管理员可单独开启。客户端更新清单未变。当前通用源码仍须与生产扩展增量合并后部署，不能整体覆盖。详细成品及验证状态见 `docs/releases/native-3.1.0.md`。
 
 ## 2026-12-07 · Claude / Grok 原生升级复核（源码修复，尚未重打包）
 
