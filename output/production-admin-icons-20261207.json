@@ -1,0 +1,37 @@
+{
+  "status": "deployed-and-verified",
+  "worker": "tokenx-licenses",
+  "origin": "https://auth.tokenx.dns.army",
+  "versionId": "def7513d-cf88-49df-b369-a4dc1c585662",
+  "previousVersionId": "c1ff094a-939e-4865-921a-4644f0231221",
+  "trafficPercent": 100,
+  "workerUnchangedSha256": "7badbceb03ba770a64ae6a581667df836bb40c2a06b9d62d223391b1ad906631",
+  "adminJsUnchangedSha256": "b04a8a5badef1d4e32d8d10e76b0f7782a67fd6baf5efa88877818e0391c92fc",
+  "adminAssets": {
+    "index.html": "9e3aa7eb5e45a31fbf042123b6bc79c213c34b90408820671176198294129295",
+    "admin.css": "35c4fd0376c48ac8df04d65e2764e99e495815f762812ca643f0fbb3a7227ac2"
+  },
+  "antigravityArtwork": {
+    "source": "assets/antigravity.png",
+    "embeddedBytes": 8796,
+    "sha256": "0ad69a643a58268ef25ebb3541f8bc7083627e15045635b4739147a113ed36fb"
+  },
+  "layout": {
+    "wideServiceGapPx": 18,
+    "tabletGridGapPx": 16,
+    "phoneGridColumnGapPx": 12,
+    "codexOpticalScale": 1.3,
+    "viewportsChecked": [1280, 930, 420]
+  },
+  "validation": {
+    "adminTestsPassed": 44,
+    "authorityAndEntryExactAssets": true,
+    "getAndHeadChecked": true,
+    "unauthenticatedAdminStill401": true,
+    "fullAdminRecordMarkersRetained": true,
+    "bindingsAndOperationalSettingsPreserved": true,
+    "existingLicensesPreserved": 19,
+    "databaseChanged": false
+  },
+  "rollbackPerformed": false
+}
