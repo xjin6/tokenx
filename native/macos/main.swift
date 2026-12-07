@@ -1282,6 +1282,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         return q["mode"] as? String == "credits" ? q["exhausted"] as? Bool == true || (q["remainingCredits"] as? NSNumber)?.doubleValue == 0 : u["quotaExhausted"] as? Bool == true || status["pauseReason"] as? String == "daily_limit_reached"
     }
     func serviceActive(_ name:String)->Bool {
+        guard status["connected"] as? Bool == true else{return false}
         let quota=status["quota"] as? [String:Any] ?? [:]
         let activeField=name=="codex" ? "effectiveActive":name+"EffectiveActive"
         return serviceSelected(name) && status["verified"] as? Bool == true && !exhausted &&

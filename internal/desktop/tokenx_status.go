@@ -51,6 +51,9 @@ func serviceSelected(status map[string]any, name string) bool {
 	return serviceAllowed(status, name) && status[name+"Enabled"] == true
 }
 func serviceActive(status map[string]any, name string) bool {
+	if status["connected"] != true {
+		return false
+	}
 	q, u := statusObject(status["quota"]), statusObject(status["usage"])
 	exhausted := u["quotaExhausted"] == true || status["pauseReason"] == "daily_limit_reached"
 	if q["mode"] == "credits" {

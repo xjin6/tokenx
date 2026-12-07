@@ -54,3 +54,10 @@ func TestAntigravityOnlySharesUsageAndCannotEscapeTheGrantedService(t *testing.T
 		t.Fatal("revoked Antigravity grant remained active")
 	}
 }
+
+func TestDisconnectedViewNeverAnimatesStaleServiceFlags(t *testing.T) {
+	s := map[string]any{"connected": false, "verified": true, "codexEnabled": true, "effectiveActive": true, "services": map[string]any{"codex": true}}
+	if anyServiceActive(s) || tokenxUsage(s).Active {
+		t.Fatal("disconnected stale status drives active animation")
+	}
+}

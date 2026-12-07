@@ -97,7 +97,14 @@ func isolatedPaintWindow(t testing.TB, dpi int) *Window {
 		for proc("PeekMessageW", uintptr(unsafe.Pointer(&msg)), 0, 0x12, 0x12, 1) != 0 {
 		}
 	})
+	// Use the production monitor-fitting path before reading live screen pixels.
+	// A hosted Windows runner can have a 768px-high desktop: a requested 144-DPI
+	// 622px canvas is taller than that display, and BitBlt cannot capture its
+	// clipped lower controls. The empty App is only the fixedSize mode sentinel;
+	// no bridge is started and no application method is called here.
+	w.app = &bridge.App{}
 	w.fixedSize(80, 0)
+	w.app = nil
 	if err := w.build(); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +174,7 @@ func TestWindowsLiveHeaderAndNativeStateRepaints(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = png.Encode(f, captureWindowPixels(t, w.Handle, 600, dashboardHeight*144/96, false))
+			err = png.Encode(f, captureWindowPixels(t, w.Handle, 400*w.dpi/96, dashboardHeight*w.dpi/96, false))
 			f.Close()
 			if err != nil {
 				t.Fatal(err)

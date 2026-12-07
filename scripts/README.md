@@ -10,7 +10,7 @@ existing npm commands, build tooling and release procedures keep working.
 | `npm start` | Start the local client; normal activation is still required |
 | `npm test` | Native Go regression tests |
 | `npm run test:legacy` | Retained JavaScript behavior and unchanged service regressions |
-| `npm run build:mac` | Stage outside OneDrive and build separate verified Apple Silicon/Intel archives |
+| `npm run build:mac` | Stage outside OneDrive and build a verified Apple Silicon archive |
 | `npm run build:win` | Build the native Windows x64 EXE; macOS cross-builds verify PE/resources |
 | `go run ./cmd/build -target darwin -arch universal` | Build the archive shape accepted by the current signed update feed |
 | `npm run tools:prepare` / `npm run tools:path` | Prepare or locate build dependencies outside OneDrive |
