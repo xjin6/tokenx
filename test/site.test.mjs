@@ -130,6 +130,7 @@ test("generated website data follows the latest complete public release", () => 
 
 test("homepage contains the product, update, and dual-platform download experience", () => {
   const app = read("src/App.jsx");
+  const css = read("src/styles.css");
   const index = read("index.html");
   const pageSource = index + "\n" + app;
 
@@ -144,6 +145,9 @@ test("homepage contains the product, update, and dual-platform download experien
   assert.match(app, /macOS Universal/);
   assert.match(app, /Windows x64/);
   assert.match(app, /When supported by your account/);
+  assert.match(css, /\.download-link::before/);
+  assert.match(css, /\.hero h1 > span\s*\{[\s\S]*?white-space:\s*nowrap/);
+  assert.doesNotMatch(app, /download-file|closing-section/);
   assert.doesNotMatch(pageSource, /3\.0\.0/);
 });
 

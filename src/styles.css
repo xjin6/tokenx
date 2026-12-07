@@ -339,6 +339,7 @@ main {
 
 .hero h1 > span {
   display: block;
+  white-space: nowrap;
 }
 
 .hero-gradient {
@@ -388,7 +389,8 @@ main {
   transition: transform 180ms ease, border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
 }
 
-.button::before {
+.button::before,
+.download-link::before {
   content: "";
   position: absolute;
   width: 55%;
@@ -400,7 +402,8 @@ main {
   transition: left 520ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
-.button:hover::before {
+.button:hover::before,
+.download-link:hover::before {
   left: 130%;
 }
 
@@ -1620,10 +1623,9 @@ main {
 
 .download-card {
   position: relative;
-  min-height: 370px;
   display: flex;
   flex-direction: column;
-  padding: 31px;
+  padding: 24px;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 24px;
@@ -1637,10 +1639,10 @@ main {
 .download-card::before {
   content: "";
   position: absolute;
-  width: 300px;
-  height: 300px;
-  right: -120px;
-  bottom: -170px;
+  width: 220px;
+  height: 220px;
+  right: -90px;
+  bottom: -150px;
   border: 1px solid rgba(136, 160, 230, 0.09);
   border-radius: 50%;
   box-shadow: 0 0 0 55px rgba(136, 160, 230, 0.02), 0 0 0 110px rgba(136, 160, 230, 0.01);
@@ -1659,9 +1661,10 @@ main {
 }
 
 .download-card-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
 }
 
 .platform-icon {
@@ -1693,36 +1696,22 @@ main {
   text-transform: uppercase;
 }
 
-.download-card h3 {
-  margin: 50px 0 0;
+.download-platform-copy {
+  min-width: 0;
+}
+
+.download-platform-copy h3 {
+  margin: 0;
   color: #eceef2;
-  font-size: 31px;
+  font-size: 25px;
   font-weight: 520;
   letter-spacing: -0.05em;
 }
 
-.download-card > p {
-  margin: 7px 0 0;
+.download-platform-copy p {
+  margin: 5px 0 0;
   color: #727783;
   font-size: 12px;
-}
-
-.download-file {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  margin-top: auto;
-  padding: 17px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.075);
-  color: #5f6470;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 8px;
-}
-
-.download-file span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .download-link {
@@ -1733,6 +1722,8 @@ main {
   align-items: center;
   justify-content: space-between;
   gap: 20px;
+  overflow: hidden;
+  margin-top: 22px;
   padding: 0 17px;
   border: 1px solid rgba(255, 255, 255, 0.13);
   border-radius: 13px;
@@ -1882,13 +1873,13 @@ main {
 
 @media (max-width: 1120px) {
   .hero {
-    grid-template-columns: minmax(360px, 0.8fr) minmax(470px, 1.2fr);
-    gap: 32px;
+    grid-template-columns: minmax(410px, 0.92fr) minmax(430px, 1.08fr);
+    gap: 28px;
     width: min(100% - 40px, 1080px);
   }
 
   .hero h1 {
-    font-size: clamp(60px, 7.4vw, 82px);
+    font-size: clamp(56px, 6.1vw, 70px);
   }
 
   .demo-window {
@@ -1896,7 +1887,7 @@ main {
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 960px) {
   .site-header {
     grid-template-columns: 1fr auto;
   }
@@ -2007,7 +1998,7 @@ main {
   }
 
   .hero h1 {
-    font-size: clamp(50px, 16.4vw, 72px);
+    font-size: clamp(48px, 12.5vw, 64px);
     line-height: 0.91;
   }
 
@@ -2170,8 +2161,7 @@ main {
   }
 
   .download-card {
-    min-height: 350px;
-    padding: 25px;
+    padding: 22px;
   }
 
   .install-note {
@@ -2213,7 +2203,7 @@ main {
   }
 
   .hero h1 {
-    font-size: 50px;
+    font-size: clamp(43px, 12.5vw, 50px);
   }
 
   .demo-topbar > span {

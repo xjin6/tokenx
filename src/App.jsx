@@ -111,11 +111,6 @@ function useReducedMotion() {
   return reduced;
 }
 
-function formatSize(bytes) {
-  if (!Number.isFinite(bytes)) return "";
-  return (bytes / 1024 / 1024).toFixed(1) + " MiB";
-}
-
 function PlatformIcon({ platform }) {
   if (platform === "mac") {
     return (
@@ -385,13 +380,11 @@ function DownloadCard({ platform, data, recommended }) {
     <article className={"download-card reveal" + (recommended ? " is-recommended" : "")}>
       <div className="download-card-top">
         <span className="platform-icon"><PlatformIcon platform={platform} /></span>
+        <div className="download-platform-copy">
+          <h3>{label}</h3>
+          <p>{note}</p>
+        </div>
         {recommended && <span className="recommended-chip">Recommended</span>}
-      </div>
-      <h3>{label}</h3>
-      <p>{note}</p>
-      <div className="download-file">
-        <span>{data.filename}</span>
-        <span>{formatSize(data.sizeBytes)}</span>
       </div>
       <a
         className="download-link"
