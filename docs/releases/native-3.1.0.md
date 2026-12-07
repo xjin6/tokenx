@@ -102,6 +102,15 @@ claim that a production migration or deployment occurred. A focused server/Admin
 patch is prepared at `output/antigravity-server-3.1.0.patch`; apply it selectively
 to the production source, preserving its Record/limited-admin differences.
 
+The production dashboard was checked read-only and still showed active version
+`f8b5d1aa` (the earlier inline-name Admin rollout). Wrangler 4.142.0 is now
+available on this Windows machine: a temporary install used the repository's
+existing public npm mirror with all lockfile integrity hashes retained. CLI
+OAuth reached Cloudflare's explicit authorization page for account/user read,
+Worker scripts and D1 write access. That new access was not approved during the
+unattended task; the login flow was cancelled cleanly. No production schema,
+Worker version, grants, customer rows or signed update feed were changed.
+
 Apple Silicon packages are manual-install ARM packages. The existing
 `darwin-universal` signed feed must not be pointed at a thin archive. The current
 feed and existing activation/device identities are retained.
