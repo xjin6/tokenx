@@ -622,21 +622,6 @@ export default function App() {
         <FeatureSection />
         <UpdatesSection data={data} />
         <DownloadSection data={data} platform={platform} />
-
-        <section className="closing-section" aria-label="Get TokenX">
-          <div className="closing-orbit" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-          </div>
-          <LogoMark className="closing-mark reveal" />
-          <p className="section-kicker reveal">TOKENX</p>
-          <h2 className="reveal">Less switching.<br />More making.</h2>
-          <a className="button button-primary reveal" href={smartDownload.url}>
-            Download v{data.version}
-            <DownloadIcon />
-          </a>
-        </section>
       </main>
 
       <footer className="site-footer">

@@ -1106,8 +1106,7 @@ main {
 
 .section-heading h2,
 .release-heading h2,
-.download-heading h2,
-.closing-section h2 {
+.download-heading h2 {
   margin: 0;
   color: #f2f3f6;
   font-size: clamp(50px, 6vw, 84px);
@@ -1801,90 +1800,6 @@ main {
   width: 15px;
 }
 
-.closing-section {
-  position: relative;
-  min-height: 670px;
-  display: flex;
-  overflow: hidden;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  background:
-    radial-gradient(circle at 50% 58%, rgba(90, 106, 198, 0.16), transparent 22%),
-    radial-gradient(circle at 50% 50%, rgba(93, 75, 181, 0.07), transparent 46%),
-    #050507;
-  text-align: center;
-}
-
-.closing-section::after {
-  content: "";
-  position: absolute;
-  width: 70%;
-  height: 45%;
-  bottom: -38%;
-  border-radius: 50%;
-  background: rgba(107, 121, 225, 0.32);
-  filter: blur(85px);
-}
-
-.closing-mark {
-  width: 74px;
-  height: 58px;
-  margin-bottom: 26px;
-  object-fit: contain;
-  filter: drop-shadow(0 0 24px rgba(125, 157, 255, 0.32));
-}
-
-.closing-section .section-kicker {
-  margin-bottom: 18px;
-}
-
-.closing-section h2 {
-  font-size: clamp(58px, 8vw, 108px);
-}
-
-.closing-section .button {
-  z-index: 3;
-  margin-top: 38px;
-  padding: 0 20px;
-}
-
-.closing-orbit {
-  position: absolute;
-  width: min(720px, 86vw);
-  aspect-ratio: 1;
-  border: 1px solid rgba(138, 158, 225, 0.075);
-  border-radius: 50%;
-  animation: orbit-spin 30s linear infinite;
-}
-
-.closing-orbit::before,
-.closing-orbit::after {
-  content: "";
-  position: absolute;
-  inset: 13%;
-  border: 1px solid rgba(138, 158, 225, 0.055);
-  border-radius: 50%;
-}
-
-.closing-orbit::after {
-  inset: 27%;
-}
-
-.closing-orbit i {
-  position: absolute;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #99b5ff;
-  box-shadow: 0 0 20px 4px rgba(128, 158, 255, 0.43);
-}
-
-.closing-orbit i:nth-child(1) { top: 5%; left: 31%; }
-.closing-orbit i:nth-child(2) { right: 9%; bottom: 27%; width: 4px; height: 4px; }
-.closing-orbit i:nth-child(3) { bottom: 8%; left: 29%; width: 3px; height: 3px; }
-
 .site-footer {
   position: relative;
   display: grid;
@@ -2192,8 +2107,7 @@ main {
 
   .section-heading h2,
   .release-heading h2,
-  .download-heading h2,
-  .closing-section h2 {
+  .download-heading h2 {
     font-size: clamp(44px, 14vw, 66px);
   }
 
@@ -2268,11 +2182,6 @@ main {
 
   .install-note a {
     margin-top: 5px;
-  }
-
-  .closing-section {
-    min-height: 590px;
-    padding: 0 20px;
   }
 
   .site-footer {
