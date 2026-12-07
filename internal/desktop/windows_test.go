@@ -67,12 +67,23 @@ func TestNativeWindowControlsSizeSettingsAndTrayLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- Run(a, true) }()
+	go func() {
+		done <- Run(a, true)
+		close(done)
+	}()
 	t.Cleanup(func() {
 		if h := ownWindow(); h != 0 {
 			proc("PostMessageW", h, 0x111, idQuit, 0)
 		}
 		_ = a.Stop()
+		// A failed assertion must not leave the window/class or its UI thread
+		// alive while the next isolated test starts. The closed channel also
+		// makes this safe after the normal quit assertion consumed the result.
+		select {
+		case <-done:
+		case <-time.After(8 * time.Second):
+			t.Error("isolated native window did not finish cleanup")
+		}
 	})
 	waitFor(t, func() bool { return ownWindow() != 0 })
 	h := ownWindow()
@@ -116,9 +127,14 @@ func TestNativeWindowControlsSizeSettingsAndTrayLifecycle(t *testing.T) {
 	if proc("GetWindowLongW", proc("GetDlgItem", h, idToken), ^uintptr(15))&0x20 == 0 {
 		t.Fatal("token field is not protected")
 	}
-	if proc("GetWindowLongW", proc("GetDlgItem", h, idLogin), ^uintptr(15))&0x10000000 == 0 || proc("GetWindowLongW", proc("GetDlgItem", h, idToken), ^uintptr(15))&0x10000000 == 0 {
-		t.Fatal("activation entry is not present on the sign-in screen")
-	}
+	// Font/focus paints briefly call WM_SETREDRAW(false), which clears a
+	// BUTTON's WS_VISIBLE flag. A cross-thread query can catch that interval
+	// after the DPI messages. Require both controls to become visible together
+	// within the same bounded deadline used for the other asynchronous UI states.
+	waitFor(t, func() bool {
+		return proc("GetWindowLongW", proc("GetDlgItem", h, idLogin), ^uintptr(15))&0x10000000 != 0 &&
+			proc("GetWindowLongW", proc("GetDlgItem", h, idToken), ^uintptr(15))&0x10000000 != 0
+	})
 	if proc("IsWindowEnabled", proc("GetDlgItem", h, idLogin)) != 0 {
 		t.Fatal("empty tokens can be submitted")
 	}
