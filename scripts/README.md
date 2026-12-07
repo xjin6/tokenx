@@ -8,20 +8,21 @@ existing npm commands, build tooling and release procedures keep working.
 | Command | Purpose |
 | --- | --- |
 | `npm start` | Start the local client; normal activation is still required |
-| `npm test` | Default client/service regression tests |
-| `npm run build:mac` | Stage outside OneDrive and build a verified Mac ZIP |
-| `npm run build:win` | Build the Windows EXE and matching ZIP on Windows x64 |
-| `npm run build:win -- --cross` | Package Windows on macOS using validated native-helper provenance and static artifact checks |
+| `npm test` | Native Go regression tests |
+| `npm run test:legacy` | Retained JavaScript behavior and unchanged service regressions |
+| `npm run build:mac` | Stage outside OneDrive and build separate verified Apple Silicon/Intel archives |
+| `npm run build:win` | Build the native Windows x64 EXE; macOS cross-builds verify PE/resources |
+| `go run ./cmd/build -target darwin -arch universal` | Build the archive shape accepted by the current signed update feed |
 | `npm run tools:prepare` / `npm run tools:path` | Prepare or locate build dependencies outside OneDrive |
 | `node scripts/check-client-branding.js` | Check the client source/asset allowlist and branding |
 | `npm run build:device` / `npm run test:device` | Build/check a native credential helper using disposable test identities |
 | `npm run test:mac` | Native window lifecycle check with a disposable child process |
 | `npm run test:mac:smoke` | Explicit interactive smoke test; opens an isolated test application |
 
-The build implementation is in `build-local.js`, `build-mac-app.sh`, `build-win.js`,
-`build-device-helper.js` / `.sh`, `set-icon.js`, and `archive-windows.ps1`.
-`build-win.sh` forwards to the Windows build entry. `tool-dependencies.js`,
-`run-tool.js`, and `client-assets.js` are shared tooling helpers.
+The native build implementation is in `cmd/build`; `build-mac-app.sh` and
+`build-win.sh` forward to it. Earlier Node/pkg build helpers remain as historical
+references. Service development still uses `tool-dependencies.js` and `run-tool.js`
+to keep dependencies outside OneDrive. See the [native client contract](../docs/features/native-client.md).
 
 Additional local service checks use temporary databases and mocked upstreams:
 

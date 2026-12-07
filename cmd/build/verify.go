@@ -1,0 +1,291 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"debug/buildinfo"
+	"debug/macho"
+	"debug/pe"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"time"
+	"unicode/utf16"
+)
+
+func sourceSnapshot(root string) (map[string]string, error) {
+	snapshot := map[string]string{}
+	entries := []string{"go.mod", "package.json", "cmd", "internal", "native", "assets"}
+	if _, err := os.Stat(filepath.Join(root, "go.sum")); err == nil {
+		entries = append(entries, "go.sum")
+	}
+	for _, entry := range entries {
+		err := filepath.WalkDir(filepath.Join(root, entry), func(path string, info os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if info.IsDir() {
+				return nil
+			}
+			if !info.Type().IsRegular() {
+				return fmt.Errorf("non-regular build source: %s", path)
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			sum, err := checksum(path)
+			if err != nil {
+				return err
+			}
+			snapshot[filepath.ToSlash(rel)] = sum
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return snapshot, nil
+}
+
+func unchangedSources(before map[string]string, root string) error {
+	after, err := sourceSnapshot(root)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(before, after) {
+		return errors.New("source changed during native packaging; rebuild before publishing")
+	}
+	return nil
+}
+
+func verifyRuntime(workspace string, env []string, binaryPath, version string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binaryPath, "--self-test")
+	cmd.Dir = workspace
+	cmd.Env = env
+	data, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("native self-test: %w: %s", err, data)
+	}
+	var result struct {
+		Version string `json:"version"`
+		Runtime string `json:"runtime"`
+		Native  bool   `json:"native"`
+	}
+	if err = json.Unmarshal(data, &result); err != nil {
+		return fmt.Errorf("native self-test JSON: %w", err)
+	}
+	if result.Version != version || result.Runtime != "go" || !result.Native {
+		return fmt.Errorf("unexpected native self-test: %s", data)
+	}
+	return nil
+}
+
+func verifyMac(workspace string, env []string, app, version string, selected []string, selfTest bool) error {
+	specs, err := macArchitectures(selected)
+	if err != nil {
+		return err
+	}
+	executables := []struct {
+		path   string
+		cpu    macho.Cpu
+		goArch string
+	}{}
+	expected := map[macho.Cpu]bool{}
+	for _, spec := range specs {
+		cpu := macho.CpuArm64
+		if spec.goArch == "amd64" {
+			cpu = macho.CpuAmd64
+		}
+		executables = append(executables, struct {
+			path   string
+			cpu    macho.Cpu
+			goArch string
+		}{filepath.Join(app, "Contents", "Resources", "bin", spec.binary), cpu, spec.goArch})
+		expected[cpu] = true
+	}
+	launcher := filepath.Join(app, "Contents", "MacOS", "tokenx")
+	architectures, err := machoArchitectures(launcher)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(architectures, expected) {
+		return fmt.Errorf("Cocoa launcher architectures %v do not match requested %v", architectures, expected)
+	}
+	files, err := os.ReadDir(filepath.Join(app, "Contents", "Resources", "bin"))
+	if err != nil {
+		return err
+	}
+	if len(files) != len(executables)+1 {
+		return errors.New("native core directory contains an unexpected architecture or extra file")
+	}
+	for _, entry := range executables {
+		file, err := macho.Open(entry.path)
+		if err != nil {
+			return err
+		}
+		cpu := file.Cpu
+		file.Close()
+		if cpu != entry.cpu {
+			return fmt.Errorf("wrong architecture: %s", entry.path)
+		}
+		info, err := buildinfo.ReadFile(entry.path)
+		if err != nil || info.Path != "github.com/xjin6/tokenx/cmd/tokenx" {
+			return fmt.Errorf("missing Go native core identity: %s (%v)", entry.path, err)
+		}
+	}
+	helper := filepath.Join(app, "Contents", "Resources", "bin", "tokenx-device-key")
+	helperArchitectures, e := machoArchitectures(helper)
+	if e != nil || !reflect.DeepEqual(helperArchitectures, expected) {
+		return errors.New("native device helper architecture mismatch")
+	}
+	paths := []string{launcher, helper}
+	for _, entry := range executables {
+		paths = append(paths, entry.path)
+	}
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode().Perm() != 0755 {
+			return fmt.Errorf("executable permissions are not 755: %s", path)
+		}
+	}
+	if err = run(workspace, env, "codesign", "--verify", "--deep", "--strict", app); err != nil {
+		return err
+	}
+	if selfTest {
+		for _, entry := range executables {
+			if entry.goArch == runtime.GOARCH {
+				return verifyRuntime(workspace, env, entry.path, version)
+			}
+		}
+		fmt.Printf("Runtime self-test skipped: this %s host cannot natively execute the selected %s core.\n", runtime.GOARCH, strings.Join(selected, ","))
+	}
+	return nil
+}
+
+func machoArchitectures(path string) (map[macho.Cpu]bool, error) {
+	fat, err := macho.OpenFat(path)
+	if err == nil {
+		defer fat.Close()
+		result := map[macho.Cpu]bool{}
+		for _, arch := range fat.Arches {
+			result[arch.Cpu] = true
+		}
+		return result, nil
+	}
+	if !errors.Is(err, macho.ErrNotFat) {
+		return nil, err
+	}
+	thin, err := macho.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer thin.Close()
+	return map[macho.Cpu]bool{thin.Cpu: true}, nil
+}
+
+func verifyWindows(path, version string) error {
+	f, err := pe.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	header, ok := f.OptionalHeader.(*pe.OptionalHeader64)
+	if f.Machine != pe.IMAGE_FILE_MACHINE_AMD64 || !ok || header.Subsystem != 2 {
+		return errors.New("Windows release must be an x64 GUI PE executable")
+	}
+	section := f.Section(".rsrc")
+	if section == nil {
+		return errors.New("Windows release is missing native resources")
+	}
+	data, err := section.Data()
+	if err != nil {
+		return err
+	}
+	if len(data) < 16 {
+		return errors.New("invalid Windows resources")
+	}
+	named, ids := int(binary.LittleEndian.Uint16(data[12:])), int(binary.LittleEndian.Uint16(data[14:]))
+	if named != 0 || ids < 4 || 16+ids*8 > len(data) {
+		return errors.New("invalid Windows resource directory")
+	}
+	kinds := map[uint32]bool{}
+	for i := 0; i < ids; i++ {
+		kinds[binary.LittleEndian.Uint32(data[16+i*8:])] = true
+	}
+	for _, kind := range []uint32{3, 14, 16, 24} {
+		if !kinds[kind] {
+			return fmt.Errorf("missing Windows resource type %d", kind)
+		}
+	}
+	units := utf16.Encode([]rune(version + "\x00"))
+	encoded := make([]byte, len(units)*2)
+	for i, u := range units {
+		binary.LittleEndian.PutUint16(encoded[i*2:], u)
+	}
+	if !bytes.Contains(data, encoded) || !bytes.Contains(data, []byte(`version="`+numericVersion(version)+`"`)) {
+		return errors.New("Windows version or manifest mismatch")
+	}
+	info, err := buildinfo.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if info.Path != "github.com/xjin6/tokenx/cmd/tokenx" || !strings.HasPrefix(info.GoVersion, "go1.") {
+		return errors.New("Windows release is not the native Go core")
+	}
+	return nil
+}
+
+func recordBuild(source, destination string, plan releasePlan, version string, installedBytes int64, sources map[string]string, created time.Time) error {
+	file := filepath.Join(destination, plan.Filename)
+	sum, err := checksum(file)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		return err
+	}
+	value := map[string]any{"product": "TokenX", "version": version, "target": plan.Target, "architecture": plan.Architecture, "architectures": plan.Architectures, "createdUTC": created.Format(time.RFC3339), "file": plan.Filename, "bytes": info.Size(), "sha256": sum, "sources": sources, "sourceUnchangedDuringBuild": true, "native": true, "runtime": "go", "host": runtime.GOOS + "/" + runtime.GOARCH, "runtimeSelfTest": plan.canSelfTest(runtime.GOOS, runtime.GOARCH), "released": false}
+	value["buildDate"] = buildDateStamp(created)
+	if installedBytes <= 0 {
+		installedBytes = info.Size()
+	}
+	value["unpackedBytes"] = installedBytes
+	coverage := map[string]bool{}
+	for _, architecture := range plan.Architectures {
+		coverage[architecture] = plan.Target == runtime.GOOS && architecture == runtime.GOARCH
+	}
+	value["archSelfTest"] = coverage
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	output := filepath.Join(source, "output")
+	if err = os.MkdirAll(output, 0700); err != nil {
+		return err
+	}
+	temporary, err := os.CreateTemp(output, ".native-build-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporary.Name())
+	_, err = temporary.Write(append(data, '\n'))
+	closeErr := temporary.Close()
+	if err = errors.Join(err, closeErr); err != nil {
+		return err
+	}
+	return replaceRelease(temporary.Name(), filepath.Join(output, plan.provenanceName()))
+}

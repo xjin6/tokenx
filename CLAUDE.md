@@ -1,6 +1,6 @@
 # TokenX
 
-Local bridge that proxies inference for Codex. TokenX is the current product name; runtime storage and provider identifiers use TokenX. Existing TokenX device/session identities remain stable during upgrades.
+Native local bridge for Codex, Claude and Grok: shared Go core, Cocoa/Swift on macOS, Win32/Go on Windows. The 3.0.0 native package contains no Node runtime or HTML interface. Existing TokenX device/session identities remain stable during upgrades. Read FEATURE_UPDATES.md and docs/features/native-client.md for the current migration and validation status.
 
 ## NEVER kill a running TokenX or Kobashi process
 
@@ -29,12 +29,14 @@ Editing files, building, and verifying logic against a copy are all fine — non
 
 - `18921` — Codex bridge (`~/.codex/config.toml` → `model_providers.tokenx`)
 - `18922` — TokenX interface and control API
+- `18923` — Claude gateway
+- `18924` — Grok gateway
 
 The Codex provider is written at startup and restored on exit. A port showing as busy is normal operation, not a stale process to clean up.
 
 ## Config injection
 
-`writeCodexConfig()` injects; `restoreCodexConfig()` undoes it.
+The native `App.injectCodex()`/`App.restoreCodex()` and Claude/Grok counterparts manage configuration. The original `index.js`/`src/` functions remain the historical behavior reference.
 
 `stripInjectedCodexConfig()` exists because the old restore path deleted the user's entire `config.toml` when no `.bak` was present, taking their notify/marketplaces/plugins/mcp_servers config with it. Keep restore surgical — remove only the injected `model_provider` line and `[model_providers.*]` section, never the file.
 
@@ -48,8 +50,9 @@ The local administrator's service-secret backup is under `~/.tokenx-admin/`, out
 
 ## Repository layout
 
-- `index.js` remains the real application entry and uses client modules in `src/`.
-- `assets/` keeps client UI, original artwork and public configuration at their existing paths.
+- `cmd/tokenx` is the production native entry; `internal/bridge`, `internal/license`, `internal/communications` and `internal/desktop` contain its runtime.
+- `index.js`/`src/` remain the 2.5.0 behavior reference, checked through `npm run test:legacy`.
+- `assets/` keeps original artwork and public configuration; `assets/ui.html` is the visual reference and is not included in native packages.
 - Native sources are grouped under `native/macos/` and `native/windows/`.
 - Hosted code is grouped under `services/cloudflare/` and `services/edgeone/`; server pricing data is under `services/shared/`.
 - Public documentation is indexed by `docs/README.md`. The ignored private administrator guide remains at `docs/TokenX-Admin-Guide.md`.
@@ -58,12 +61,16 @@ The local administrator's service-secret backup is under `~/.tokenx-admin/`, out
 ## Build
 
 ```bash
-npm run build:mac     # staged pkg + swiftc + bundle + verified ZIP → dist/TokenX_Mac.zip
-npm run build:win     # pkg + system csc → single tokenx.exe and matching one-EXE Windows ZIP in dist
+go test -race ./...
+go vet ./...
+npm run test:legacy
+npm run test:mac
+npm run build:mac     # staged Go + Cocoa + secure helper; separate arm64/Intel archives
+npm run build:win     # Go + embedded native credential helper; single Windows x64 EXE
 ```
 
-Version comes from `package.json` only. The macOS command delegates to `scripts/build-local.js`, which copies approved client sources to a unique local temporary directory. `build-mac-app.sh` stamps only that copy through the `/* BUILD_STAMP */` marker; the working source is never stamped or overwritten on exit. Don't hard-code the version anywhere else.
+Version comes from `package.json` only. `cmd/build` copies approved client sources to a unique temporary workspace outside OneDrive, sets the version through Go linker flags and verifies that the source snapshot did not change during the build. Go 1.26 and Xcode command-line tools are required for macOS. Target requirements are macOS 12+ and Windows 10/11 x64. Old Node/pkg helpers are retained for historic builds only.
 
-macOS publishes only `dist/TokenX_Mac.zip` and its `.sha256` sidecar. Compiler output, the unpacked app and extraction checks stay outside OneDrive and are removed after success or failure. `TOKENX_BUILD_TMPDIR` can select local scratch; tool dependencies continue using the existing `TOKENX_DEPENDENCY_ROOT` cache. Neither may point into the repository or OneDrive. Do not bypass the staging wrapper. Source changes during a build block publication rather than silently overwriting the user's edits.
+The default Mac build produces `TokenX-macOS-arm64.zip` and `TokenX-macOS-x64.zip`. Explicit `-arch universal` retains `TokenX.zip` compatibility with the current signed update feed without changing the backend. `-output` may put finished artifacts outside OneDrive. Compiler output, the unpacked app and extraction checks stay outside OneDrive and are removed after success or failure. `TOKENX_BUILD_TMPDIR` selects local scratch and may not point into the repository or OneDrive. Source changes during a build block publication rather than overwriting edits.
 
 The ZIP must pass the updater's archive validation and a real extraction check: 755 permissions for wrapper, both runtimes and device helper; expected CPU architectures; valid complete bundle signature. Existing legacy `dist/TokenX.app` is not automatically deleted or used as a build target. Archive it only after the user has a verified replacement. Extract installation ZIPs outside the checkout: `open -a TokenX` can select a same-ID build copy instead of the installed app.

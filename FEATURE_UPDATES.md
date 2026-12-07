@@ -1,5 +1,24 @@
 # TokenX 功能更新
 
+## 2026-12-07 · Claude / Grok 原生升级复核（源码修复，尚未重打包）
+
+- **已包含的上游修复**：Claude 两处 effort 字段兼容、`behavesAs/maxEffort`、`xhigh/max`、首次启动前完整模型目录、1M 与实际输入预算；Grok 逐模型窗口/effort 更新、已确认窗口刷新、SSE 首包等，与 Kobashi 3.0.0 后续修复保持一致。
+- **Claude Desktop 身份**：修正机械迁移遗留的 profile UUID，继续使用旧 TokenX 的稳定 UUID。旧 JS 创建的动态端口配置能在原 profile 下升级，首次启用就获得完整 effort 元数据；不会接管 Kobashi 的独立 profile。
+- **Claude 配置所有权**：CLI 延续 `claude-code-state.json`、原随机 gateway key 与 `CLAUDE_CONFIG_DIR`，先恢复仍由旧 TokenX 管理的动态端口，再建立原生配置，避免退出时恢复失效端口。Desktop 按 `expected/previousExpected` 仅恢复仍归自身管理的字段，保留用户运行期间的模型、地址和凭证修改。原生 CLI 与 Desktop 均验证同一个本地 gateway key。
+- **Grok 升级**：识别旧 TokenX 使用的精确 `127.0.0.1` 动态端口路由，同时保留完整 profile 身份校验。旧偏好文件没有 `grokRevision` 时从原文件产生稳定 revision，避免独立网关轮询时反复取消未变化的请求。
+- **验证**：完整 `go test -race ./...`、`go vet ./...` 通过，102 项 Claude/Grok JS 回归全部通过，Windows bridge 测试交叉编译通过。新增测试使用实际旧 JS 创建 CLI/Desktop 配置，并覆盖升级、effort、手动切换、异常中断恢复和拒绝外部 profile；未操作真实安装的客户端或设置。
+- **交付状态**：以上是上一轮原生构建后的源码增量。桌面 `TokenX-native-review` 中此前四个包尚未包含本轮修复；正式测试/分发前需要重新构建。本轮没有改服务器、发码、数据库或线上更新清单，也没有自动重打包。
+
+## 2026-12-07 · 3.0.0 原生客户端迁移（本地源码）
+
+- **基准**：Kobashi `500c27e` / `d323696` 的 3.0.0 Go 核心、Cocoa 和 Win32 实现，逐项保留 Codex 动态模型验证、Fast、图片 MCP、Claude Code/Desktop、WebSearch、Grok profile 和配置恢复行为。已有 JavaScript 保留为 TokenX 2.5.0 行为参考；原生安装包不携带 Node/V8、HTML 或浏览器引擎。
+- **TokenX 专属授权**：新增 `internal/license`，仍使用当前服务地址、P-256 设备签名、平台 secure session、`tokenx-usage-v2` / `tokenx-ai-credits-v1`。保留现有激活码、设备身份、每日时长和总 Credit 限制、服务权限、来源范围、迟到报告及持久重试队列。客户端不保存或接受上游 GitHub 原始 token；服务器、发码、数据库及线上部署未改动。
+- **原生界面**：保持 `assets/ui.html` 的深色布局与 400×576 尺寸、三服务共用卡片、用量和到期日期、Connect/Disconnect 对齐、底部像素动画、消息/更新入口。macOS 使用原生 Cocoa，Windows 使用 Win32/GDI 并保持 DPI/小屏适配。Mac 状态菜单有 TokenX template 图标、三个服务开关、Show/Quit、About；关闭窗口继续后台运行，正常 Quit 恢复受管理配置。
+- **升级连续性**：平台 helper 的密钥/会话命名空间保持不变；会话偏好和 `~/.tokenx/ai-usage` 队列可沿用。Claude 桥接别名保持 `claude-sonnet-tx-*`，Codex 兼容 provider 来自既有服务器授权。消息与更新移植到 `internal/communications`，仍校验原签名清单、下载哈希和安装目标，支持失败回滚。
+- **TokenX 大请求修复保留**：原有 128 MiB 本地限制、incoming gzip、仅在明确 HTTP 413 后进行一次无损 gzip 重试，以及不含正文的本地诊断日志均移植到 `internal/bridge/payload*.go`。重试重新检查授权；失败的 413 不计入 AI 用量，不删除图片、工具或对话内容。
+- **验证**：Go race 全包检查通过；原 TokenX JavaScript/Worker 回归 923 项中 906 通过、17 项按平台/环境跳过、0 失败。隔离测试实际运行未改动 Worker 与内存 SQLite，验证 Go 激活、续期、时长报告、150 Credit 记账/850 Remaining、原设备恢复和后台禁用后的请求拒绝。Cocoa 与原 HTML 使用同一合成状态对照 connected/idle/paused/credit/unavailable/error 截图。
+- **交付状态**：已生成 3.0.0 本地 Apple Silicon、Intel、Windows x64 验证包，分别约 4.05 MB、4.44 MB、9.55 MB；另生成 8.22 MB 通用 Mac 包并通过新旧更新器的真实 archive/bundle 校验，以保持现有更新清单兼容。Mac 原生菜单/生命周期 36 项断言通过；Windows 和 Intel 为交叉构建、静态验证，未冒充目标机执行。没有发布服务器或客户端更新清单，没有安装或重启用户正在使用的应用。完整记录见 `docs/features/native-client.md`。
+
 ## 2026-12-01 · 在线统计基线重置
 
 - 线上 19 个账号的累计连接时长、每日时长、AI credits、请求计数、定价重算记录和历史估算已清零；激活码、账号状态、到期时间、设备绑定、服务权限和限额保持不变。

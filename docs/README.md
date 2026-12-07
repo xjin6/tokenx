@@ -20,6 +20,7 @@ status.
 
 ## Feature contracts
 
+- [Native client](features/native-client.md): Go/Cocoa/Win32 migration, preserved activation and server contracts, native builds and validation boundaries.
 - [TokenX feature updates](../FEATURE_UPDATES.md) tracks Codex changes synchronized from Kobashi, their verification scope and release status.
 - [Codex icon launch](features/codex-icon-launch.md): existing-icon desktop launch,
   per-app macOS proxy settings, Windows activation and preserved authorization.

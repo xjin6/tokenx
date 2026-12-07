@@ -1,14 +1,18 @@
 # Repository structure
 
 This layout groups the client, native platform code and hosted services without
-changing their runtime responsibilities. `index.js` remains the real application
-entry, and the existing root npm commands and script filenames remain available.
+changing the hosted service responsibilities. Since 3.0.0, `cmd/tokenx` is the
+native application entry. The existing root npm commands remain available;
+`index.js` and `src/` are retained as the 2.5.0 behavior reference.
 
 ```text
 tokenx/
-├── index.js                 Application entry and local servers
-├── src/                     Client modules (formerly lib/)
-├── assets/                  Existing client UI, artwork and public config
+├── cmd/tokenx/              Native Go application entry
+├── cmd/build/               Staged native build and verification
+├── internal/                Native bridge, licensing, messages/update and Win32 UI
+├── index.js                 Retained 2.5.0 application reference
+├── src/                     Retained JavaScript client behavior reference
+├── assets/                  Original UI reference, native artwork and public config
 ├── native/
 │   ├── macos/               Native window and secure-storage helper
 │   └── windows/             CNG/DPAPI device helper
@@ -34,10 +38,10 @@ tokenx/
 
 ## Boundaries
 
-`src/` contains reusable client modules; it does not add another launcher layer.
-The local interface and public client configuration remain in `assets/` so the
-entry point and package asset paths stay stable. Platform-specific source lives
-in `native/`, while packaged helper paths and installed device-storage locations
+Native client implementation lives in `internal/`; `src/` and `assets/ui.html`
+remain regression references. Public service configuration and updater trust keys
+remain in `assets/`. Cocoa and the platform credential helpers live in `native/`,
+while Win32 UI lives in `internal/desktop`. Installed device-storage locations
 remain unchanged.
 
 Each hosted service keeps its own package/configuration files. Relative imports
@@ -77,7 +81,7 @@ a separate build is requested.
 
 ## Where new files belong
 
-- Client behavior goes in `src/`; hosted API behavior stays with its service.
+- Native client behavior goes in `internal/`; hosted API behavior stays with its service.
 - Client artwork stays in `assets/`; web-only Admin/Support assets stay under
   `services/cloudflare/public/`.
 - Feature rules belong in `docs/features/`; dated release results belong in

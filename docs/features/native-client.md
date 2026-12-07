@@ -1,0 +1,94 @@
+# Native TokenX client
+
+The 3.0.0 source uses the shared Go bridge from Kobashi 3.0.0 (`500c27e`, release ledger `d323696`), a Cocoa/Swift macOS interface and a Win32/Go Windows interface. TokenX authentication, service permissions, quotas, telemetry, inbox and signed updates remain TokenX-specific. The existing Worker, D1 schema, Tencent relay and activation-code protocols are unchanged by this migration.
+
+**Source/build status:** the later December 7 Claude/Grok upgrade audit added
+source fixes after the candidate builds recorded below. Those candidate ZIPs/EXE
+do not include the audit fixes and must be rebuilt before distribution. The audit
+did not publish or repackage them.
+
+The audit preserves TokenX's installed Claude Desktop profile UUID and CLI
+ownership journal, dynamic-port migration, custom `CLAUDE_CONFIG_DIR`, stable
+local gateway key, and matching-fields-only restore. It also recognizes old
+TokenX Grok dynamic ports under the full existing ownership checks, and derives
+a stable Grok revision when v2 preferences omit that field. These are TokenX
+upgrade differences; the latest Kobashi effort/window/startup corrections were
+already included. Actual retained-JavaScript fixtures verify upgrade to native
+and restoration without touching installed application settings.
+
+## Runtime and source layout
+
+- `cmd/tokenx`: native executable, local control authentication, helper discovery, image MCP mode and isolated-home options.
+- `internal/bridge`: shared Codex/Claude/Grok behavior plus TokenX authorization and response accounting hooks. The production executable always constructs a licensing client; the shared bridge's direct-account behavior exists only in isolated reference fixtures.
+- `internal/bridge/payload*.go`: preserved TokenX-specific lossless HTTP 413 recovery, identity/gzip 128 MiB input bounds, one recovery across authentication/compatibility retries, and private bounded diagnostic metadata. An isolated real-Worker test proves the failed 413 is not charged and the successful retry is charged once.
+- `internal/license`: existing secure device helper, activation/renewal, monotonic leases, shared time and credit quotas, service checks and durable reporting.
+- `internal/communications`: existing signed inbox and Ed25519 update-feed contract, bounded downloads, hash/archive/native binary validation and recoverable install.
+- `native/macos/main.swift`: Cocoa dashboard, menu bar, Dock/window lifecycle, notifications and updates.
+- `internal/desktop`: Windows native dashboard, DPI sizing, tray and interaction; shared visual geometry assertions.
+- `cmd/build`: staged Go/Swift/native-resource builds outside the synced checkout.
+
+The old JavaScript and `assets/ui.html` remain the behavioral/visual reference and support the unchanged backend's development workflow. They are not shipped in the native client. Go 1.26 and Xcode command-line tools are required for macOS builds. Native macOS requires macOS 12 or later; Windows targets Windows 10/11 x64.
+
+## Local commands
+
+```sh
+go test -race ./...
+go vet ./...
+npm run test:legacy
+go run ./cmd/build -test-mac
+go run ./cmd/build -target darwin
+go run ./cmd/build -target windows
+```
+
+The default macOS build creates separate Apple Silicon and Intel archives, matching the latest Kobashi packaging. An explicit `-target darwin -arch universal` creates the existing `TokenX.zip` shape for compatibility with the current `darwin-universal` signed update feed. This compatibility option does not change or publish that feed.
+
+Use `--home <temporary-directory> --port-offset <unused-offset> --no-startup-registration --no-open` for isolated runtime checks. An isolated home uses a test device namespace and isolated configuration/environment; it must never impersonate a production device. Do not stop or replace a running TokenX/Kobashi to validate a build.
+
+## Upgrade and verification boundaries
+
+Activation codes remain valid. Secure helper namespaces, device keys, service endpoint, release public key, saved bridge preferences and durable AI-usage batch IDs are preserved. No server migration is needed. A source change invalidates model caches and active response contexts. Only the server's granted services can be enabled; finite usage must have a valid lease. Credit exhaustion blocks new requests while admitted requests finish and report their cost.
+
+The protocol tests run the existing Worker with an in-memory SQLite binding and mocked GitHub, including activation, renewal, shared time, credits, preserved device identity and revocation. They do not consume production accounts or model credits. UI checks use synthetic states and isolated Cocoa processes. Windows cross-compilation and PE checks are recorded separately from execution on a Windows machine.
+
+The migration has not been published to GitHub Releases, Tencent downloads or the production update feed.
+
+## Local build validation, 2026-12-07
+
+The final platform candidates were built from the frozen source after the 413
+recovery and archive compatibility checks. Their destination is the desktop
+`TokenX-native-review` folder, outside OneDrive. Native Mac ZIPs use a plain
+archive containing only `TokenX.app/`; no AppleDouble `__MACOSX` entries are
+included, so both existing and native updater archive validators can read them.
+
+| Target | File | Download bytes | Unpacked bytes | Execution validation |
+| --- | --- | ---: | ---: | --- |
+| Apple Silicon | `TokenX-macOS-arm64.zip` | 4,052,288 | 9,368,420 | Native Go `--self-test` passed |
+| Intel Mac | `TokenX-macOS-x64.zip` | 4,438,510 | 10,044,752 | Cross-built; Mach-O, extraction and signature validated |
+| Windows x64 | `TokenX.exe` | 9,554,432 | 9,554,432 | Cross-built; PE GUI, architecture, resources and Go metadata validated |
+| Mac Universal (current update feed) | `TokenX.zip` | 8,218,193 | 19,150,900 | arm64 executed; Intel static; both old and native installer bundle validators passed |
+
+The Windows 2.5.0 reference was 58,254,749 bytes; the native EXE is about 83.6%
+smaller. Thin Mac packages are manual installation candidates. The current
+`darwin-universal` update-feed contract requires the additional Universal package
+with both core architectures; a thin archive must not be published under that key.
+
+```text
+7678474bbbbed510e829d3f7e6e1576e9e65d114d53897778381dedb271a22a7  TokenX-macOS-arm64.zip
+1e91f5a36cd1d3f099675f0d75d20cc6dd82de60eb30cb2b70470e95cf7486f1  TokenX-macOS-x64.zip
+2b6d9958798c6e98171accabb36133cf2bcd6560559f717159f3db2f214f98e3  TokenX.exe
+90be63dc9eaaf46f21cbdee913118456d563ff5a5974b2c1d4915b65c94b70d6  TokenX.zip
+```
+
+Final verification passed: all Go packages with `-race`, `go vet`, the retained
+JavaScript/Worker suite (906 passed, 17 platform/environment skips, zero failures),
+36 isolated Cocoa assertions and six native/reference visual states. The real
+old JavaScript updater accepted the Universal bundle's `app.tokenx.desktop`
+identity, version 3.0.0, both runtime files, secure helper, modes and complete
+ad-hoc signature. The native updater's equivalent bundle verifier passed too.
+Windows version/resources and native Go metadata were verified statically.
+
+`output/last-native-*-build.json` records exact source hashes and per-architecture
+execution flags. The Windows artifact is cross-compiled and is not executed on
+Windows; Intel is statically verified, not executed on an Intel host. Native
+connected, idle, paused, credit, unavailable and activation-error screenshots
+accompany the local packages under `UI/`. No running installed app is replaced.

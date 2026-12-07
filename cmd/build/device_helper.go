@@ -1,0 +1,38 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+)
+
+// Cross builds reuse exactly the helper verified on Windows (CNG TPM identity
+// and DPAPI session restore), and reject any mismatch with its reviewed source.
+// Windows-native builds compile the same C# helper using the OS .NET compiler.
+func prepareWindowsDeviceHelper(workspace string, env []string) error {
+	source := filepath.Join(workspace, "native", "windows", "device-key.cs")
+	output := filepath.Join(workspace, "assets", "native", "tokenx-device-key.exe")
+	if runtime.GOOS == "windows" {
+		root := os.Getenv("SystemRoot")
+		if root == "" {
+			root = `C:\Windows`
+		}
+		for _, framework := range []string{"Framework64", "Framework"} {
+			compiler := filepath.Join(root, "Microsoft.NET", framework, "v4.0.30319", "csc.exe")
+			if _, e := os.Stat(compiler); e == nil {
+				return run(workspace, env, compiler, "/nologo", "/optimize+", "/target:exe", "/platform:anycpu", "/reference:System.Web.Extensions.dll", "/reference:System.Security.dll", "/out:"+output, source)
+			}
+		}
+		return errors.New(".NET Framework C# compiler unavailable")
+	}
+	expected := map[string]string{source: "296f6af51fd00fbf5d2799c56a66060baf3eb2a4803887c7968999c67c0ae161", output: "d2e23261b92a233f407d075ac6ab821553a5df5819650db68bbe941bb5de0a7f"}
+	for file, want := range expected {
+		got, e := checksum(file)
+		if e != nil || got != want {
+			return fmt.Errorf("Windows device helper source/provenance changed; rebuild and verify on Windows: %s", filepath.Base(file))
+		}
+	}
+	return nil
+}
