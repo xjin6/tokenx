@@ -1,6 +1,9 @@
 name: Deploy TokenX website
 
 on:
+  push:
+    branches:
+      - website
   workflow_dispatch:
   workflow_call:
 

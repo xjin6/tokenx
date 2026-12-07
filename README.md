@@ -76,6 +76,6 @@ the release data, builds dist, and deploys it to GitHub Pages. The default Pages
 base path is /tokenx/. Set the repository variable TOKENX_SITE_BASE_PATH when a
 custom domain or another path is chosen.
 
-Deployment is manual until the public URL is chosen: run the workflow through
-workflow_dispatch, or call it from another workflow after the hosting decision
-is finalized. Pushing website alone does not publish the site.
+Every push to website deploys the site through GitHub Pages. The default public
+address is https://xjin6.github.io/tokenx/. The workflow can also be started
+manually through workflow_dispatch or called from another workflow.
