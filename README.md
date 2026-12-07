@@ -1,0 +1,81 @@
+# TokenX website
+
+The TokenX product site lives on the website branch of the same repository as
+the desktop client. The product and website stay independently deployable:
+
+- main contains the TokenX client, services, release manifest, and documentation.
+- website contains this React and Vite site.
+- A Git worktree lets both branches appear side by side during development.
+
+## Local development
+
+Node.js 22.12 or newer is required.
+
+~~~powershell
+npm ci
+npm run dev
+~~~
+
+The data generator discovers the main worktree automatically. If the product
+checkout is elsewhere, provide its absolute path:
+
+~~~powershell
+$env:TOKENX_SOURCE_DIR = 'C:\path\to\tokenx-main'
+npm run dev
+~~~
+
+Vite prints the local preview URL. The production preview is:
+
+~~~powershell
+npm run build
+npm run preview
+~~~
+
+## Published release data
+
+Before development and production builds, scripts/generate-site-data.mjs reads
+the main branch's package.json, FEATURE_UPDATES.md, and
+services/edgeone/src/releases.json. It writes public/site-data.json with this
+schema:
+
+~~~json
+{
+  "version": "2.5.0",
+  "releasedAt": "2026-11-28",
+  "downloads": {
+    "mac": {
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-2.5.0-mac.zip",
+      "filename": "TokenX-2.5.0-mac.zip",
+      "sizeBytes": 37459768
+    },
+    "windows": {
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-2.5.0-windows.exe",
+      "filename": "TokenX-2.5.0-windows.exe",
+      "sizeBytes": 58254749
+    }
+  },
+  "updates": []
+}
+~~~
+
+The public version is selected from the highest complete Mac and Windows pair
+in releases.json. The source package version is deliberately not used as the
+latest download version, because product development can be ahead of the
+published release.
+
+The same generator copies the canonical TokenX wordmark and the Codex, Claude,
+and Grok platform icons from main/assets into public/brands. Website builds
+therefore use the exact product assets rather than redrawn approximations.
+English release copy is explicitly versioned in the generator so a future
+release cannot silently publish untranslated source notes.
+
+## Deployment
+
+.github/workflows/deploy.yml checks out website and main separately, regenerates
+the release data, builds dist, and deploys it to GitHub Pages. The default Pages
+base path is /tokenx/. Set the repository variable TOKENX_SITE_BASE_PATH when a
+custom domain or another path is chosen.
+
+Deployment is manual until the public URL is chosen: run the workflow through
+workflow_dispatch, or call it from another workflow after the hosting decision
+is finalized. Pushing website alone does not publish the site.

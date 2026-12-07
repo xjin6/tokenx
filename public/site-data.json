@@ -1,0 +1,30 @@
+{
+  "version": "2.5.0",
+  "releasedAt": "2026-11-28",
+  "downloads": {
+    "mac": {
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-2.5.0-mac.zip",
+      "filename": "TokenX-2.5.0-mac.zip",
+      "sizeBytes": 37459768
+    },
+    "windows": {
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-2.5.0-windows.exe",
+      "filename": "TokenX-2.5.0-windows.exe",
+      "sizeBytes": 58254749
+    }
+  },
+  "updates": [
+    {
+      "title": "Codex Fast",
+      "description": "Verified Fast endpoints appear in Codex’s native Fast control, with usage attributed to the model actually called."
+    },
+    {
+      "title": "Image generation and editing",
+      "description": "When supported by your account, generate images in Codex and continue editing with reference images."
+    },
+    {
+      "title": "Stronger permissions and metering",
+      "description": "Source isolation, permission changes, and shared AI Credit metering stay aligned; stale requests are invalidated safely."
+    }
+  ]
+}

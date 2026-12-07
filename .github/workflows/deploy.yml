@@ -1,0 +1,67 @@
+name: Deploy TokenX website
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: tokenx-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out website
+        uses: actions/checkout@v4
+        with:
+          ref: website
+          path: site
+
+      - name: Check out TokenX product
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: product
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Install website dependencies
+        run: npm ci
+        working-directory: site
+
+      - name: Build website
+        run: npm run build
+        working-directory: site
+        env:
+          TOKENX_SOURCE_DIR: ${{ github.workspace }}/product
+          VITE_BASE_PATH: ${{ vars.TOKENX_SITE_BASE_PATH || '/tokenx/' }}
+
+      - name: Upload website artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site/dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

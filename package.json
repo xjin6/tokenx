@@ -1,0 +1,26 @@
+{
+  "name": "tokenx-website",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TokenX product website",
+  "scripts": {
+    "data": "node scripts/generate-site-data.mjs",
+    "dev": "npm run data && vite --host 127.0.0.1",
+    "build": "npm run data && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "npm run data && node --test test/*.test.mjs",
+    "check": "npm test && npm run build"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "dependencies": {
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "6.0.1",
+    "vite": "8.0.4"
+  }
+}
