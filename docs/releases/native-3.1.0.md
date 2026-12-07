@@ -25,19 +25,19 @@ phase. Native font rasterization must be distinguished from geometry/color parit
 
 ## Verification and packages
 
-Both platform jobs passed in [Actions 47822829507](https://github.com/xjin6/tokenx/actions/runs/47822829507),
-from commit `e05cb4c5c24927bf788034f8c7f72a73c4ae38d9` on
-`codex/kobashi-3-1-parity`. Their 196-file build-source maps are byte-identical
+The current packages passed in [Actions 47840549127](https://github.com/xjin6/tokenx/actions/runs/47840549127),
+from commit `0cf71b1f0bb7404fc32b8f06ac76dc6c4a43b31d` on `main`.
+Their 201-file build-source maps are byte-identical
 and every digest was checked against that exact Git commit after download.
 
 | Target | File | Bytes | Unpacked bytes | Validation host |
 | --- | --- | ---: | ---: | --- |
-| Apple Silicon | `TokenX-macOS-arm64.zip` | 4,192,138 | 9,635,882 | macOS arm64 |
-| Windows x64 | `TokenX.exe` | 10,032,128 | 10,032,128 | Windows amd64 |
+| Apple Silicon | `TokenX-macOS-arm64.zip` | 4,205,962 | 9,668,874 | macOS arm64 |
+| Windows x64 | `TokenX.exe` | 10,057,216 | 10,057,216 | Windows amd64 |
 
 ```text
-48bf22c17b3e996329088a3c343c75f8acfeeb3e191eb2f392ae3193adbe456a  TokenX-macOS-arm64.zip
-451e9822160bbfd3a9c630fd7854e0f9a744658309204f2e77a832110ec1f4af  TokenX.exe
+fc1226b7fedc0b177994f894366a32786b0ea7228813374b6c59fb5dd2e08696  TokenX-macOS-arm64.zip
+7dc28dcd065b439b05293c5d0280f5d1a88c4f0df8cc27b6a46fc6e44d63f1b9  TokenX.exe
 ```
 
 Finished packages, the combined `SHA256SUMS.txt` and `BUILDINFO.json` are in
@@ -49,6 +49,14 @@ download passed its self-test on the user's Windows host as well. The ARM
 bundle's launcher/core/helper architectures, mode 755 and complete ad-hoc
 signature were verified on macOS, with a successful native runtime self-test.
 The downloaded ZIP also passed the existing native updater archive policy.
+
+This follow-up package set also includes the Windows Antigravity brightness fix,
+bounded historical-image recovery and secure-store contention recovery. Both
+native helpers contain the new busy classification. The Windows package was
+replaced at its original filename while old processes continued from a temporary
+retired image outside `dist`; that locked image can be deleted after those
+processes exit. No running application was stopped, and no previous release
+package is retained as a distributable backup.
 
 The official Antigravity CLI passed isolated GenAI and Chat tests, including
 four reasoning efforts, text-tool round trips and GenAI tool images/signatures.

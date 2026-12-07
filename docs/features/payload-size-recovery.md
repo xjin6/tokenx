@@ -1,9 +1,10 @@
 # Large request recovery and diagnostics
 
-Status: native source extended on 2026-12-07; **not packaged or deployed**. The
-current 3.1.0 artifacts do not contain this follow-up. The retained JavaScript
-reference still implements the original lossless-only 2026-11-20 behavior.
-No hosted service, activation database, live identity or update feed was changed.
+Status: native source extended and packaged on 2026-12-07. The current
+`dist/3.1.0` Windows x64 and Apple Silicon artifacts contain this follow-up. The
+retained JavaScript reference still implements the original lossless-only
+2026-11-20 behavior. No hosted service, activation database, live identity or
+public update feed was changed.
 
 ## December 7 findings
 

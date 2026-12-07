@@ -5,7 +5,7 @@ The current 3.1.0 catch-up is documented in
 service and December 7 fixes while preserving the TokenX-specific behavior below.
 The older candidate hashes in this document remain historical 3.0.0 evidence.
 
-## December 7 follow-up: source only, not packaged
+## December 7 follow-up: packaged on native platforms
 
 - Windows Antigravity was missing from the launch-control service-name map,
   causing an extra 0.49 alpha even when granted. Its PNG is byte-identical to
@@ -27,10 +27,12 @@ The older candidate hashes in this document remain historical 3.0.0 evidence.
   recover. UI messages distinguish busy from locked without suggesting rebinding.
 - C# policy and synthetic helper/preflight tests pass without touching live
   device storage. Mac helper execution still requires a Mac. Windows embedded
-  helper bytes and cross-build source/provenance hashes were deliberately not
-  refreshed: a future native Windows build must compile/verify the updated helper
-  before a cross-build is allowed to reuse it. No installed app was restarted,
-  no release was built, and the existing `dist/3.1.0` artifacts remain unchanged.
+  helper bytes and cross-build source/provenance hashes remain deliberately
+  pinned for old cross-build reuse, while the finished Windows package compiled
+  the current C# helper natively and the Mac package compiled the current Swift
+  helper. Both helper markers and all 201 source digests were verified after
+  download. No installed app was restarted; `dist/3.1.0` now contains the new
+  Windows x64 and Apple Silicon packages under their existing filenames.
 
 ## Original native migration
 
