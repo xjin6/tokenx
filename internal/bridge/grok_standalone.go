@@ -30,7 +30,7 @@ func (a *App) LoadGrokSession() error {
 				return err
 			}
 		}
-		saved.Codex, saved.Claude, saved.Antigravity = false, false, false
+		saved.Codex, saved.Claude, saved.Antigravity, saved.WorkBuddy = false, false, false, false
 		a.mu.Lock()
 		saved.Token = a.state.Token
 		if saved.Grok != a.state.Grok || saved.GrokRevision != a.state.GrokRevision {
@@ -63,6 +63,7 @@ func (a *App) LoadGrokSession() error {
 	saved.Codex = false
 	saved.Claude = false
 	saved.Antigravity = false
+	saved.WorkBuddy = false
 	a.mu.Lock()
 	if a.state.Token != saved.Token || a.state.Grok != saved.Grok || a.state.GrokRevision != saved.GrokRevision {
 		if a.state.Token != saved.Token {

@@ -191,7 +191,7 @@ func TestNativeAppearanceMatchesTokenXInterface(t *testing.T) {
 			}
 		}
 		if view == "connected" {
-			for id, want := range map[int]visualRect{idCodex: {299, 145, 44, 24}, idClaude: {299, 191, 44, 24}, idGrok: {299, 237, 44, 24}, idAntigravity: {299, 283, 44, 24}, idOpenCodex: {57, 141, 32, 32}, idOpenClaude: {57, 187, 32, 32}, idOpenGrok: {57, 233, 32, 32}, idOpenAntigravity: {57, 279, 32, 32}, idDisconnect: {60, 478, 280, 44}, idInbox: {309, 29, 29, 29}, idUpdate: {343, 29, 29, 29}} {
+			for id, want := range map[int]visualRect{idCodex: {299, 145, 44, 24}, idClaude: {299, 191, 44, 24}, idGrok: {299, 237, 44, 24}, idAntigravity: {299, 283, 44, 24}, idWorkBuddy: {299, 329, 44, 24}, idOpenCodex: {57, 141, 32, 32}, idOpenClaude: {57, 187, 32, 32}, idOpenGrok: {57, 233, 32, 32}, idOpenAntigravity: {57, 279, 32, 32}, idOpenWorkBuddy: {57, 325, 32, 32}, idDisconnect: {60, 524, 280, 44}, idInbox: {309, 29, 29, 29}, idUpdate: {343, 29, 29, 29}} {
 				if got := w.visualBounds(id); got != want {
 					t.Fatalf("TokenX DOM geometry changed id=%d got=%+v want=%+v", id, got, want)
 				}
@@ -236,8 +236,113 @@ func TestNativeAppearanceMatchesTokenXInterface(t *testing.T) {
 		if int(client.Right) != 400*dpi/96 || int(client.Bottom) != dashboardHeight*dpi/96 {
 			t.Fatalf("DPI scaling changed canvas %d: %+v", dpi, client)
 		}
-		if box := w.visualBounds(idDisconnect); box.Y+box.H > 526 {
+		if box := w.visualBounds(idDisconnect); box.Y+box.H > 572 {
 			t.Fatal("footer overlaps Disconnect")
 		}
+	}
+}
+
+func TestWindowsWorkBuddyArtworkPreservesGrantedColors(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	services := statusObject(w.status["services"])
+	for _, theme := range []string{"dark", "light"} {
+		w.status["appearance"] = theme
+		services["workbuddy"] = true
+		w.status["workbuddyEnabled"] = true
+		w.status["workbuddyEffectiveActive"] = true
+		w.render()
+		flushNativePaint(w)
+		if proc("IsWindowEnabled", w.control(idOpenWorkBuddy)) == 0 {
+			t.Fatal("granted active WorkBuddy launch is disabled")
+		}
+		active := captureClient(t, w.control(idOpenWorkBuddy), 32, 32)
+		artwork := w.artworkAt("workbuddy", 30)
+		box := w.visualBounds(idOpenWorkBuddy)
+		background := w.surface.NRGBAAt(int(box.X)+16, int(box.Y)+16)
+		reference := image.NewNRGBA(artwork.Bounds())
+		draw.Draw(reference, reference.Bounds(), image.NewUniform(background), image.Point{}, draw.Src)
+		draw.Draw(reference, reference.Bounds(), artwork, image.Point{}, draw.Over)
+		for y := 0; y < 30; y++ {
+			for x := 0; x < 30; x++ {
+				got, want := active.NRGBAAt(x+1, y+1), reference.NRGBAAt(x, y)
+				for _, delta := range []int{int(got.R) - int(want.R), int(got.G) - int(want.G), int(got.B) - int(want.B)} {
+					if delta < -1 || delta > 1 {
+						t.Fatalf("%s granted icon dims original artwork at (%d,%d): got %v want %v", theme, x, y, got, want)
+					}
+				}
+			}
+		}
+
+		w.status["workbuddyEnabled"] = false
+		w.status["workbuddyEffectiveActive"] = false
+		w.render()
+		flushNativePaint(w)
+		paused := captureClient(t, w.control(idOpenWorkBuddy), 32, 32)
+		if !bytes.Equal(active.Pix, paused.Pix) {
+			t.Fatalf("%s granted paused icon changed its brand colors", theme)
+		}
+		if proc("IsWindowEnabled", w.control(idOpenWorkBuddy)) != 0 {
+			t.Fatal("paused WorkBuddy launch should remain disabled")
+		}
+
+		services["workbuddy"] = false
+		w.render()
+		flushNativePaint(w)
+		denied := captureClient(t, w.control(idOpenWorkBuddy), 32, 32)
+		if bytes.Equal(active.Pix, denied.Pix) {
+			t.Fatalf("%s unavailable icon lost its distinct appearance", theme)
+		}
+		if proc("IsWindowEnabled", w.control(idWorkBuddy)) != 0 || proc("IsWindowEnabled", w.control(idOpenWorkBuddy)) != 0 {
+			t.Fatal("unavailable WorkBuddy controls remain interactive")
+		}
+		if output := os.Getenv("TOKENX_UI_CAPTURE_DIR"); output != "" {
+			if err := os.MkdirAll(output, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for name, frame := range map[string]*image.NRGBA{"active": active, "paused": paused, "unavailable": denied} {
+				f, err := os.Create(filepath.Join(output, "workbuddy-"+theme+"-"+name+".png"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = png.Encode(f, frame)
+				f.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}
+
+func TestWindowsWorkBuddyHoverKeepsTileBorderAndSharedGlow(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	w.status["workbuddyEnabled"] = true
+	w.status["workbuddyEffectiveActive"] = true
+	w.render()
+	capture := func(hover bool) (edge, glow [4]uint8) {
+		for i := range w.controls {
+			if w.controls[i].id == idOpenWorkBuddy {
+				w.controls[i].hover = hover
+			}
+		}
+		w.staticSurface, w.surface = nil, nil
+		w.rebuildSurface()
+		box := w.visualBounds(idOpenWorkBuddy)
+		a := w.surface.NRGBAAt(int(box.X), int(box.Y)+16)
+		b := w.surface.NRGBAAt(int(box.X)-4, int(box.Y)+16)
+		return [4]uint8{a.R, a.G, a.B, a.A}, [4]uint8{b.R, b.G, b.B, b.A}
+	}
+	baseEdge, baseGlow := capture(false)
+	hoverEdge, hoverGlow := capture(true)
+	if baseEdge == hoverEdge || baseGlow == hoverGlow {
+		t.Fatal("enabled WorkBuddy lost visible border interpolation or shared glow")
+	}
+	w.status["workbuddyEnabled"] = false
+	w.status["workbuddyEffectiveActive"] = false
+	w.render()
+	baseEdge, baseGlow = capture(false)
+	hoverEdge, hoverGlow = capture(true)
+	if baseEdge != hoverEdge || baseGlow != hoverGlow {
+		t.Fatal("paused WorkBuddy shows a hover border or glow")
 	}
 }

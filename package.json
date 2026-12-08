@@ -1,7 +1,7 @@
 {
   "name": "tokenx",
-  "version": "3.1.0",
-  "description": "Native licensed bridge for Codex, Claude Code, Grok and Antigravity.",
+  "version": "3.1.1",
+  "description": "Native licensed bridge for Codex, Claude Code, Grok, Antigravity and WorkBuddy.",
   "license": "SEE LICENSE IN LICENSE",
   "main": "index.js",
   "bin": "index.js",

@@ -67,7 +67,7 @@ func serviceActive(status map[string]any, name string) bool {
 	return serviceSelected(status, name) && status["verified"] == true && !exhausted && status[field] == true
 }
 func anyServiceActive(status map[string]any) bool {
-	return serviceActive(status, "codex") || serviceActive(status, "claude") || serviceActive(status, "grok") || serviceActive(status, "antigravity")
+	return serviceActive(status, "codex") || serviceActive(status, "claude") || serviceActive(status, "grok") || serviceActive(status, "antigravity") || serviceActive(status, "workbuddy")
 }
 func serviceState(status map[string]any, name string) string {
 	if !serviceAllowed(status, name) {
@@ -207,7 +207,7 @@ func tokenxUsage(status map[string]any) usageDisplay {
 			}
 		}
 	}
-	enabled := serviceSelected(status, "codex") || serviceSelected(status, "claude") || serviceSelected(status, "grok") || serviceSelected(status, "antigravity")
+	enabled := serviceSelected(status, "codex") || serviceSelected(status, "claude") || serviceSelected(status, "grok") || serviceSelected(status, "antigravity") || serviceSelected(status, "workbuddy")
 	ago, synced := statusNumber(source["lastSyncedAgoSeconds"])
 	diag := statusObject(status["usageDiagnostics"])
 	if credit {
@@ -239,4 +239,14 @@ func tokenxUsage(status map[string]any) usageDisplay {
 		}
 	}
 	return result
+}
+
+func serviceTitle(name string) string {
+	if name == "workbuddy" {
+		return "WorkBuddy"
+	}
+	if name == "" {
+		return ""
+	}
+	return strings.ToUpper(name[:1]) + name[1:]
 }

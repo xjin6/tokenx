@@ -15,19 +15,20 @@ final class VisualNative:AppDelegate {
         guard index<fixtures.count else{NSApp.terminate(nil);return}
         let fixture=fixtures[index],connected = !["idle","token-error"].contains(fixtures[index])
         currentView=connected ? "connected":"idle";notice="";tokenInvalid=false
-        status=["appearance":"dark","connected":connected,"verified":true,"effectiveActive":fixture != "paused","codexEnabled":fixture != "paused","claudeEnabled":false,"grokEnabled":false,"antigravityEnabled":false,"services":["codex":true,"claude":fixture != "unavailable","grok":fixture != "unavailable","antigravity":fixture != "unavailable"],"desktopLaunchSupported":true,"claudeDesktopLaunchSupported":true,"grokDesktopLaunchSupported":true,"antigravityDesktopLaunchSupported":true,"version":"3.1.0","licenseExpiresAt":1798718400]
+        status=["appearance":"dark","connected":connected,"verified":true,"effectiveActive":fixture != "paused","codexEnabled":fixture != "paused","claudeEnabled":false,"grokEnabled":false,"antigravityEnabled":false,"workbuddyEnabled":false,"services":["codex":true,"claude":fixture != "unavailable","grok":fixture != "unavailable","antigravity":fixture != "unavailable","workbuddy":fixture != "unavailable"],"desktopLaunchSupported":true,"claudeDesktopLaunchSupported":true,"grokDesktopLaunchSupported":true,"antigravityDesktopLaunchSupported":true,"workbuddyDesktopLaunchSupported":true,"version":"3.1.0","licenseExpiresAt":1798718400]
         status["usage"]=["tracked":true,"usedSeconds":3780,"limitSeconds":7200,"remainingSeconds":3420,"resetTime":"00:00","lastSyncedAgoSeconds":4] as [String:Any]
         let quota:[String:Any]=fixture=="credit" ? ["mode":"credits","usedCredits":1234.56,"creditLimit":5000,"remainingCredits":3765.44,"lastSyncedAgoSeconds":4]:["mode":"time"]
         status["quota"]=quota
         if fixture=="token-error" {tokenInvalid=true;notice=activationError("invalid_code");(controls["token"] as? NSSecureTextField)?.stringValue="example"}
         render();window.makeFirstResponder(nil);dither.phase=1.25;dither.timer?.invalidate();dither.timer=nil
         assert(controls["login"]!.frame == controls["disconnect"]!.frame)
-        assert(controls["connectedDecoration"]!.frame.height==622)
+        assert(controls["connectedDecoration"]!.frame.height==668)
         assert(controls["codex"]!.frame.origin==NSPoint(x:57,y:139))
         assert(controls["claude"]!.frame.origin==NSPoint(x:57,y:185))
         assert(controls["grok"]!.frame.origin==NSPoint(x:57,y:231))
         assert(controls["antigravity"]!.frame.origin==NSPoint(x:57,y:277))
-        assert(dither.frame==NSRect(x:32,y:526,width:336,height:80))
+        assert(controls["workbuddy"]!.frame.origin==NSPoint(x:57,y:323))
+        assert(dither.frame==NSRect(x:32,y:572,width:336,height:80))
         if fixture=="unavailable" {assert((controls["claude"] as? NSButton)?.isEnabled==false);assert(serviceState("claude")=="Unavailable")}
         if fixture=="paused" {assert(!anyActive);assert(statusPlaceholder?.isHidden==false)}
         DispatchQueue.main.asyncAfter(deadline:.now()+0.2){

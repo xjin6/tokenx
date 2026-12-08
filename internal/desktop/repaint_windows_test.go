@@ -64,9 +64,9 @@ func isolatedPaintWindow(t testing.TB, dpi int) *Window {
 	}
 	t.Cleanup(func() { kernel.NewProc("DeactivateActCtx").Call(0, cookie) })
 	w := &Window{dpi: dpi, view: "connected", noTransitions: true, phase: 1.25, events: make(chan event, 32),
-		status: map[string]any{"ready": true, "connected": true, "appearance": "dark", "version": "3.1.0", "username": "example", "claudeEnabled": true, "codexEnabled": true, "grokEnabled": false, "antigravityEnabled": false,
-			"verified": true, "effectiveActive": true, "claudeEffectiveActive": true, "services": map[string]any{"codex": true, "claude": true, "grok": true, "antigravity": true},
-			"desktopLaunchSupported": true, "claudeDesktopLaunchSupported": true, "grokDesktopLaunchSupported": false, "antigravityDesktopLaunchSupported": true, "usage": map[string]any{"tracked": true, "usedSeconds": 3780, "limitSeconds": 7200, "remainingSeconds": 3420, "lastSyncedAgoSeconds": 4}, "licenseExpiresAt": 1798718400},
+		status: map[string]any{"ready": true, "connected": true, "appearance": "dark", "version": "3.1.0", "username": "example", "claudeEnabled": true, "codexEnabled": true, "grokEnabled": false, "antigravityEnabled": false, "workbuddyEnabled": false,
+			"verified": true, "effectiveActive": true, "claudeEffectiveActive": true, "services": map[string]any{"codex": true, "claude": true, "grok": true, "antigravity": true, "workbuddy": true},
+			"desktopLaunchSupported": true, "claudeDesktopLaunchSupported": true, "grokDesktopLaunchSupported": false, "antigravityDesktopLaunchSupported": true, "workbuddyDesktopLaunchSupported": true, "usage": map[string]any{"tracked": true, "usedSeconds": 3780, "limitSeconds": 7200, "remainingSeconds": 3420, "lastSyncedAgoSeconds": 4}, "licenseExpiresAt": 1798718400},
 		settings: map[string]any{"startAtLogin": false, "closeToTray": true}}
 	if err := w.loadArtwork(); err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func isolatedPaintWindow(t testing.TB, dpi int) *Window {
 	})
 	// Use the production monitor-fitting path before reading live screen pixels.
 	// A hosted Windows runner can have a 768px-high desktop: a requested 144-DPI
-	// 622px canvas is taller than that display, and BitBlt cannot capture its
+	// 668px canvas is taller than that display, and BitBlt cannot capture its
 	// clipped lower controls. The empty App is only the fixedSize mode sentinel;
 	// no bridge is started and no application method is called here.
 	w.app = &bridge.App{}
@@ -312,7 +312,7 @@ func TestWindowsTrayActionsUseExistingToggleAPI(t *testing.T) {
 	w.client = &http.Client{Transport: previewTransport(func(r *http.Request) (*http.Response, error) {
 		calls <- r.URL.Path
 		field := strings.TrimPrefix(r.URL.Path, "/api/toggle-") + "Enabled"
-		value := field == "grokEnabled" || field == "antigravityEnabled"
+		value := field == "grokEnabled" || field == "antigravityEnabled" || field == "workbuddyEnabled"
 		data, _ := json.Marshal(map[string]any{field: value})
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(data))}, nil
 	})}
@@ -331,7 +331,7 @@ func TestWindowsTrayActionsUseExistingToggleAPI(t *testing.T) {
 		if proc("IsWindowVisible", w.Handle) != 0 {
 			t.Fatal("tray action unexpectedly opened dashboard")
 		}
-		if w.status[row.field] != (row.field == "grokEnabled" || row.field == "antigravityEnabled") {
+		if w.status[row.field] != (row.field == "grokEnabled" || row.field == "antigravityEnabled" || row.field == "workbuddyEnabled") {
 			t.Fatal("confirmed state not reflected", row.title)
 		}
 	}
@@ -361,7 +361,7 @@ func TestWindowsInteractivePreview(t *testing.T) {
 	defer a.Stop()
 	w.client = &http.Client{}
 	var mu sync.Mutex
-	toggles := map[string]bool{"claudeEnabled": true, "codexEnabled": true, "grokEnabled": false, "antigravityEnabled": false}
+	toggles := map[string]bool{"claudeEnabled": true, "codexEnabled": true, "grokEnabled": false, "antigravityEnabled": false, "workbuddyEnabled": false}
 	w.client.Transport = previewTransport(func(r *http.Request) (*http.Response, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -399,6 +399,31 @@ func TestWindowsInteractivePreview(t *testing.T) {
 			}
 		} else {
 			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+func TestWorkBuddyOnlyNativeCreditStateAndCapture(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	w.status["codexEnabled"] = false
+	w.status["claudeEnabled"] = false
+	w.status["workbuddyEnabled"] = true
+	w.status["workbuddyEffectiveActive"] = true
+	w.status["quota"] = map[string]any{"mode": "credits", "usedCredits": 1234.56, "creditLimit": 5000, "remainingCredits": 3765.44, "lastSyncedAgoSeconds": 4}
+	w.render()
+	flushNativePaint(w)
+	if !anyServiceActive(w.status) || serviceState(w.status, "workbuddy") != "Active" || proc("IsWindowEnabled", w.control(idOpenWorkBuddy)) == 0 {
+		t.Fatal("WorkBuddy-only state missing or disabled")
+	}
+	if dir := os.Getenv("TOKENX_UI_CAPTURE_DIR"); dir != "" {
+		f, err := os.Create(filepath.Join(dir, "native-workbuddy-credit.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = png.Encode(f, captureClient(t, w.Handle, 400, dashboardHeight))
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }

@@ -15,6 +15,7 @@ var trayBridges = []struct {
 	{idCodex, "Codex", "codexEnabled", "codex-menu"},
 	{idGrok, "Grok", "grokEnabled", "menu-grok"},
 	{idAntigravity, "Antigravity", "antigravityEnabled", "menu-antigravity"},
+	{idWorkBuddy, "WorkBuddy", "workbuddyEnabled", "workbuddy-menu"},
 }
 
 type menuItemInfo struct {
@@ -175,8 +176,8 @@ func (w *Window) activateTrayItem(selected uintptr) {
 		w.command(idSettings)
 	case 5:
 		proc("MessageBoxW", w.Handle, uintptr(unsafe.Pointer(wide("TokenX "+text(w.status["version"])))), uintptr(unsafe.Pointer(wide("About TokenX"))), 0x40)
-	case idClaude, idCodex, idGrok, idAntigravity:
-		name := map[int]string{idCodex: "codex", idClaude: "claude", idGrok: "grok", idAntigravity: "antigravity"}[int(selected)]
+	case idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy:
+		name := map[int]string{idCodex: "codex", idClaude: "claude", idGrok: "grok", idAntigravity: "antigravity", idWorkBuddy: "workbuddy"}[int(selected)]
 		if w.trayConnected() && !w.busy && serviceAllowed(w.status, name) {
 			w.command(int(selected))
 		}

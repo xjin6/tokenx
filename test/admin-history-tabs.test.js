@@ -65,9 +65,9 @@ test('service drafts keep the opened revision and cannot update another selected
   assert.equal(h.el('account-service-claude').checked,true);
   let finish;h.setMutation(()=>new Promise(resolve=>{finish=resolve;}));
   const pending=h.el('account-services').onsubmit({preventDefault(){}});
-  assert.deepEqual(JSON.parse(JSON.stringify(h.mutations[0])),['licenses',{action:'set-services',id:'one',services:{codex:true,claude:true,grok:false,antigravity:false},expectedServicesVersion:5}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.mutations[0])),['licenses',{action:'set-services',id:'one',services:{codex:true,claude:true,grok:false,antigravity:false,workbuddy:false},expectedServicesVersion:5}]);
   h.run('closeDaily()');h.open({...row('two'),services:{codex:false,claude:false},servicesVersion:12});
-  finish({services:{codex:true,claude:true,grok:false,antigravity:false},servicesVersion:6});await pending;
+  finish({services:{codex:true,claude:true,grok:false,antigravity:false,workbuddy:false},servicesVersion:6});await pending;
   assert.equal(h.el('account-no-services').hidden,false);
   assert.equal(h.el('account-service-claude').checked,false);
   assert.equal(h.el('account-service-codex').checked,false);
@@ -87,9 +87,9 @@ test('Grok can be assigned alone in account details and its saved state survives
   h.open(account);
   h.el('account-service-grok').checked=true;h.el('account-service-grok').onchange();
   assert.equal(h.el('account-no-services').hidden,true);
-  h.setMutation(async()=>({services:{codex:false,claude:false,grok:true,antigravity:false},servicesVersion:3}));
+  h.setMutation(async()=>({services:{codex:false,claude:false,grok:true,antigravity:false,workbuddy:false},servicesVersion:3}));
   await h.el('account-services').onsubmit({preventDefault(){}});
-  assert.deepEqual(JSON.parse(JSON.stringify(h.mutations[0][1].services)),{codex:false,claude:false,grok:true,antigravity:false});
+  assert.deepEqual(JSON.parse(JSON.stringify(h.mutations[0][1].services)),{codex:false,claude:false,grok:true,antigravity:false,workbuddy:false});
   h.run('closeDaily()');h.open(account);
   assert.equal(h.el('account-service-grok').checked,true);
   assert.equal(h.el('account-service-codex').checked,false);
@@ -97,12 +97,12 @@ test('Grok can be assigned alone in account details and its saved state survives
 });
 
 test('Antigravity can be assigned independently, checked on save, and preserved through later edits',async()=>{
-  const h=harness(),account={...row(),services:{codex:false,claude:false,grok:false,antigravity:false},servicesVersion:4};
+  const h=harness(),account={...row(),services:{codex:false,claude:false,grok:false,antigravity:false,workbuddy:false},servicesVersion:4};
   h.open(account);h.el('account-service-antigravity').checked=true;h.el('account-service-antigravity').onchange();
   assert.equal(h.el('save-services').hidden,false);assert.equal(h.el('account-no-services').hidden,true);
-  h.setMutation(async()=>({services:{codex:false,claude:false,grok:false,antigravity:true},servicesVersion:5}));
+  h.setMutation(async()=>({services:{codex:false,claude:false,grok:false,antigravity:true,workbuddy:false},servicesVersion:5}));
   await h.el('account-services').onsubmit({preventDefault(){}});
-  assert.deepEqual(JSON.parse(JSON.stringify(h.mutations[0][1].services)),{codex:false,claude:false,grok:false,antigravity:true});
+  assert.deepEqual(JSON.parse(JSON.stringify(h.mutations[0][1].services)),{codex:false,claude:false,grok:false,antigravity:true,workbuddy:false});
   h.run('closeDaily()');h.open(account);assert.equal(h.el('account-service-antigravity').checked,true);
   h.el('account-service-claude').checked=true;h.el('account-service-claude').onchange();
   h.setMutation(async()=>({services:{codex:false,claude:true,grok:false},servicesVersion:6}));
@@ -356,4 +356,35 @@ test('raising the lifetime assignment retains consumed credits and never submits
   assert.equal(h.run('dailyRow.quota.usedCredits'),80);
   h.calls[1].resolve(creditResponse({quota:creditQuota({creditLimit:200,remainingCredits:120,settingsVersion:3})}));await saving;
   assert.equal(h.el('daily-used').textContent,'80');assert.equal(h.el('daily-left').textContent,'120');assert.equal(h.el('daily-total').textContent,'200');
+});
+
+test('WorkBuddy is independently assignable and drafts survive history rerenders',async()=>{
+  const h=harness(),services={codex:false,claude:false,grok:false,antigravity:false,workbuddy:false};
+  const account={...row(),services,servicesVersion:8};h.open(account);
+  h.el('account-service-workbuddy').checked=true;h.el('account-service-workbuddy').onchange();
+  h.run('renderDaily()');
+  assert.equal(h.el('account-service-workbuddy').checked,true);assert.equal(h.el('account-no-services').hidden,true);
+  assert.equal(h.el('save-services').hidden,false);
+  h.setMutation(async()=>({services:{...services,workbuddy:true},servicesVersion:9}));
+  await h.el('account-services').onsubmit({preventDefault(){}});
+  assert.deepEqual(JSON.parse(JSON.stringify(h.mutations[0][1])),{action:'set-services',id:'one',services:{...services,workbuddy:true},expectedServicesVersion:8});
+  assert.equal(h.el('account-services-result').textContent,'Saved');
+  h.run('closeDaily()');h.open(account);assert.equal(h.el('account-service-workbuddy').checked,true);
+  for(const app of ['codex','claude','grok','antigravity'])assert.equal(h.el('account-service-'+app).checked,false);
+});
+
+test('WorkBuddy save rejects missing confirmation, locks replaced accounts, and exists in both selectors',async()=>{
+  const h=harness(),services={codex:false,claude:false,grok:false,antigravity:false,workbuddy:false};
+  h.open({...row(),services,servicesVersion:1});
+  h.el('account-service-workbuddy').checked=true;h.el('account-service-workbuddy').onchange();
+  h.setMutation(async()=>({services:{codex:false,claude:false,grok:false,antigravity:false},servicesVersion:2}));
+  await h.el('account-services').onsubmit({preventDefault(){}});
+  assert.match(h.el('account-services-result').textContent,/could not be confirmed/);
+  assert.equal(h.el('account-service-workbuddy').checked,true);
+  h.run('closeDaily()');h.open({...row(),status:'replaced',services});
+  assert.equal(h.el('account-service-workbuddy').disabled,true);
+  for(const prefix of ['issue','account'])assert.ok(page.includes('id="'+prefix+'-service-workbuddy"'));
+  h.el('issue-service-workbuddy').checked=true;h.el('issue-service-workbuddy').onchange();
+  assert.equal(h.el('issue-no-services').hidden,true);
+  assert.equal(h.run("readServiceChoices('issue').workbuddy"),true);
 });

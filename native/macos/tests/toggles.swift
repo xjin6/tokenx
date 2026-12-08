@@ -13,6 +13,6 @@ subject.status=["connected":true,"verified":true,"services":["codex":true,"claud
 let codex=subject.controls["codexLaunch"] as! NativeButton,claude=subject.controls["claudeLaunch"] as! NativeButton
 codex.setHover(true);claude.setHover(true)
 check(codex.layer?.shadowOpacity==0.16 && claude.layer?.shadowOpacity==0,"Hover glow follows enabled switch consistently")
-let count=subject.requests.count;subject.toggleCodex();subject.toggleClaude();subject.toggleGrok();subject.toggleAntigravity()
-check(subject.requests.count==count+4 && subject.requests.suffix(4).map{$0.0}==["/api/toggle-codex","/api/toggle-claude","/api/toggle-grok","/api/toggle-antigravity"],"Four toggles share native control routes")
+let count=subject.requests.count;subject.toggleCodex();subject.toggleClaude();subject.toggleGrok();subject.toggleAntigravity();subject.toggleWorkBuddy()
+check(subject.requests.count==count+5 && subject.requests.suffix(5).map{$0.0}==["/api/toggle-codex","/api/toggle-claude","/api/toggle-grok","/api/toggle-antigravity","/api/toggle-workbuddy"],"Five toggles share native control routes")
 subject.applicationWillTerminate(Notification(name:NSApplication.willTerminateNotification))

@@ -8,7 +8,13 @@ func TestMenuArtworkUsesCodexOutlineAndGrokOpticalSize(t *testing.T) {
 	if menuArtworkSize("menu-grok") != 18 || menuArtworkSize("menu-codex") != 16 || menuArtworkSize("codex-menu") != 16 {
 		t.Fatal("unexpected provider menu optical sizing")
 	}
+	if len(trayBridges) != 5 {
+		t.Fatal("Missing service menu row")
+	}
 	for _, row := range trayBridges {
+		if row.id == idWorkBuddy && row.artwork != "workbuddy-menu" {
+			t.Fatal("WorkBuddy menu must use its dedicated monochrome icon", row)
+		}
 		if row.id == idCodex && row.artwork != "codex-menu" {
 			t.Fatal("Codex menu did not select its hollow template", row)
 		}
@@ -37,6 +43,10 @@ func TestMenuArtworkRasterKeepsCodexHoleAndEnlargesGrok(t *testing.T) {
 	}
 	if ink < 40 || ink > 160 {
 		t.Fatal("Codex menu outline or terminal marks have unexpected weight", ink)
+	}
+	workbuddy := w.artworkAt("workbuddy-menu", menuArtworkSize("workbuddy-menu"))
+	if workbuddy.Bounds().Dx() != 16 || workbuddy.Bounds().Dy() != 16 || workbuddy.NRGBAAt(8, 8).A < 64 {
+		t.Fatal("WorkBuddy menu lost visible mask")
 	}
 	grok := w.artworkAt("menu-grok", menuArtworkSize("menu-grok"))
 	if grok.Bounds().Dx() != 18 || grok.Bounds().Dy() != 18 {

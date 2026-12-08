@@ -39,19 +39,19 @@ func TestDitherMatchesOriginalJavaScriptCanvas(t *testing.T) {
 }
 func TestVisualGeometryKeepsOriginalUsageHeightAndFooterFlow(t *testing.T) {
 	for _, usage := range []bool{true, false} {
-		for i := 0; i < 4; i++ {
+		for i := 0; i < 5; i++ {
 			if dashboardPanelTop(i, usage) != 139+46*float64(i) {
 				t.Fatal("panel flow changed")
 			}
 		}
 		host, canvas := dashboardFooter("connected", usage)
-		if host != (visualRect{32, 526, 336, 80}) || canvas != (visualRect{32, 542, 336, 64}) {
+		if host != (visualRect{32, 572, 336, 80}) || canvas != (visualRect{32, 588, 336, 64}) {
 			t.Fatal(host, canvas)
 		}
 	}
 	for _, view := range []string{"idle", "token", "device"} {
 		host, canvas := dashboardFooter(view, false)
-		if host != (visualRect{32, 526, 336, 80}) || canvas != (visualRect{32, 542, 336, 64}) {
+		if host != (visualRect{32, 572, 336, 80}) || canvas != (visualRect{32, 588, 336, 64}) {
 			t.Fatal(view, host, canvas)
 		}
 	}

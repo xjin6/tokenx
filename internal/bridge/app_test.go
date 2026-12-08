@@ -28,7 +28,7 @@ func testApp(t *testing.T, transport roundTripFunc) *App {
 	var mu sync.Mutex
 	env := map[string]string{}
 	home := t.TempDir()
-	a, err := New(Options{referenceHarness: true, Home: home, CodexHome: filepath.Join(home, ".codex"), Client: &http.Client{Transport: transport}, Startup: func(bool) error { return nil },
+	a, err := New(Options{referenceHarness: true, Home: home, CodexHome: filepath.Join(home, ".codex"), WorkBuddyHome: filepath.Join(home, ".workbuddy-ai"), Client: &http.Client{Transport: transport}, Startup: func(bool) error { return nil },
 		ReadEnvironment: func(key string) (*string, error) {
 			mu.Lock()
 			defer mu.Unlock()

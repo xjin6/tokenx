@@ -61,3 +61,14 @@ func TestDisconnectedViewNeverAnimatesStaleServiceFlags(t *testing.T) {
 		t.Fatal("disconnected stale status drives active animation")
 	}
 }
+
+func TestWorkBuddyOnlySharesUsageAndCannotEscapeTheGrantedService(t *testing.T) {
+	s := map[string]any{"connected": true, "verified": true, "workbuddyEnabled": true, "workbuddyEffectiveActive": true, "services": map[string]any{"codex": false, "claude": false, "grok": false, "workbuddy": true}, "quota": map[string]any{"mode": "credits", "usedCredits": 1234.56, "creditLimit": 5000, "remainingCredits": 3765.44, "lastSyncedAgoSeconds": 4}}
+	if !anyServiceActive(s) || serviceState(s, "workbuddy") != "Active" || tokenxUsage(s).Sync != "Synced just now" {
+		t.Fatal("WorkBuddy-only license is not reflected in shared activity")
+	}
+	s["services"] = map[string]any{"workbuddy": false}
+	if anyServiceActive(s) || serviceState(s, "workbuddy") != "Unavailable" {
+		t.Fatal("revoked WorkBuddy grant remained active")
+	}
+}

@@ -1,6 +1,6 @@
 # TokenX
 
-Native local bridge for Codex, Claude, Grok and Antigravity: shared Go core, Cocoa/Swift on macOS, Win32/Go on Windows. The 3.1.0 native package contains no Node runtime or HTML interface. Existing TokenX device/session identities remain stable during upgrades. Read FEATURE_UPDATES.md and docs/releases/native-3.1.0.md for current parity, validation and server-rollout status.
+Native local bridge for Codex, Claude, Grok, Antigravity and WorkBuddy: shared Go core, Cocoa/Swift on macOS, Win32/Go on Windows. The 3.1.1 native package contains no Node runtime or HTML interface. Existing TokenX device/session identities remain stable during upgrades. Read FEATURE_UPDATES.md and docs/releases/native-3.1.1.md for current parity, validation and server-rollout status.
 
 ## NEVER kill a running TokenX or Kobashi process
 
@@ -32,6 +32,7 @@ Editing files, building, and verifying logic against a copy are all fine — non
 - `18923` — Claude gateway
 - `18924` — Grok gateway
 - `18925` — Antigravity gateway, with an isolated TokenX-managed profile
+- `18926` — WorkBuddy AI Responses gateway, additive owned models in its existing personal profile
 
 The Codex provider is written at startup and restored on exit. A port showing as busy is normal operation, not a stale process to clean up.
 

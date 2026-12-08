@@ -13,7 +13,7 @@
   body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;background:var(--bg);color:var(--fg);height:100vh;display:flex;flex-direction:column;overflow:hidden;transition:background .3s,color .3s}
   .bg{position:fixed;inset:0;z-index:0;background:var(--bg-glow)}
   .card{position:relative;z-index:1;background:var(--card-bg);backdrop-filter:blur(20px);border:none;border-radius:0;padding:20px 32px 16px;width:100%;flex:1;display:flex;flex-direction:column;overflow-y:auto;scrollbar-gutter:stable;transition:background .3s,color .3s}
-  .card{max-width:400px;max-height:622px;min-height:0;margin:auto}
+  .card{max-width:400px;max-height:668px;min-height:0;margin:auto}
   .logo{position:relative;flex-shrink:0;width:148px;height:44px;margin-bottom:8px}
   .logo svg{display:block;width:100%;height:100%}
   .sub{color:var(--muted);font-size:13px;line-height:1.45;height:38px;flex-shrink:0;margin-bottom:8px}
@@ -53,12 +53,12 @@
   .err.show{display:flex}
   .err svg{flex-shrink:0;margin-top:1px}
   .state-stage{position:relative;z-index:1;display:flex;flex:1;min-height:min-content;flex-direction:column;justify-content:center;gap:12px;padding:0}
-  #view-idle,#view-connected{display:none;flex:0 0 auto;min-height:344px}
+  #view-idle,#view-connected{display:none;flex:0 0 auto;min-height:390px}
   #view-idle{flex-direction:column;justify-content:center;align-items:center}
   #token-area{display:flex;width:100%;max-width:280px;flex-direction:column}
   .token-label{font-size:13px;font-weight:600;color:var(--fg);margin-bottom:10px;text-align:center}
   #view-connected{flex-direction:column;justify-content:center;align-items:center}
-  #view-connected .panel{width:100%;max-width:320px;height:344px;margin-top:0;padding:16px;display:grid;grid-template-rows:auto minmax(0,1fr) 29px}
+  #view-connected .panel{width:100%;max-width:320px;height:390px;margin-top:0;padding:16px;display:grid;grid-template-rows:auto minmax(0,1fr) 29px}
   .service-list{display:grid;gap:10px}
   .service-list .panel-label{font-size:13px;line-height:17px;font-weight:550;color:var(--fg)}
   .service-list .panel-value{font-size:11px;line-height:15px;font-weight:400;color:var(--muted)}
@@ -168,7 +168,7 @@
       <g fill="url(#tokenxGrad)"><path d="M11.35546875 42.0V18.2109375H2.859375V13.3671875H25.61328125V18.2109375H17.13671875V42.0ZM27.33515625 31.3359375Q27.33515625 28.6015625 28.6828125 26.04296875Q30.03046875 23.484375 32.501171875 22.13671875Q34.971875 20.7890625 38.01875 20.7890625Q42.72578125 20.7890625 45.73359375 23.845703125Q48.74140625 26.90234375 48.74140625 31.5703125Q48.74140625 36.27734375 45.704296875 39.373046875Q42.6671875 42.46875 38.0578125 42.46875Q35.20625 42.46875 32.618359375 41.1796875Q30.03046875 39.890625 28.6828125 37.400390625Q27.33515625 34.91015625 27.33515625 31.3359375ZM32.96015625 31.62890625Q32.96015625 34.71484375 34.425 36.35546875Q35.88984375 37.99609375 38.03828125 37.99609375Q40.18671875 37.99609375 41.641796875 36.35546875Q43.096875 34.71484375 43.096875 31.58984375Q43.096875 28.54296875 41.641796875 26.90234375Q40.18671875 25.26171875 38.03828125 25.26171875Q35.88984375 25.26171875 34.425 26.90234375Q32.96015625 28.54296875 32.96015625 31.62890625ZM52.14296875 42.0V13.3671875H57.63125V28.5625L64.05703125 21.2578125H70.81484375L63.725 28.8359375L71.32265625 42.0H65.4046875L60.18984375 32.68359375L57.63125 35.359375V42.0ZM85.89609375 35.3984375 91.36484375 36.31640625Q90.31015625 39.32421875 88.034765625 40.896484375Q85.759375 42.46875 82.34140625 42.46875Q76.93125 42.46875 74.33359375 38.93359375Q72.2828125 36.1015625 72.2828125 31.78515625Q72.2828125 26.62890625 74.978125 23.708984375Q77.6734375 20.7890625 81.79453125 20.7890625Q86.4234375 20.7890625 89.09921875 23.845703125Q91.775 26.90234375 91.6578125 33.2109375H77.9078125Q77.96640625 35.65234375 79.2359375 37.009765625Q80.50546875 38.3671875 82.4 38.3671875Q83.6890625 38.3671875 84.56796875 37.6640625Q85.446875 36.9609375 85.89609375 35.3984375ZM86.20859375 29.8515625Q86.15 27.46875 84.978125 26.228515625Q83.80625 24.98828125 82.1265625 24.98828125Q80.3296875 24.98828125 79.1578125 26.296875Q77.9859375 27.60546875 78.00546875 29.8515625ZM114.29765625 42.0H108.809375V31.4140625Q108.809375 28.0546875 108.4578125 27.068359375Q108.10625 26.08203125 107.315234375 25.53515625Q106.52421875 24.98828125 105.4109375 24.98828125Q103.98515625 24.98828125 102.85234375 25.76953125Q101.71953125 26.55078125 101.299609375 27.83984375Q100.8796875 29.12890625 100.8796875 32.60546875V42.0H95.39140625V21.2578125H100.4890625V24.3046875Q103.20390625 20.7890625 107.325 20.7890625Q109.14140625 20.7890625 110.6453125 21.443359375Q112.14921875 22.09765625 112.920703125 23.11328125Q113.6921875 24.12890625 113.994921875 25.41796875Q114.29765625 26.70703125 114.29765625 29.109375Z"/><path transform="translate(122 28) scale(.86) translate(-122 -28)" d="M125 14C140 11 141 29 151 38C161 47 175 48 183 42C175 54 158 53 147 44C137 36 136 22 125 14Z M122 52C134 36 143 26 155 16C163 9 174 5 184 4C168 15 162 22 152 33C141 45 132 50 122 52Z"/></g>
     </svg>
   </h1>
-  <p class="sub"><span id="dashboard-description">Codex, Claude, Grok and Antigravity.<br>One account, shared usage.</span><span id="launch-notice" role="status" aria-live="polite" hidden></span></p>
+  <p class="sub"><span id="dashboard-description">Codex, Claude, Grok, Antigravity &amp; WorkBuddy.<br>One account, shared usage.</span><span id="launch-notice" role="status" aria-live="polite" hidden></span></p>
 
   <div class="state-stage">
   <div id="view-idle">
@@ -230,6 +230,14 @@
         </div>
         <button class="toggle" id="antigravity-toggle" type="button" role="switch" aria-label="Enable Antigravity" aria-checked="false" onclick="toggleAntigravity()"><span class="knob"></span></button>
       </div>
+      <div class="panel-row" id="workbuddy-row">
+        <div class="panel-row-left">
+          <button class="bridge-logo workbuddy" id="workbuddy-launch" type="button" onclick="openWorkBuddyDesktop()" aria-label="Open WorkBuddy" title="Open WorkBuddy" aria-busy="false" disabled><img src="/workbuddy-logo.png" alt="" aria-hidden="true" style="width:30px;height:30px"/></button>
+          <span class="launch-feedback" id="workbuddy-launch-feedback" role="status" aria-live="polite"></span>
+          <div><span class="panel-label">WorkBuddy</span><div class="service-state"><span class="dot dot-gray" id="workbuddy-dot"></span><span class="panel-value" id="workbuddy-text" role="status" aria-live="polite">Unavailable</span></div></div>
+        </div>
+        <button class="toggle" id="workbuddy-toggle" type="button" role="switch" aria-label="Enable WorkBuddy" aria-checked="false" onclick="toggleWorkBuddy()"><span class="knob"></span></button>
+      </div>
     </div>
   <section class="today-card" id="today-card" aria-label="Today's usage">
     <div class="today-head"><span id="today-title">Today’s usage</span><span id="today-sync" role="status" aria-live="polite">Waiting for report</span></div>
@@ -250,8 +258,8 @@
 
 <script>
 let activeView=null,bridgeActionError=null,bridgeActionBusy=false,bridgeEffectiveActive=false;
-const serviceNames=['codex','claude','grok','antigravity'];
-let serviceAccess={codex:true,claude:false,grok:false,antigravity:false},claudeActionError=null,grokActionError=null,antigravityActionError=null;
+const serviceNames=['codex','claude','grok','antigravity','workbuddy'];
+let serviceAccess={codex:true,claude:false,grok:false,antigravity:false,workbuddy:false},claudeActionError=null,grokActionError=null,antigravityActionError=null,workbuddyActionError=null;
 let statusEpoch=0,statusRequest=null;
 function show(v){
   activeView=v;
@@ -387,12 +395,12 @@ async function submitToken(){
   bridgeActionError=null;
   claudeActionError=null;
   grokActionError=null;
-  antigravityActionError=null;
+  antigravityActionError=null;workbuddyActionError=null;
   show('connected');
   await refreshStatus().catch(()=>{});
   setBridgeBusy(false);
 }
-const launchSupport={codex:false,claude:false,grok:false,antigravity:false};
+const launchSupport={codex:false,claude:false,grok:false,antigravity:false,workbuddy:false};
 let currentLaunchNotice=null;
 const DESKTOP_LAUNCH_ERRORS={
   __proto__:null,
@@ -476,11 +484,12 @@ const desktopShortcuts={
   codex:desktopShortcut('codex','Codex',DESKTOP_LAUNCH_ERRORS),
   claude:desktopShortcut('claude','Claude',CLAUDE_LAUNCH_ERRORS),
   grok:desktopShortcut('grok','Grok',GROK_LAUNCH_ERRORS),
-  antigravity:desktopShortcut('antigravity','Antigravity',{...DESKTOP_LAUNCH_ERRORS,antigravity_config_unavailable:"Could not prepare Antigravity's managed profile. Please try again.",antigravity_restart_required:'Quit and reopen the TokenX Antigravity window to refresh its models.'})
+  antigravity:desktopShortcut('antigravity','Antigravity',{...DESKTOP_LAUNCH_ERRORS,antigravity_config_unavailable:"Could not prepare Antigravity's managed profile. Please try again.",antigravity_restart_required:'Quit and reopen the TokenX Antigravity window to refresh its models.'}),
+  workbuddy:desktopShortcut('workbuddy','WorkBuddy',{...DESKTOP_LAUNCH_ERRORS,workbuddy_config_unavailable:"Could not update WorkBuddy's custom models. Check models.json or your organization's custom-model policy, then try again."})
 };
 function renderDesktopLaunch(){
   for(const app of serviceNames){
-    const ready=!['grok','antigravity'].includes(app)||document.getElementById(app+'-toggle').getAttribute('aria-checked')==='true';
+    const ready=!['grok','antigravity','workbuddy'].includes(app)||document.getElementById(app+'-toggle').getAttribute('aria-checked')==='true';
     desktopShortcuts[app].setEnabled(serviceAccess[app]&&launchSupport[app]&&ready);
   }
 }
@@ -489,15 +498,17 @@ function openCodexDesktop(){return desktopShortcuts.codex.open();}
 function openClaudeDesktop(){return desktopShortcuts.claude.open();}
 function openGrokDesktop(){return desktopShortcuts.grok.open();}
 function openAntigravityDesktop(){return desktopShortcuts.antigravity.open();}
+function openWorkBuddyDesktop(){return desktopShortcuts.workbuddy.open();}
 function toggleCodex(){return toggleBridge('codex');}
 function toggleClaude(){return toggleBridge('claude');}
 function toggleGrok(){return toggleBridge('grok');}
 function toggleAntigravity(){return toggleBridge('antigravity');}
+function toggleWorkBuddy(){return toggleBridge('workbuddy');}
 async function toggleBridge(app){
   if(!serviceNames.includes(app)||bridgeActionBusy||!serviceAccess[app])return;
   const enabled=document.getElementById(app+'-toggle').getAttribute('aria-checked')!=='true';
   beginBridgeMutation();
-  const setError=reason=>{if(app==='claude')claudeActionError=reason;else if(app==='grok')grokActionError=reason;else if(app==='antigravity')antigravityActionError=reason;else bridgeActionError=reason;};
+  const setError=reason=>{if(app==='claude')claudeActionError=reason;else if(app==='grok')grokActionError=reason;else if(app==='antigravity')antigravityActionError=reason;else if(app==='workbuddy')workbuddyActionError=reason;else bridgeActionError=reason;};
   try{
     const route=app==='codex'?'/api/codex/enabled':'/api/toggle-'+app;
     const r=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})}),d=await r.json();
@@ -514,7 +525,7 @@ async function disconnect(){
   try{
     const response=await fetch('/api/disconnect',{method:'POST'});
     if(!response.ok) return;
-    bridgeActionError=null;claudeActionError=null;grokActionError=null;antigravityActionError=null;serviceAccess={codex:true,claude:false,grok:false,antigravity:false};
+    bridgeActionError=null;claudeActionError=null;grokActionError=null;antigravityActionError=null;workbuddyActionError=null;serviceAccess={codex:true,claude:false,grok:false,antigravity:false,workbuddy:false};
     resetTokenForm();
     for(const app of serviceNames)setToggle(app,false);
     renderDesktopLaunch();
@@ -565,7 +576,7 @@ function syncStatus(d){
   const u=d.usage,q=d.quota,credit=q?.mode==='credits';
   const limited=credit?Number.isFinite(q.creditLimit):Number.isFinite(u?.limitSeconds);
   const exhausted=credit?(q.exhausted||q.remainingCredits===0||d.pauseReason==='credit_limit_reached'):(d.pauseReason==='daily_limit_reached'||u?.quotaExhausted);
-  serviceAccess=d.services==null?{codex:true,claude:false,grok:false,antigravity:false}:{codex:d.services.codex===true,claude:d.services.claude===true,grok:d.services.grok===true,antigravity:d.services.antigravity===true};
+  serviceAccess=d.services==null?{codex:true,claude:false,grok:false,antigravity:false,workbuddy:false}:{codex:d.services.codex===true,claude:d.services.claude===true,grok:d.services.grok===true,antigravity:d.services.antigravity===true,workbuddy:d.services.workbuddy===true};
   setBridgeBusy(bridgeActionBusy);
   const authorized=d.verified===true&&!exhausted&&!(credit&&q.accountingBlocked);
   const codexOn=serviceAccess.codex&&d.codexEnabled===true,claudeOn=serviceAccess.claude&&d.claudeEnabled===true;
@@ -575,17 +586,21 @@ function syncStatus(d){
   const grokActive=grokOn&&authorized&&d.grokEffectiveActive===true;
   const antigravityOn=serviceAccess.antigravity&&d.antigravityEnabled===true;
   const antigravityActive=antigravityOn&&authorized&&d.antigravityEffectiveActive===true;
+  const workbuddyOn=serviceAccess.workbuddy&&d.workbuddyEnabled===true;
+  const workbuddyActive=workbuddyOn&&authorized&&d.workbuddyEffectiveActive===true;
   if(codexActive)bridgeActionError=null;
   if(claudeActive)claudeActionError=null;
   if(grokActive)grokActionError=null;
   if(antigravityActive)antigravityActionError=null;
+  if(workbuddyActive)workbuddyActionError=null;
   const codexSetupError=!codexOn&&['codex_environment_unavailable','codex_configuration_unavailable'].includes(d.authError)?d.authError:null;
   renderBridgeState('codex',codexOn,codexActive,d,exhausted,bridgeActionError||codexSetupError);
   renderBridgeState('claude',claudeOn,claudeActive,d,exhausted,claudeActionError||d.claudeError);
   renderBridgeState('grok',grokOn,grokActive,d,exhausted,grokActionError||d.grokError);
   renderBridgeState('antigravity',antigravityOn,antigravityActive,d,exhausted,antigravityActionError||d.antigravityError);
+  renderBridgeState('workbuddy',workbuddyOn,workbuddyActive,d,exhausted,workbuddyActionError||d.workbuddyError);
   renderDesktopLaunch();
-  const on=codexActive||claudeActive||grokActive||antigravityActive;
+  const on=codexActive||claudeActive||grokActive||antigravityActive||workbuddyActive;
   bridgeEffectiveActive=on;syncAnim();
   const card=document.getElementById('today-card');
   card.classList.toggle('inactive',!on);card.classList.toggle('unlimited',!limited);
@@ -604,7 +619,7 @@ function syncStatus(d){
   if(credit)reset.removeAttribute('aria-label');else reset.setAttribute('aria-label',reset.title);
   const sync=document.getElementById('today-sync'),ago=credit?q.lastSyncedAgoSeconds:u?.lastSyncedAgoSeconds;
   const syncError=credit?q.syncError||(!d.verified?d.aiCreditDiagnostics?.lastError:null):u?.syncError||d.usageDiagnostics?.lastError;
-  sync.textContent=!codexOn&&!claudeOn&&!grokOn&&!antigravityOn?(credit?'Paused':'Paused · not counting'):syncError?'Sync unavailable':credit&&d.aiCreditDiagnostics?.pendingRequests?'Syncing usage':!Number.isFinite(ago)?'Waiting for report':ago<60?'Synced just now':'Synced '+Math.floor(ago/60)+' min ago';
+  sync.textContent=!codexOn&&!claudeOn&&!grokOn&&!antigravityOn&&!workbuddyOn?(credit?'Paused':'Paused · not counting'):syncError?'Sync unavailable':credit&&d.aiCreditDiagnostics?.pendingRequests?'Syncing usage':!Number.isFinite(ago)?'Waiting for report':ago<60?'Synced just now':'Synced '+Math.floor(ago/60)+' min ago';
   sync.title=syncError?'Usage report: '+syncError:credit?'Includes model requests from all enabled apps.':'Counts once per device while an app is enabled, including idle time.';
   const expiry=document.getElementById('plan-expires'),at=d.licenseExpiresAt;
   if(at===null){
@@ -623,12 +638,13 @@ function applyStatus(d){
   launchSupport.claude=d.claudeDesktopLaunchSupported===true;
   launchSupport.grok=d.grokDesktopLaunchSupported===true;
   launchSupport.antigravity=d.antigravityDesktopLaunchSupported===true;
+  launchSupport.workbuddy=d.workbuddyDesktopLaunchSupported===true;
   setDesktopLaunchSupport(d.desktopLaunchSupported);
   window.tokenxCommunications?.status(d);
   if(d.connected){syncStatus(d);if(activeView!=='connected')show('connected');}
   else if(activeView!=='idle'){
     for(const app of serviceNames)setToggle(app,false,false);
-    serviceAccess={codex:true,claude:false,grok:false,antigravity:false};claudeActionError=null;bridgeActionError=null;grokActionError=null;antigravityActionError=null;
+    serviceAccess={codex:true,claude:false,grok:false,antigravity:false,workbuddy:false};claudeActionError=null;bridgeActionError=null;grokActionError=null;antigravityActionError=null;workbuddyActionError=null;
     renderDesktopLaunch();
     bridgeEffectiveActive=false;syncAnim();
     resetTokenForm();show('idle');

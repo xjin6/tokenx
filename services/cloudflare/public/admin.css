@@ -463,6 +463,11 @@ html.admin-modal-open{overflow:hidden;overscroll-behavior:none;scrollbar-gutter:
   .daily-create .quota-reset-fields input{width:90px}
   .daily-create .quota-reset-fields .timezone{font-size:9px}
 }
+/* Five service labels still fit beside time controls near the desktop breakpoint. */
+@media(min-width:1101px) and (max-width:1180px){
+  .daily-create{gap:10px}
+  .daily-create>.service-options{column-gap:10px}
+}
 /* Give source names the space previously reserved for the user reference. */
 @media(min-width:761px) and (max-width:1100px){
   .daily-create>.service-options{display:grid;grid-template-columns:repeat(2,max-content);gap:4px 16px}

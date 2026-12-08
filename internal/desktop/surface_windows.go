@@ -145,13 +145,13 @@ func (w *Window) rebuildSurface() {
 	offset := float64(w.pageOffset())
 	switch w.view {
 	case "connected":
-		round(visualRect{40, 122 + offset, 320, 344}, 12, theme.Panel, theme.PanelBorder)
-		round(visualRect{57, 326 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
-		round(visualRect{57, 420 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
+		round(visualRect{40, 122 + offset, 320, 390}, 12, theme.Panel, theme.PanelBorder)
+		round(visualRect{57, 372 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
+		round(visualRect{57, 466 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
 		button(idDisconnect)
-		for i, name := range []string{"codex", "claude", "grok", "antigravity"} {
-			id := []int{idCodex, idClaude, idGrok, idAntigravity}[i]
-			openID := []int{idOpenCodex, idOpenClaude, idOpenGrok, idOpenAntigravity}[i]
+		for i, name := range []string{"codex", "claude", "grok", "antigravity", "workbuddy"} {
+			id := []int{idCodex, idClaude, idGrok, idAntigravity, idWorkBuddy}[i]
+			openID := []int{idOpenCodex, idOpenClaude, idOpenGrok, idOpenAntigravity, idOpenWorkBuddy}[i]
 			icon := w.visualBounds(openID)
 			hover := w.hoverAmount(openID)
 			if proc("IsWindowEnabled", w.control(openID)) == 0 || !serviceSelected(w.status, name) {
@@ -174,7 +174,7 @@ func (w *Window) rebuildSurface() {
 				round(icon, 8, theme.Tile, edge)
 			})
 			on := serviceSelected(w.status, name)
-			amount := w.toggleAmount(map[string]int{"claude": 0, "codex": 1, "grok": 2, "antigravity": 3}[name], on)
+			amount := w.toggleAmount(map[string]int{"claude": 0, "codex": 1, "grok": 2, "antigravity": 3, "workbuddy": 4}[name], on)
 			track := w.visualBounds(id)
 			opacity = 1
 			if !serviceAllowed(w.status, name) {
@@ -193,10 +193,10 @@ func (w *Window) rebuildSurface() {
 			})
 		}
 		if _, _, ok := w.usage(); ok {
-			round(visualRect{57, 391 + offset, 286, 5}, 3, visualColor{theme.Toggle, 1}, visualColor{})
+			round(visualRect{57, 437 + offset, 286, 5}, 3, visualColor{theme.Toggle, 1}, visualColor{})
 			width := w.usageFill() * 286
 			if width > 0 {
-				fill := visualRect{57, 391 + offset, width, 5}
+				fill := visualRect{57, 437 + offset, width, 5}
 				first, last := theme.Accent, theme.Secondary
 				if !anyServiceActive(w.status) {
 					first, last = 0x6e7681, theme.Muted
@@ -207,7 +207,7 @@ func (w *Window) rebuildSurface() {
 			}
 		}
 	case "idle", "token":
-		input := visualRect{60, 287.5 - float64(w.tokenErrorShift), 280, 39}
+		input := visualRect{60, 310.5 - float64(w.tokenErrorShift), 280, 39}
 		border := theme.CodeBorder
 		if proc("GetFocus") == w.control(idToken) {
 			border = theme.HoverBorder
@@ -221,7 +221,7 @@ func (w *Window) rebuildSurface() {
 		round(input, 10, theme.Code, border)
 		button(idLogin)
 		if w.tokenErrorHeight > 0 {
-			top := 336.5 - float64(w.tokenErrorShift)
+			top := 359.5 - float64(w.tokenErrorShift)
 			round(visualRect{60, top, 280, float64(w.tokenErrorHeight)}, 9, visualColor{theme.Danger, .08}, visualColor{theme.Danger, .3})
 			visualPaint(img, scale, visualRect{72, top + 11, 13, 13}, func(x, y float64) color.NRGBA {
 				cx, cy := 78.5, top+17.5
@@ -242,7 +242,7 @@ func (w *Window) rebuildSurface() {
 		}
 	}
 	if proc("SendMessageW", w.Handle, 0x129, 0, 0)&1 == 0 {
-		for _, id := range []int{idCodex, idClaude, idGrok, idAntigravity, idOpenCodex, idOpenClaude, idOpenGrok, idOpenAntigravity} {
+		for _, id := range []int{idCodex, idClaude, idGrok, idAntigravity, idWorkBuddy, idOpenCodex, idOpenClaude, idOpenGrok, idOpenAntigravity, idOpenWorkBuddy} {
 			if proc("GetFocus") != w.control(id) || proc("IsWindowEnabled", w.control(id)) == 0 {
 				continue
 			}
@@ -319,7 +319,7 @@ func (w *Window) visualMoving() bool {
 func (w *Window) paintDynamicSurface(img *image.NRGBA, scale float64, theme dashboardColors, usage bool) {
 	pageOffset := float64(w.pageOffset())
 	if w.view == "connected" {
-		for i, name := range []string{"codex", "claude", "grok", "antigravity"} {
+		for i, name := range []string{"codex", "claude", "grok", "antigravity", "workbuddy"} {
 			dot := visualRect{101, dashboardPanelTop(i, usage) + pageOffset + 25.5, 6, 6}
 			alpha := w.pageOpacity()
 			rgb := theme.DotGray

@@ -76,7 +76,7 @@ function allowed(row) {
 }
 async function session(env,row,deviceHash,serviceProtocol) {
   const data=b64(utf8.encode(JSON.stringify({id:row.id,device:deviceHash,version:row.binding_version,exp:now()+90*86400,
-    ...([1,2,3].includes(serviceProtocol)?{serviceProtocol}:{})})));
+    ...([1,2,3,4].includes(serviceProtocol)?{serviceProtocol}:{})})));
   return data+'.'+await hmac(env.SESSION_SECRET,'session:'+data);
 }
 async function readSession(env,value) {
@@ -126,7 +126,7 @@ async function usageReport(request,env) {
     valid=await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,unb64(b.signature),utf8.encode(b.message));
   }catch {}
   if(!valid)fail('invalid_device_proof',401);
-  if(report.serviceProtocol!==undefined&&(![1,2,3].includes(report.serviceProtocol)||!v2||report.serviceProtocol!==s.serviceProtocol))fail('invalid_request');
+  if(report.serviceProtocol!==undefined&&(![1,2,3,4].includes(report.serviceProtocol)||!v2||report.serviceProtocol!==s.serviceProtocol))fail('invalid_request');
   checkUsageServices(row,s.serviceProtocol,report);
   if(quotaMode(row)==='credits'&&report.event!=='stop'){
     if(!v2||report.creditQuotaProtocol!==2)fail('authorization_changed',403);
@@ -164,7 +164,7 @@ async function usageReport(request,env) {
 }
 async function challenge(request,env) {
   const b=await body(request);if(!['activate','renew'].includes(b.purpose))fail('invalid_request');
-  if(b.serviceProtocol!==undefined&&(![1,2,3].includes(b.serviceProtocol)||b.usageProtocol!==2))fail('invalid_request');
+  if(b.serviceProtocol!==undefined&&(![1,2,3,4].includes(b.serviceProtocol)||b.usageProtocol!==2))fail('invalid_request');
   const jwk=await publicKey(b.publicKey), hash=await digest(JSON.stringify(jwk));
   let row;
   if(b.purpose==='activate')row=await env.DB.prepare('SELECT * FROM licenses WHERE code_digest = ?').bind(await codeDigest(env,b.code)).first();
@@ -188,7 +188,7 @@ async function challenge(request,env) {
   if(changed.meta.changes!==1)fail('retry_later',429);
   const id=random(), expires=t+90;
   const message=JSON.stringify({domain:'tokenx-device-proof-v1',purpose:b.purpose,id,licenseId:row.id,deviceHash:hash,publicKey:jwk,version:row.binding_version,expires,force:b.force===true,usageProtocol:b.usageProtocol===2?2:1,creditQuotaProtocol:b.creditQuotaProtocol===2?2:0,
-    ...([1,2,3].includes(b.serviceProtocol)?{serviceProtocol:b.serviceProtocol}:{})});
+    ...([1,2,3,4].includes(b.serviceProtocol)?{serviceProtocol:b.serviceProtocol}:{})});
   await env.DB.prepare('INSERT INTO challenges (id,payload,expires_at) VALUES (?,?,?)').bind(id,message,expires).run();
   return json({challengeId:id,message});
 }
@@ -253,7 +253,7 @@ async function prove(request,env,purpose) {
   const results=await env.DB.batch([
     env.DB.prepare(`INSERT INTO license_devices(license_id,device_hash,device_key,created_at,last_verified_at)
       SELECT id,?,?,?,? FROM licenses WHERE id=? AND status='active' AND binding_version=? AND (expires_at IS NULL OR expires_at>?)
-      AND (? IN (1,2,3) OR (service_mask & 1)!=0)
+      AND (? IN (1,2,3,4) OR (service_mask & 1)!=0)
       AND (EXISTS(SELECT 1 FROM license_devices WHERE license_id=licenses.id AND device_hash=?)
         OR (?='activate' AND (SELECT COUNT(*) FROM license_devices WHERE license_id=licenses.id)<device_limit))
       AND EXISTS(SELECT 1 FROM challenges WHERE id=? AND expires_at>?)
@@ -316,8 +316,8 @@ async function codeCipher(env) {
 async function adminLicenseRows(env,rows) {
   const cipher=await codeCipher(env);
   return Promise.all(rows.map(async row=>{
-    const {code_ciphertext,service_mask,grok_enabled,antigravity_enabled,services_version,...visible}=row;
-    Object.assign(visible,serviceSnapshot({service_mask,grok_enabled,antigravity_enabled,services_version}));
+    const {code_ciphertext,service_mask,grok_enabled,antigravity_enabled,workbuddy_enabled,services_version,...visible}=row;
+    Object.assign(visible,serviceSnapshot({service_mask,grok_enabled,antigravity_enabled,workbuddy_enabled,services_version}));
     if(!code_ciphertext)return {...visible,code:null,codeAvailability:'legacy'};
     try {return {...visible,code:await cipher.decrypt(row.id,code_ciphertext),codeAvailability:'available'};}
     catch {return {...visible,code:null,codeAvailability:'unavailable'};}
@@ -329,6 +329,7 @@ async function newLicense(env,b) {
   const mask=serviceMask(b.services===undefined?{codex:true,claude:false}:b.services);
   const grok=Number(b.services?.grok===true);
   const antigravity=Number(b.services?.antigravity===true);
+  const workbuddy=Number(b.services?.workbuddy===true);
   const expires=b.expiresAt??null;
   if(expires!==null&&(!Number.isSafeInteger(expires)||expires<=now()))fail('invalid_expiry');
   const sourceId=b.sourceId||'default';
@@ -336,8 +337,8 @@ async function newLicense(env,b) {
   const code=newCode(),id=crypto.randomUUID();
   const daily=dailySettings(b),devices=deviceLimit(b.deviceLimit);
   const codeCiphertext=await (await codeCipher(env)).encrypt(id,code);
-  return {code,id,codeCiphertext,daily,devices,mask,grok,antigravity,statement:env.DB.prepare('INSERT INTO licenses(id,code_digest,prefix,note,expires_at,source_id,created_at,code_ciphertext,daily_limit_seconds,credit_limit_microcredits,daily_reset_minute,device_limit,service_mask,grok_enabled,antigravity_enabled) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-    .bind(id,await codeDigest(env,code),code.slice(0,8),b.note,expires,sourceId,now(),codeCiphertext,daily.limit,daily.creditLimit,daily.minute??0,devices,mask,grok,antigravity)};
+  return {code,id,codeCiphertext,daily,devices,mask,grok,antigravity,workbuddy,statement:env.DB.prepare('INSERT INTO licenses(id,code_digest,prefix,note,expires_at,source_id,created_at,code_ciphertext,daily_limit_seconds,credit_limit_microcredits,daily_reset_minute,device_limit,service_mask,grok_enabled,antigravity_enabled,workbuddy_enabled) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(id,await codeDigest(env,code),code.slice(0,8),b.note,expires,sourceId,now(),codeCiphertext,daily.limit,daily.creditLimit,daily.minute??0,devices,mask,grok,antigravity,workbuddy)};
 }
 async function admin(request,env,url) {
   const supplied=request.headers.get('Authorization')||'';
@@ -365,7 +366,7 @@ async function admin(request,env,url) {
       usage_desc:'COALESCE(u.total_seconds,0) DESC,l.id ASC'
     }[url.searchParams.get('sort')]||'l.created_at DESC,l.id ASC';
     const rows=await env.DB.prepare(`SELECT l.id,l.prefix,l.note,l.status,l.expires_at,l.source_id,l.device_hash,l.binding_version,l.created_at,l.last_verified_at,l.first_activated_at AS activated_at,l.code_ciphertext,
-      l.service_mask,l.grok_enabled,l.antigravity_enabled,l.services_version,l.daily_limit_seconds,l.credit_limit_microcredits,l.daily_settings_version,l.daily_reset_minute,l.daily_pending_reset_minute,l.daily_reset_effective_at,l.daily_reset_anchor_at,
+      l.service_mask,l.grok_enabled,l.antigravity_enabled,l.workbuddy_enabled,l.services_version,l.daily_limit_seconds,l.credit_limit_microcredits,l.daily_settings_version,l.daily_reset_minute,l.daily_pending_reset_minute,l.daily_reset_effective_at,l.daily_reset_anchor_at,
       (SELECT revision FROM admin_order_state WHERE id=1) AS order_revision,l.device_limit,l.sort_position,(SELECT COUNT(*) FROM license_devices d WHERE d.license_id=l.id) AS bound_devices,
       COALESCE(u.total_seconds,0) AS usage_seconds,u.last_seen_at AS usage_last_seen_at,
       CASE WHEN u.active=1 AND u.last_seen_at>=? AND u.binding_version=l.binding_version
@@ -450,7 +451,7 @@ async function admin(request,env,url) {
     const records=[];for(let i=0;i<count;i++)records.push(await newLicense(env,{...b,note:count>1?`${b.note||''} ${i+1}`:b.note||''}));
     await env.DB.batch(records.map(r=>r.statement));
     await audit(env,'issue',records.map(r=>r.id).join(','));
-    return json({codes:records.map(({id,code,mask,grok,antigravity})=>({id,code,...serviceSnapshot({service_mask:mask,grok_enabled:grok,antigravity_enabled:antigravity,services_version:0})}))},201);
+    return json({codes:records.map(({id,code,mask,grok,antigravity,workbuddy})=>({id,code,...serviceSnapshot({service_mask:mask,grok_enabled:grok,antigravity_enabled:antigravity,workbuddy_enabled:workbuddy,services_version:0})}))},201);
   }
   const savedCode=/^\/admin\/api\/licenses\/([a-f0-9-]{36})\/store-code$/.exec(url.pathname);
   if(savedCode){
@@ -484,13 +485,13 @@ async function admin(request,env,url) {
       // Guard replacement races with an insert trigger condition in the same transaction.
       const result=await env.DB.batch([
         env.DB.prepare("UPDATE licenses SET status='replaced',binding_version=binding_version+1 WHERE id=? AND binding_version=? AND services_version=? AND status != 'replaced'").bind(id,row.binding_version,row.services_version),
-        env.DB.prepare('INSERT INTO licenses(id,code_digest,prefix,note,expires_at,source_id,created_at,code_ciphertext,daily_limit_seconds,credit_limit_microcredits,daily_reset_minute,device_limit,service_mask,grok_enabled,antigravity_enabled) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE changes() >= 1')
-          .bind(fresh.id,await codeDigest(env,fresh.code),fresh.code.slice(0,8),row.note,expires,row.source_id,now(),fresh.codeCiphertext,fresh.daily.limit,fresh.daily.creditLimit,fresh.daily.minute??0,fresh.devices,fresh.mask,fresh.grok,fresh.antigravity)
+        env.DB.prepare('INSERT INTO licenses(id,code_digest,prefix,note,expires_at,source_id,created_at,code_ciphertext,daily_limit_seconds,credit_limit_microcredits,daily_reset_minute,device_limit,service_mask,grok_enabled,antigravity_enabled,workbuddy_enabled) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE changes() >= 1')
+          .bind(fresh.id,await codeDigest(env,fresh.code),fresh.code.slice(0,8),row.note,expires,row.source_id,now(),fresh.codeCiphertext,fresh.daily.limit,fresh.daily.creditLimit,fresh.daily.minute??0,fresh.devices,fresh.mask,fresh.grok,fresh.antigravity,fresh.workbuddy)
       ]);
       // Replacement also revokes support sessions through a trigger; D1's
       // affected-row count includes those deletions.
       if(result[0].meta.changes<1)fail('authorization_changed',409);
-      await audit(env,'replace',id);return json({id:fresh.id,code:fresh.code,...serviceSnapshot({service_mask:fresh.mask,grok_enabled:fresh.grok,antigravity_enabled:fresh.antigravity,services_version:0})});
+      await audit(env,'replace',id);return json({id:fresh.id,code:fresh.code,...serviceSnapshot({service_mask:fresh.mask,grok_enabled:fresh.grok,antigravity_enabled:fresh.antigravity,workbuddy_enabled:fresh.workbuddy,services_version:0})});
     }
     const result=await env.DB.prepare("UPDATE licenses SET status=?,binding_version=binding_version+1 WHERE id=? AND binding_version=? AND status != 'replaced'")
       .bind(action==='enable'?'active':'disabled',id,row.binding_version).run();

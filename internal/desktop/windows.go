@@ -61,6 +61,8 @@ const (
 	idExpiry
 	idAntigravity
 	idOpenAntigravity
+	idWorkBuddy
+	idOpenWorkBuddy
 )
 
 type point struct{ X, Y int32 }
@@ -171,8 +173,8 @@ type Window struct {
 	tokenInvalid                                                                               bool
 	backdrop, surface                                                                          *image.NRGBA
 	backdropDark                                                                               bool
-	toggleTransitions                                                                          [4]visualTransition
-	lastToggle                                                                                 [4]bool
+	toggleTransitions                                                                          [5]visualTransition
+	lastToggle                                                                                 [5]bool
 	visualInitialized                                                                          bool
 	badgeFont, valueFont, footerFont, smallBold, tinyBold                                      uintptr
 }
@@ -255,7 +257,7 @@ func (w *Window) build() error {
 		{"STATIC", "TokenX", "all", 1, 32, 20, 148, 44, 0},
 		{"BUTTON", "Messages", "all", idInbox, 309, 29, 29, 29, 0x10000},
 		{"BUTTON", "App updates", "all", idUpdate, 343, 29, 29, 29, 0x10000},
-		{"STATIC", "Codex, Claude, Grok and Antigravity.\r\nOne account, shared usage.", "all", 13, 32, 72, 336, 38, 0},
+		{"STATIC", "Codex, Claude, Grok, Antigravity & WorkBuddy.\r\nOne account, shared usage.", "all", 13, 32, 72, 336, 38, 0},
 		{"STATIC", "Activation code", "idle", 4, 60, 239, 280, 16, 1},
 		{"EDIT", "", "idle", idToken, 74, 276, 252, 16, 0x10000 | 0x80 | 0x20},
 		{"BUTTON", "Connect", "idle", idLogin, 60, 432, 280, 44, 0x10000 | 1},
@@ -268,6 +270,8 @@ func (w *Window) build() error {
 		{"BUTTON", "Open Grok", "connected", idOpenGrok, 57, 233, 32, 32, 0x10000},
 		{"BUTTON", "&Antigravity", "connected", idAntigravity, 299, 283, 44, 24, 0x10000 | 3},
 		{"BUTTON", "Open Antigravity", "connected", idOpenAntigravity, 57, 279, 32, 32, 0x10000},
+		{"BUTTON", "&WorkBuddy", "connected", idWorkBuddy, 299, 329, 44, 24, 0x10000 | 3},
+		{"BUTTON", "Open WorkBuddy", "connected", idOpenWorkBuddy, 57, 325, 32, 32, 0x10000},
 		{"STATIC", "Today’s usage", "connected", idUsageTitle, 57, 291, 150, 15, 0},
 		{"STATIC", "Waiting for report", "connected", idUsageSync, 205, 292, 138, 12, 2},
 		{"STATIC", "—", "connected", idUsageAmount, 57, 312, 286, 27, 0},
@@ -419,7 +423,7 @@ func (w *Window) post(path string, value map[string]any) {
 	w.noticeUntil = time.Time{}
 	if name := launchName(path); name != "" {
 		w.launchErrorID = 0
-		w.pendingLaunchID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity}[path]
+		w.pendingLaunchID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity, "/api/workbuddy/open": idOpenWorkBuddy}[path]
 		w.notice = "Opening " + name + "…"
 	}
 	w.render()
@@ -468,7 +472,7 @@ func (w *Window) render() {
 			w.pageAt = time.Time{}
 		}
 	}
-	for i, field := range []string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled"} {
+	for i, field := range []string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"} {
 		on := w.status[field] == true
 		if w.visualInitialized && on != w.lastToggle[i] {
 			from := w.toggleAmount(i, w.lastToggle[i])
@@ -515,7 +519,7 @@ func (w *Window) render() {
 			if c.id == idLogin && w.tokenValue() == "" {
 				enabled = 0
 			}
-			for service, id := range map[string]int{"codex": idCodex, "claude": idClaude, "grok": idGrok, "antigravity": idAntigravity} {
+			for service, id := range map[string]int{"codex": idCodex, "claude": idClaude, "grok": idGrok, "antigravity": idAntigravity, "workbuddy": idWorkBuddy} {
 				if c.id == id && !serviceAllowed(w.status, service) {
 					enabled = 0
 				}
@@ -524,9 +528,9 @@ func (w *Window) render() {
 				id    int
 				field string
 				grok  bool
-			}{{idOpenCodex, "desktopLaunchSupported", false}, {idOpenClaude, "claudeDesktopLaunchSupported", false}, {idOpenGrok, "grokDesktopLaunchSupported", true}, {idOpenAntigravity, "antigravityDesktopLaunchSupported", false}} {
-				name := map[int]string{idOpenCodex: "codex", idOpenClaude: "claude", idOpenGrok: "grok", idOpenAntigravity: "antigravity"}[launch.id]
-				if c.id == launch.id && (w.status["connected"] != true || !serviceAllowed(w.status, name) || w.status[launch.field] != true || (launch.grok && w.status["grokEnabled"] != true) || (c.id == idOpenAntigravity && !serviceSelected(w.status, "antigravity"))) {
+			}{{idOpenCodex, "desktopLaunchSupported", false}, {idOpenClaude, "claudeDesktopLaunchSupported", false}, {idOpenGrok, "grokDesktopLaunchSupported", true}, {idOpenAntigravity, "antigravityDesktopLaunchSupported", false}, {idOpenWorkBuddy, "workbuddyDesktopLaunchSupported", false}} {
+				name := map[int]string{idOpenCodex: "codex", idOpenClaude: "claude", idOpenGrok: "grok", idOpenAntigravity: "antigravity", idOpenWorkBuddy: "workbuddy"}[launch.id]
+				if c.id == launch.id && (w.status["connected"] != true || !serviceAllowed(w.status, name) || w.status[launch.field] != true || (launch.grok && w.status["grokEnabled"] != true) || (c.id == idOpenAntigravity && !serviceSelected(w.status, "antigravity")) || (c.id == idOpenWorkBuddy && !serviceSelected(w.status, "workbuddy"))) {
 					enabled = 0
 				}
 			}
@@ -548,6 +552,7 @@ func (w *Window) render() {
 	check(idClaude, w.status["claudeEnabled"])
 	check(idGrok, w.status["grokEnabled"])
 	check(idAntigravity, w.status["antigravityEnabled"])
+	check(idWorkBuddy, w.status["workbuddyEnabled"])
 	check(idStartup, w.settings["startAtLogin"])
 	check(idTray, w.settings["closeToTray"])
 	w.setText(6, w.code)
@@ -639,7 +644,7 @@ func (w *Window) accept(e event) {
 	if e.err != nil {
 		w.notice = e.err.Error()
 		if launchName(e.path) != "" {
-			w.launchErrorID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity}[e.path]
+			w.launchErrorID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity, "/api/workbuddy/open": idOpenWorkBuddy}[e.path]
 			w.noticeUntil = time.Now().Add(6 * time.Second)
 		}
 		if e.path == "/api/token-login" {
@@ -715,14 +720,14 @@ func (w *Window) accept(e event) {
 		}
 		w.status["connected"] = false
 		w.refresh()
-	case "/api/codex/open", "/api/claude/open", "/api/grok/open", "/api/antigravity/open":
+	case "/api/codex/open", "/api/claude/open", "/api/grok/open", "/api/antigravity/open", "/api/workbuddy/open":
 		w.notice = launchName(e.path) + " opened."
 		if e.value["state"] == "already_running" {
 			w.notice = launchName(e.path) + " is already running."
 		}
 		w.noticeUntil = time.Now().Add(6 * time.Second)
-	case "/api/toggle-codex", "/api/toggle-claude", "/api/toggle-grok", "/api/toggle-antigravity":
-		for _, field := range []string{"codexEnabled", "claudeEnabled", "grokEnabled", "antigravityEnabled"} {
+	case "/api/toggle-codex", "/api/toggle-claude", "/api/toggle-grok", "/api/toggle-antigravity", "/api/toggle-workbuddy":
+		for _, field := range []string{"codexEnabled", "claudeEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"} {
 			if enabled, ok := e.value[field].(bool); ok {
 				w.status[field] = enabled
 			}
@@ -795,6 +800,8 @@ func (w *Window) command(id int) {
 		w.post("/api/toggle-grok", map[string]any{})
 	case idAntigravity:
 		w.post("/api/toggle-antigravity", map[string]any{})
+	case idWorkBuddy:
+		w.post("/api/toggle-workbuddy", map[string]any{})
 	case idOpenClaude:
 		w.post("/api/claude/open", map[string]any{})
 	case idOpenCodex:
@@ -803,6 +810,8 @@ func (w *Window) command(id int) {
 		w.post("/api/grok/open", map[string]any{})
 	case idOpenAntigravity:
 		w.post("/api/antigravity/open", map[string]any{})
+	case idOpenWorkBuddy:
+		w.post("/api/workbuddy/open", map[string]any{})
 	case idDisconnect:
 		w.post("/api/disconnect", map[string]any{})
 	case idInbox:

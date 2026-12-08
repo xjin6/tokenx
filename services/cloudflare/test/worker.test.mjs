@@ -50,7 +50,7 @@ test('administrator authentication, encrypted code retrieval, secret redaction a
 
 const codexOnly = {codex:true,claude:false}, claudeOnly = {codex:false,claude:true};
 const allServices = {codex:true,claude:true}, noServices = {codex:false,claude:false};
-const adminServices = services => ({grok:false,antigravity:false,...services});
+const adminServices = services => ({grok:false,antigravity:false,workbuddy:false,...services});
 
 async function serviceGrant(app, dev, issued, options = {}) {
   await app.resetRate(issued.id);
@@ -229,7 +229,7 @@ test('Grok migration adds a disabled service without rewriting the existing mask
 test('Antigravity is a v3 grant; old clients retain their original shapes and cannot request it',async t=>{
   const app=setup(t),dev=await device(),onlyAntigravity={codex:false,claude:false,grok:false,antigravity:true};
   const issued=(await app.call('/admin/api/licenses',{note:'Antigravity',services:onlyAntigravity},true)).body.codes[0];
-  assert.deepEqual(issued.services,onlyAntigravity);assert.equal(issued.serviceProtocol,3);
+  assert.deepEqual(issued.services,adminServices(onlyAntigravity));assert.equal(issued.serviceProtocol,4);
   for(const protocol of [1,2]){
     const old=(await serviceGrant(app,dev,issued,{serviceProtocol:protocol})).body;
     assert.equal(old.serviceProtocol,protocol);assert.equal(old.copilotToken,null);
@@ -249,7 +249,7 @@ test('Antigravity grants survive old Admin edits and replacement while stale con
   const app=setup(t),services={codex:true,claude:true,grok:true,antigravity:true};
   const issued=(await app.call('/admin/api/licenses',{note:'Four services',services},true)).body.codes[0];
   const changed=await editServices(app,issued.id,{codex:false,claude:true,grok:false},0);
-  assert.equal(changed.status,200);assert.deepEqual(changed.body.services,{codex:false,claude:true,grok:false,antigravity:true});
+  assert.equal(changed.status,200);assert.deepEqual(changed.body.services,adminServices({codex:false,claude:true,grok:false,antigravity:true}));
   const denied=await editServices(app,issued.id,{...services,antigravity:false},0);
   assert.equal(denied.status,409);assert.equal(denied.body.error,'services_changed');assert.equal(denied.body.services.antigravity,true);
   const replacement=await app.call('/admin/api/licenses/'+issued.id+'/replace',{},true);
@@ -1244,4 +1244,82 @@ test('a delayed pre-lock snapshot cannot erase a revocation committed by another
     const row=await app.env.DB.prepare('SELECT * FROM source_credential_cache').first();assert.equal(row.invalid_code,'github_token_unauthorized');assert.equal(row.cached_token,null);assert.equal(row.lock_token,null);
     assert.equal(calls,force?2:1);
   }
+});
+
+test('WorkBuddy requires v4 while legacy clients retain exact grant shapes and no bearer',async t=>{
+  const app=setup(t),dev=await device(),only={codex:false,claude:false,grok:false,antigravity:false,workbuddy:true};
+  const issued=(await app.call('/admin/api/licenses',{note:'WorkBuddy only',services:only},true)).body.codes[0];
+  assert.equal(issued.serviceProtocol,4);assert.deepEqual(issued.services,only);
+  for(const protocol of [1,2,3]){
+    const old=(await serviceGrant(app,dev,issued,{serviceProtocol:protocol})).body;
+    assert.equal(old.serviceProtocol,protocol);assert.equal(old.copilotToken,null);
+    assert.equal(Object.keys(old.services).length,protocol+1);assert.equal(Object.hasOwn(old.services,'workbuddy'),false);
+    for(const claimed of [protocol,4])assert.equal((await serviceReport(app,dev,old,{service:'workbuddy',serviceProtocol:claimed})).status,400);
+    assert.equal((await serviceReport(app,dev,old,{event:'start'})).status,403);
+  }
+  assert.equal(app.upstreamCalls,0);
+  const fresh=(await serviceGrant(app,dev,issued,{serviceProtocol:4})).body;
+  assert.equal(fresh.serviceProtocol,4);assert.deepEqual(fresh.services,only);assert.equal(fresh.copilotToken,'temporary-test-token');
+  const admitted=await serviceReport(app,dev,fresh,{service:'workbuddy',serviceProtocol:4,model:'gpt-6-astra'});
+  assert.equal(admitted.status,200);assert.equal(admitted.body.quota.usedCredits,0);assert.equal(admitted.body.usage.totalSeconds,0);
+  for(const service of ['codex','claude','grok','antigravity'])assert.equal((await serviceReport(app,dev,fresh,{service,serviceProtocol:4})).status,403);
+  assert.equal((await serviceGrant(app,dev,issued,{legacy:true})).status,426);
+});
+
+test('WorkBuddy service edits preserve old UI omissions, version conflicts and code replacement',async t=>{
+  const app=setup(t),all={codex:true,claude:true,grok:true,antigravity:true,workbuddy:true};
+  const issued=(await app.call('/admin/api/licenses',{note:'Five services',services:all},true)).body.codes[0];
+  const changed=await editServices(app,issued.id,{codex:false,claude:false,grok:false,antigravity:false},0);
+  assert.equal(changed.status,200);assert.deepEqual(changed.body.services,{...all,codex:false,claude:false,grok:false,antigravity:false});
+  const stale=await editServices(app,issued.id,{...all,workbuddy:false},0);
+  assert.equal(stale.status,409);assert.equal(stale.body.error,'services_changed');assert.equal(stale.body.services.workbuddy,true);
+  const retried=await editServices(app,issued.id,{codex:false,claude:false,grok:false,antigravity:false},0);
+  assert.equal(retried.status,200);assert.equal(retried.body.changed,false);
+  const replacement=await app.call('/admin/api/licenses/'+issued.id+'/replace',{},true);
+  assert.equal(replacement.status,200);assert.deepEqual(replacement.body.services,changed.body.services);
+  const list=(await app.call('/admin/api/licenses',undefined,true)).body.licenses;
+  const saved=list.find(row=>row.id===replacement.body.id);
+  assert.equal(saved.services.workbuddy,true);assert.equal(saved.workbuddy_enabled,undefined);
+});
+
+test('WorkBuddy uses the same credit allowance across model families and revocation',async t=>{
+  const app=setup(t),dev=await device(),services={codex:false,claude:false,grok:false,antigravity:false,workbuddy:true};
+  const issued=(await app.call('/admin/api/licenses',{note:'WorkBuddy credits',services,quotaMode:'credits',creditLimit:1000},true)).body.codes[0];
+  const grant=(await serviceGrant(app,dev,issued,{serviceProtocol:4})).body;
+  for(const model of ['gemini-4-neon','gpt-6-sol'])assert.equal((await serviceReport(app,dev,grant,{service:'workbuddy',serviceProtocol:4,model})).status,200);
+  const batchId=crypto.randomUUID(),message=JSON.stringify({domain:'tokenx-ai-credits-v1',session:grant.session,batchId,records:[
+    {model:'gemini-4-neon',inputTokens:100000,outputTokens:1000,cachedInputTokens:10000,cacheWriteTokens:0,completedAt:Math.floor(Date.now()/1000)},
+    {model:'gpt-6-sol',inputTokens:1000,outputTokens:100,cachedInputTokens:0,cacheWriteTokens:0,completedAt:Math.floor(Date.now()/1000)},
+  ]});
+  const report={message,signature:await dev.sign(message)};
+  const recorded=await app.call('/v1/credits',report);assert.equal(recorded.status,200);assert.equal(recorded.body.quota.usedCredits,28.95);
+  assert.equal((await app.call('/v1/credits',report)).body.quota.usedCredits,28.95);
+  assert.equal((await editServices(app,issued.id,{...services,workbuddy:false},0)).status,200);
+  const denied=await serviceReport(app,dev,grant,{service:'workbuddy',serviceProtocol:4,model:'gpt-6-sol'});
+  assert.equal(denied.status,403);assert.equal(denied.body.services.workbuddy,false);
+  const renewed=(await serviceGrant(app,dev,issued,{serviceProtocol:4,session:grant.session})).body;
+  assert.equal(renewed.copilotToken,null);assert.equal(renewed.quota.usedCredits,28.95);
+});
+
+test('WorkBuddy revoked during upstream minting never returns an inference credential',async t=>{
+  const app=setup(t),dev=await device(),services={codex:false,claude:false,grok:false,antigravity:false,workbuddy:true};
+  const issued=(await app.call('/admin/api/licenses',{note:'WorkBuddy race',services},true)).body.codes[0];
+  t.mock.method(globalThis,'fetch',async()=>{
+    assert.equal((await editServices(app,issued.id,{...services,workbuddy:false},0)).status,200);
+    return Response.json({token:'must-not-escape',expires_at:Math.floor(Date.now()/1000)+1800});
+  });
+  const grant=await serviceGrant(app,dev,issued,{serviceProtocol:4});
+  assert.equal(grant.status,200);assert.equal(grant.body.copilotToken,null);assert.equal(grant.body.services.workbuddy,false);assert.equal(grant.body.servicesVersion,1);
+});
+
+test('WorkBuddy migration starts disabled without changing old license data or existing grants',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  const dir=new URL('../migrations/',import.meta.url),target='0028_workbuddy_service.sql';
+  for(const file of readdirSync(dir).filter(f=>f.endsWith('.sql')&&f<target).sort())db.exec(readFileSync(new URL(file,dir),'utf8'));
+  db.prepare("INSERT INTO licenses(id,code_digest,prefix,note,source_id,created_at,status,service_mask,grok_enabled,antigravity_enabled,services_version,daily_limit_seconds) VALUES('old','old','old','Existing','default',10,'disabled',3,1,1,7,7200)").run();
+  const before={...db.prepare("SELECT * FROM licenses WHERE id='old'").get()};
+  db.exec(readFileSync(new URL(target,dir),'utf8'));
+  const {workbuddy_enabled,...after}=db.prepare("SELECT * FROM licenses WHERE id='old'").get();
+  assert.equal(workbuddy_enabled,0);assert.deepEqual(after,before);
+  for(const invalid of [2,-1,'bad',null])assert.throws(()=>db.prepare("UPDATE licenses SET workbuddy_enabled=? WHERE id='old'").run(invalid),/CHECK|NOT NULL/);
 });

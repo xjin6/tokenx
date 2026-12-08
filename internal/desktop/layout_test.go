@@ -5,9 +5,9 @@ import "testing"
 func TestDashboardFitsDisplayWorkArea(t *testing.T) {
 	for _, tc := range []struct{ dpi, w, h, bx, by, want int }{
 		{96, 1920, 1040, 16, 40, 96},
-		{144, 1920, 1040, 24, 60, 144},
-		{192, 1920, 1040, 32, 80, 148},
-		{144, 1024, 680, 24, 60, 95},
+		{144, 1920, 1040, 24, 60, 140},
+		{192, 1920, 1040, 32, 80, 137},
+		{144, 1024, 680, 24, 60, 89},
 		{96, 380, 800, 16, 40, 87},
 	} {
 		dpi := effectiveCanvasDPI(tc.dpi, tc.w, tc.h, tc.bx, tc.by)

@@ -23,23 +23,23 @@ import (
 	"github.com/xjin6/tokenx/internal/license"
 )
 
-type Ports struct{ Codex, Control, Claude, Grok, Antigravity int }
+type Ports struct{ Codex, Control, Claude, Grok, Antigravity, WorkBuddy int }
 type Options struct {
 	// The native executable always supplies TokenX licensing. A nil client is
 	// reserved for isolated shared-bridge parity fixtures.
-	License                                                     *license.Client
-	Inbox                                                       *communications.Inbox
-	Updater                                                     *communications.Updater
-	referenceHarness                                            bool
-	Home, CodexHome, Executable, AppPath, Version, ControlToken string
-	ReleaseDate                                                 string
-	Ports                                                       Ports
-	Desktop                                                     bool
-	Client                                                      *http.Client
-	NativeCatalog                                               func(context.Context, string) ([]object, error)
-	Startup                                                     func(bool) error
-	ReadEnvironment                                             func(string) (*string, error)
-	WriteEnvironment                                            func(string, *string) error
+	License                                                                    *license.Client
+	Inbox                                                                      *communications.Inbox
+	Updater                                                                    *communications.Updater
+	referenceHarness                                                           bool
+	Home, CodexHome, WorkBuddyHome, Executable, AppPath, Version, ControlToken string
+	ReleaseDate                                                                string
+	Ports                                                                      Ports
+	Desktop                                                                    bool
+	Client                                                                     *http.Client
+	NativeCatalog                                                              func(context.Context, string) ([]object, error)
+	Startup                                                                    func(bool) error
+	ReadEnvironment                                                            func(string) (*string, error)
+	WriteEnvironment                                                           func(string, *string) error
 }
 type Settings struct {
 	StartAtLogin bool `json:"startAtLogin"`
@@ -53,6 +53,7 @@ type session struct {
 	Grok         bool   `json:"grokEnabled"`
 	GrokRevision string `json:"grokRevision"`
 	Antigravity  bool   `json:"antigravityEnabled"`
+	WorkBuddy    bool   `json:"workbuddyEnabled"`
 	Method       string `json:"authMethod"`
 }
 type App struct {
@@ -100,6 +101,8 @@ type App struct {
 	claudeCancel, grokCancel      context.CancelFunc
 	antigravityCtx                context.Context
 	antigravityCancel             context.CancelFunc
+	workbuddyCtx                  context.Context
+	workbuddyCancel               context.CancelFunc
 	passiveSession                bool
 }
 
@@ -121,7 +124,7 @@ func New(options Options) (*App, error) {
 		}
 	}
 	if options.Ports == (Ports{}) {
-		options.Ports = Ports{Codex: 18921, Control: 18922, Claude: 18923, Grok: 18924, Antigravity: 18925}
+		options.Ports = Ports{Codex: 18921, Control: 18922, Claude: 18923, Grok: 18924, Antigravity: 18925, WorkBuddy: 18926}
 	}
 	if options.ControlToken == "" {
 		options.ControlToken = rand.Text()
@@ -146,6 +149,7 @@ func New(options Options) (*App, error) {
 	a.claudeCtx, a.claudeCancel = context.WithCancel(ctx)
 	a.grokCtx, a.grokCancel = context.WithCancel(ctx)
 	a.antigravityCtx, a.antigravityCancel = context.WithCancel(ctx)
+	a.workbuddyCtx, a.workbuddyCancel = context.WithCancel(ctx)
 	a.models = newModelRegistry(a)
 	data, err := readOptional(a.path("settings.json"))
 	if err == nil && data != nil {
@@ -184,8 +188,8 @@ func (a *App) report(err error) {
 	a.mu.Unlock()
 }
 func (a *App) Start() error {
-	handlers := []http.Handler{a.licensedHandler("codex", a.codex), http.HandlerFunc(a.control), a.licensedHandler("claude", a.claudeGateway), a.licensedHandler("grok", a.grokGateway), a.licensedHandler("antigravity", a.antigravityGateway)}
-	ports := []int{a.options.Ports.Codex, a.options.Ports.Control, a.options.Ports.Claude, a.options.Ports.Grok, a.options.Ports.Antigravity}
+	handlers := []http.Handler{a.licensedHandler("codex", a.codex), http.HandlerFunc(a.control), a.licensedHandler("claude", a.claudeGateway), a.licensedHandler("grok", a.grokGateway), a.licensedHandler("antigravity", a.antigravityGateway), a.licensedHandler("workbuddy", a.workbuddyGateway)}
+	ports := []int{a.options.Ports.Codex, a.options.Ports.Control, a.options.Ports.Claude, a.options.Ports.Grok, a.options.Ports.Antigravity, a.options.Ports.WorkBuddy}
 	listeners := []net.Listener{}
 	for _, port := range ports {
 		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
@@ -197,9 +201,10 @@ func (a *App) Start() error {
 		}
 		listeners = append(listeners, listener)
 	}
-	// Existing isolated fixtures specify four random ports. A missing fifth
-	// port binds an ephemeral listener, never the installed application's port.
+	// Older isolated fixtures specify only the ports they exercise. Missing
+	// optional gateway ports bind ephemeral listeners, never installed ports.
 	a.options.Ports.Antigravity = listeners[4].Addr().(*net.TCPAddr).Port
+	a.options.Ports.WorkBuddy = listeners[5].Addr().(*net.TCPAddr).Port
 	// Listening is not evidence of a signed-out session. Publish an explicit
 	// unknown state until the local account snapshot has been read.
 	a.mu.Lock()
@@ -263,6 +268,11 @@ func (a *App) initialize() {
 			a.report(e)
 		}
 	}
+	if !saved.WorkBuddy || sessionError != nil || saved.Token == "" {
+		if e := a.restoreWorkBuddy(); e != nil {
+			a.report(e)
+		}
+	}
 	if sessionError != nil || saved.Token == "" {
 		return
 	}
@@ -276,6 +286,11 @@ func (a *App) initialize() {
 	}
 	if saved.Antigravity {
 		if err = a.injectAntigravity(a.ctx); err != nil {
+			a.report(err)
+		}
+	}
+	if saved.WorkBuddy {
+		if err = a.injectWorkBuddy(a.ctx); err != nil {
 			a.report(err)
 		}
 	}
@@ -402,6 +417,7 @@ func (a *App) Stop() error {
 		a.cancel()
 		a.mu.Unlock()
 		a.models.pause()
+		workbuddyChatHistories.Delete(a)
 		log.Printf("TokenX shutdown: waiting for active control action")
 		a.actions.Lock()
 		a.actions.Unlock()
@@ -433,6 +449,9 @@ func (a *App) Stop() error {
 			}
 			if state.Antigravity {
 				result = errors.Join(result, a.restoreAntigravity())
+			}
+			if state.WorkBuddy {
+				result = errors.Join(result, a.restoreWorkBuddy())
 			}
 		}
 		a.actions.Unlock()
@@ -478,6 +497,9 @@ func (a *App) disconnect() error {
 	if state.Antigravity {
 		err = errors.Join(err, a.restoreAntigravity())
 	}
+	if state.WorkBuddy {
+		err = errors.Join(err, a.restoreWorkBuddy())
+	}
 	if err != nil {
 		return err
 	}
@@ -493,6 +515,7 @@ func (a *App) disconnect() error {
 	a.resetServiceLocked("claude")
 	a.resetServiceLocked("grok")
 	a.resetServiceLocked("antigravity")
+	a.resetServiceLocked("workbuddy")
 	a.mu.Unlock()
 	a.models.setAccount("")
 	return errors.Join(removeOptional(a.path("session.json")), removeOptional(filepath.Join(a.options.Home, ".codex", "ccb-session.json")))
@@ -666,9 +689,9 @@ func (a *App) validateToken(ctx context.Context, token, method string) (object, 
 	a.models.pause()
 	a.mu.Lock()
 	// New bridges are opt-in: upgrading/logging in must not silently take over
-	// the user's already signed-in Antigravity installation.
-	antigravity := a.state.Antigravity
-	a.state = session{Token: token, Username: str(who["login"]), Codex: true, Claude: true, Grok: true, GrokRevision: rand.Text(), Antigravity: antigravity, Method: method}
+	// the user's already signed-in Antigravity or WorkBuddy installation.
+	antigravity, workbuddy := a.state.Antigravity, a.state.WorkBuddy
+	a.state = session{Token: token, Username: str(who["login"]), Codex: true, Claude: true, Grok: true, GrokRevision: rand.Text(), Antigravity: antigravity, WorkBuddy: workbuddy, Method: method}
 	a.bearer = str(value["token"])
 	a.expiry = number(value["expires_at"])
 	a.rawModels = nil
@@ -680,6 +703,7 @@ func (a *App) validateToken(ctx context.Context, token, method string) (object, 
 	a.resetServiceLocked("claude")
 	a.resetServiceLocked("grok")
 	a.resetServiceLocked("antigravity")
+	a.resetServiceLocked("workbuddy")
 	a.mu.Unlock()
 	a.models.setAccount(token)
 	if err = a.saveSession(); err != nil {
@@ -687,7 +711,11 @@ func (a *App) validateToken(ctx context.Context, token, method string) (object, 
 	}
 	// Each enabled bridge owns separate files. An invalid configuration for
 	// one client must not leave another client's newly enabled profile missing.
-	if err = errors.Join(a.injectClaude(), a.injectAntigravity(a.ctx), a.injectCodex(), a.prepareGrok()); err != nil {
+	var workbuddyErr error
+	if workbuddy {
+		workbuddyErr = a.injectWorkBuddy(a.ctx)
+	}
+	if err = errors.Join(a.injectClaude(), a.injectAntigravity(a.ctx), workbuddyErr, a.injectCodex(), a.prepareGrok()); err != nil {
 		return nil, err
 	}
 	return object{"ok": true, "username": who["login"]}, nil
@@ -773,6 +801,7 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 				status["claudeEnabled"] = s.Claude
 				status["grokEnabled"] = s.Grok
 				status["antigravityEnabled"] = s.Antigravity
+				status["workbuddyEnabled"] = s.WorkBuddy
 			}
 			a.mu.RUnlock()
 			a.scheduleUsageRefresh()
@@ -780,6 +809,7 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 			status["claudeDesktopLaunchSupported"] = true
 			status["grokDesktopLaunchSupported"] = grokDesktopSupported()
 			status["antigravityDesktopLaunchSupported"] = true
+			status["workbuddyDesktopLaunchSupported"] = workbuddyDesktopSupported()
 			status["codexModels"] = a.models.status()
 			respond(w, 200, status)
 		default:
@@ -808,7 +838,7 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 	var result any = object{"ok": true}
 	var err error
 	switch r.URL.Path {
-	case "/api/codex/open", "/api/claude/open", "/api/grok/open", "/api/antigravity/open":
+	case "/api/codex/open", "/api/claude/open", "/api/grok/open", "/api/antigravity/open", "/api/workbuddy/open":
 		body, e := io.ReadAll(io.LimitReader(r.Body, 1025))
 		if e != nil || len(body) > 1024 || (strings.TrimSpace(string(body)) != "" && strings.TrimSpace(string(body)) != "{}") {
 			err = errors.New("desktop launch requires an empty request")
@@ -855,6 +885,46 @@ func (a *App) control(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		result = object{"antigravityEnabled": a.snapshot().Antigravity}
+	case "/api/toggle-workbuddy":
+		state := a.snapshot()
+		if state.Token == "" {
+			err = errors.New("not connected")
+			break
+		}
+		if a.license != nil && !state.WorkBuddy && !a.license.Allows("workbuddy") {
+			err = errors.New("service_not_enabled")
+			break
+		}
+		a.mu.Lock()
+		a.state.WorkBuddy = !state.WorkBuddy
+		a.resetServiceLocked("workbuddy")
+		a.mu.Unlock()
+		if a.license != nil {
+			err = a.license.UpdateActive(r.Context(), a.anyLicensedService())
+		}
+		if err == nil && state.WorkBuddy {
+			err = a.restoreWorkBuddy()
+		} else if err == nil {
+			err = a.injectWorkBuddy(a.ctx)
+		}
+		if err == nil {
+			err = a.saveSession()
+		}
+		if err != nil {
+			a.mu.Lock()
+			a.state.WorkBuddy = state.WorkBuddy
+			a.resetServiceLocked("workbuddy")
+			a.mu.Unlock()
+			if !state.WorkBuddy {
+				err = errors.Join(err, a.restoreWorkBuddy())
+			} else {
+				err = errors.Join(err, a.injectWorkBuddy(a.ctx))
+			}
+			if a.license != nil {
+				err = errors.Join(err, a.license.UpdateActive(r.Context(), a.anyLicensedService()))
+			}
+		}
+		result = object{"workbuddyEnabled": a.snapshot().WorkBuddy}
 	case "/api/toggle-grok":
 		state := a.snapshot()
 		if state.Token == "" {

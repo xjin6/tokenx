@@ -310,3 +310,28 @@ test('polling is single-flight and a pre-toggle response cannot overwrite newer 
   assert.equal(page.element('codex-text').textContent,'Active');
 });
 
+
+test('WorkBuddy-only activation shares quota and keeps its service permission independent',async()=>{
+  const calls=[],data={connected:true,verified:true,codexEnabled:false,claudeEnabled:false,grokEnabled:false,antigravityEnabled:false,
+    workbuddyEnabled:true,workbuddyEffectiveActive:true,workbuddyDesktopLaunchSupported:true,services:{codex:false,claude:false,grok:false,antigravity:false,workbuddy:true},
+    quota:{mode:'credits',usedCredits:1234.56,creditLimit:5000,remainingCredits:3765.44,lastSyncedAgoSeconds:4}};
+  const page=ui(async(route,options)=>{
+    calls.push(route);
+    if(route==='/api/toggle-workbuddy'){data.workbuddyEnabled=JSON.parse(options.body).enabled;data.workbuddyEffectiveActive=data.workbuddyEnabled;}
+    return {ok:true,json:async()=>data};
+  });
+  page.evaluate('applyStatus('+JSON.stringify(data)+')');
+  assert.equal(page.element('workbuddy-text').textContent,'Active');
+  assert.equal(page.element('workbuddy-launch').disabled,false);
+  assert.equal(page.element('today-card').classList.contains('inactive'),false);
+  assert.equal(page.element('today-sync').textContent,'Synced just now');
+  assert.equal(page.element('codex-text').textContent,'Unavailable');
+  await page.evaluate('toggleWorkBuddy()');
+  assert.equal(page.element('workbuddy-text').textContent,'Paused');
+  assert.equal(page.element('workbuddy-launch').disabled,true);
+  assert.equal(page.element('today-card').classList.contains('inactive'),true);
+  data.services.workbuddy=false;page.evaluate('applyStatus('+JSON.stringify(data)+')');
+  assert.equal(page.element('workbuddy-text').textContent,'Unavailable');
+  assert.equal(page.element('workbuddy-toggle').disabled,true);
+  calls.length=0;await page.evaluate('toggleWorkBuddy()');await page.evaluate('openWorkBuddyDesktop()');assert.deepEqual(calls,[]);
+});

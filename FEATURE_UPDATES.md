@@ -1,5 +1,14 @@
 # TokenX 功能更新
 
+## 2026-12-09 · 3.1.1 WorkBuddy 与长图片会话恢复
+
+- **基准**：对照 Kobashi 3.1.1（发布代码 `f4e328f`，文档 `a623c79`），完整移植 WorkBuddy 核心、配置所有权、Responses/Neon façade、友好模型别名与 Mac/Windows 启动行为。TokenX 的激活设备身份、共享时长/Credit、消息和签名更新机制保留。
+- **WorkBuddy（KB-015）**：新增独立 18926 网关和第五项原生服务开关、图标启动、Mac 状态菜单/Windows 托盘控制。只在个人 models.json 中增删自有模型，不读取或替换个人登录、对话、插件、MCP、Remote Host 或工作区。配置只含随机 loopback key，不含上游 GitHub 凭证。
+- **服务权限**：协议 4 和迁移 0028 新增独立 WorkBuddy grant，旧账号默认关闭；旧协议 1/2/3 形状与旧 Admin 编辑保持兼容。已有协议 4 会话不降级。请求与 Gemini/Neon 转换共用现有账号额度，以实际模型计量；撤权/来源变化会取消在途请求。
+- **413（KB-003）**：完整临时出站 Responses JSON 超过 28 MiB 或 64 个图片槽位时，按最旧优先替换图片为说明，优先保留新图片。工具输出图片和图片生成结果一同处理；文字、调用 ID、推理密文、未知字段与精确数字保留。不改 Codex 本地会话，可在原 chat 继续。全部图片处理后仍超限则返回标准 413，不无限重试。现有 128 MiB 入站保护、gzip/历史图片恢复、逐次授权及成功单次计费保留。
+- **UI**：保持 TokenX 的紧凑共用卡片、用量、到期、消息/更新入口和底部像素动画，第五行使窗口变为 400×668；WorkBuddy 彩色图标与一像素边框、hover glow 和模板菜单图标同步适配 Cocoa/Win32。
+- **验证与交付**：隔离真实 Worker 联测验证四种 WorkBuddy wire、390 credits 精确记账、失败请求不计费、部分已输出但无 usage 的中断流保留 unpriced 收据。完整生产回归包括 Record/limited-admin 与来源计费单调保护。构建及在线发布的最终结果见 `docs/releases/native-3.1.1.md`。
+
 ## 2026-12-08 · GitHub Usage 故障保护与 AI credits 分摊恢复（生产）
 
 - GitHub Usage 页面短暂显示 `Usage information is temporarily unavailable`，内部接口却在同一 `2027-01-01` 账期把来源 A 从 674,600 返回为 `0 / Unlimited`。旧生产对账把这个假快照当作真实回退，于 19:10 将逐用户、逐日实际分摊全部减为 0；原始模型/token 计价、请求数和 `license_credit_totals/days` 未丢失。

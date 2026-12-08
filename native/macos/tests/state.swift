@@ -11,11 +11,11 @@ check((subject.controls["expiry"] as? NativeLabel)?.stringValue=="No expiration"
 subject.status["quota"]=["mode":"credits","usedCredits":1234.56,"creditLimit":5000,"remainingCredits":3765.44,"lastSyncedAgoSeconds":1,"syncError":NSNull()] as [String:Any]
 subject.render()
 check((subject.controls["usageRemaining"] as? NativeLabel)?.stringValue=="3,765.44 remaining" && (subject.controls["usageReset"] as? NativeLabel)?.stringValue=="","Credits use total cap and hide daily reset")
-check(subject.controls["disconnect"]?.frame==NSRect(x:60,y:478,width:280,height:44),"All usage states keep button geometry")
+check(subject.controls["disconnect"]?.frame==NSRect(x:60,y:524,width:280,height:44),"All usage states keep button geometry")
 subject.status["verified"]=false;subject.render()
 check(!subject.anyActive && subject.serviceState("codex")=="Verification paused" && !subject.dither.active,"Expired verification is visually inactive")
 subject.status.removeValue(forKey:"licenseExpiresAt");subject.render()
 check((subject.controls["expiry"] as? NativeLabel)?.stringValue=="—","Missing expiry never promises unlimited plan")
 subject.currentView="idle";subject.tokenInvalid=true;subject.notice=subject.activationError("invalid_code");subject.render()
-check(subject.controls["notice"]!.frame.maxY<466 && subject.controls["login"]!.frame.minY==478,"Activation errors stay inside fixed sign-in stage")
+check(subject.controls["notice"]!.frame.maxY<512 && subject.controls["login"]!.frame.minY==524,"Activation errors stay inside fixed sign-in stage")
 subject.applicationWillTerminate(Notification(name:NSApplication.willTerminateNotification))

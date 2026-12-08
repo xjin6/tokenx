@@ -128,7 +128,7 @@ func dashboardPanelTop(index int, usage bool) float64 {
 	return 139 + 46*float64(index)
 }
 func dashboardFooter(view string, usage bool) (host, canvas visualRect) {
-	return visualRect{32, 526, 336, 80}, visualRect{32, 542, 336, 64}
+	return visualRect{32, 572, 336, 80}, visualRect{32, 588, 336, 64}
 }
 func dashboardPulse(seconds float64) float64 {
 	t := math.Mod(seconds, 2)

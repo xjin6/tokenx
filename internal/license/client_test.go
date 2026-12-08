@@ -102,7 +102,7 @@ type serviceFixture struct {
 }
 
 func fixture(t *testing.T) *serviceFixture {
-	f := &serviceFixture{t: t, now: time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC), mode: "none", limit: 100, token: "temporary-copilot", scope: strings.Repeat("a", 43), serviceProtocol: 3, services: map[string]any{"codex": true, "claude": true, "grok": false, "antigravity": false}, challenge: map[string]string{}, sequence: map[string]int{}, batches: map[string]string{}}
+	f := &serviceFixture{t: t, now: time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC), mode: "none", limit: 100, token: "temporary-copilot", scope: strings.Repeat("a", 43), serviceProtocol: 4, services: map[string]any{"codex": true, "claude": true, "grok": false, "antigravity": false, "workbuddy": false}, challenge: map[string]string{}, sequence: map[string]int{}, batches: map[string]string{}}
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.server.Close)
 	return f
@@ -127,6 +127,9 @@ func (f *serviceFixture) snapshot() map[string]any {
 		u["remainingSeconds"] = 120
 	}
 	services := clone(f.services)
+	if f.serviceProtocol < 4 {
+		delete(services, "workbuddy")
+	}
 	if f.serviceProtocol < 3 {
 		delete(services, "antigravity")
 	}
@@ -375,6 +378,7 @@ func TestAntigravityGrantRequiresProtocolThreeAndPreservesLegacyFallback(t *test
 
 func TestSavedProtocolThreeDoesNotDowngradeToOldServer(t *testing.T) {
 	f := fixture(t)
+	f.serviceProtocol = 3
 	c := f.client(t, &memoryDevice{}, t.TempDir())
 	activate(t, c)
 	f.mu.Lock()
@@ -386,7 +390,7 @@ func TestSavedProtocolThreeDoesNotDowngradeToOldServer(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.requests)-before != 1 {
+	if len(f.requests)-before != 2 {
 		t.Fatal("saved v3 policy silently downgraded", f.requests[before:])
 	}
 }
@@ -402,6 +406,106 @@ func TestProtocolThreeRejectsMissingOrAmbiguousAntigravityGrants(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkBuddyGrantRequiresProtocolFourAndPreservesLegacyFallback(t *testing.T) {
+	for _, protocol := range []int{1, 2, 3, 4} {
+		t.Run(string(rune('0'+protocol)), func(t *testing.T) {
+			f := fixture(t)
+			f.serviceProtocol = protocol
+			f.services["workbuddy"] = true
+			c := f.client(t, &memoryDevice{}, t.TempDir())
+			activate(t, c)
+			if c.Allows("workbuddy") != (protocol == 4) || num(c.Snapshot()["serviceProtocol"]) != float64(protocol) {
+				t.Fatal(c.Snapshot())
+			}
+			if protocol < 4 {
+				if e := c.BeforeInference(context.Background(), "gpt-6-astra", "workbuddy"); Code(e) != "service_not_enabled" {
+					t.Fatal(e)
+				}
+				f.mu.Lock()
+				f.serviceProtocol = 4
+				f.mu.Unlock()
+				if e := c.Renew(context.Background(), true); e != nil {
+					t.Fatal(e)
+				}
+			}
+			if !c.Allows("workbuddy") {
+				t.Fatal("v4 upgrade did not learn independent WorkBuddy grant")
+			}
+			if e := c.BeforeInference(context.Background(), "gpt-6-astra", "workbuddy"); e != nil {
+				t.Fatal(e)
+			}
+			f.mu.Lock()
+			f.services["workbuddy"] = false
+			f.serviceVersion++
+			f.mu.Unlock()
+			if e := c.BeforeInference(context.Background(), "gpt-6-astra", "workbuddy"); Code(e) != "service_not_enabled" {
+				t.Fatal(e)
+			}
+			if c.Allows("workbuddy") || !c.Allows("codex") {
+				t.Fatal(c.Snapshot())
+			}
+		})
+	}
+}
+
+func TestSavedProtocolFourNeverDowngradesOrLosesItsWorkBuddyGrant(t *testing.T) {
+	for _, protocol := range []int{1, 2, 3} {
+		t.Run(string(rune('0'+protocol)), func(t *testing.T) {
+			f := fixture(t)
+			f.services["workbuddy"] = true
+			d := &memoryDevice{}
+			home := t.TempDir()
+			c := f.client(t, d, home)
+			activate(t, c)
+			// Reload the persisted v4 identity, not merely in-memory policy.
+			c = f.client(t, d, home)
+			if loaded, e := c.LoadSessionLocal(context.Background()); e != nil || !loaded {
+				t.Fatal(loaded, e)
+			}
+			f.mu.Lock()
+			f.serviceProtocol = protocol
+			before := len(f.requests)
+			f.mu.Unlock()
+			if e := c.Renew(context.Background(), true); Code(e) != "invalid_request" {
+				t.Fatal(e)
+			}
+			snapshot := c.Snapshot()
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if len(f.requests)-before != 1 || num(obj(snapshot["session"])["serviceProtocol"]) != 4 {
+				t.Fatal("saved v4 policy silently downgraded", f.requests[before:], snapshot)
+			}
+		})
+	}
+}
+
+func TestProtocolFourRejectsMissingOrAmbiguousWorkBuddyGrants(t *testing.T) {
+	for _, services := range []map[string]any{
+		{"codex": true, "claude": false, "grok": false, "antigravity": false},
+		{"codex": true, "claude": false, "grok": false, "antigravity": false, "workbuddy": "true"},
+		{"codex": true, "claude": false, "grok": false, "antigravity": false, "other": true},
+		{"codex": true, "claude": false, "grok": false, "antigravity": false, "workbuddy": true, "other": true},
+	} {
+		if _, _, _, e := parseServices(map[string]any{"serviceProtocol": 4, "servicesVersion": 0, "services": services}, true); Code(e) != "invalid_service_policy" {
+			t.Fatal(e, services)
+		}
+	}
+}
+
+func TestWorkBuddyOnlyGrantAuthorizesWithoutOtherServices(t *testing.T) {
+	f := fixture(t)
+	f.services = map[string]any{"codex": false, "claude": false, "grok": false, "antigravity": false, "workbuddy": true}
+	c := f.client(t, &memoryDevice{}, t.TempDir())
+	activate(t, c)
+	if !c.Authorized() || !c.Allows("workbuddy") || c.Allows("codex") || c.Allows("antigravity") {
+		t.Fatal(c.Snapshot())
+	}
+	if e := c.BeforeInference(context.Background(), "gpt-6-astra", "workbuddy"); e != nil {
+		t.Fatal(e)
+	}
+}
+
 func TestTimeLeaseUsesMonotonicSnapshotAndStops(t *testing.T) {
 	f := fixture(t)
 	f.mode = "time"
