@@ -87,5 +87,14 @@
   "sourceFilesCompared": 218,
   "macHost": "darwin/arm64",
   "windowsHost": "windows/amd64",
-  "intelExecuted": false
+  "intelExecuted": false,
+  "ci": {
+    "runId": 48142365664,
+    "url": "https://github.com/xjin6/tokenx/actions/runs/48142365664",
+    "conclusion": "success",
+    "macOS": "success",
+    "windows": "success",
+    "publishedMacArtifacts": "verified local builds from same source revision",
+    "publishedWindowsArtifact": "native Windows CI build"
+  }
 }

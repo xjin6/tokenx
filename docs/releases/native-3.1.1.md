@@ -10,7 +10,7 @@ Production is deployed by selectively merging into the downloaded current full W
 
 ## Verified builds
 
-All three artifacts use source commit `6fd7fe784d5ccf5e3a586f3bd3fdb40d06fd428a`. Their218-file source maps are byte-identical and every digest was checked against Git. Mac packages were built and tested locally on macOS/arm64; Windows was built and self-tested by the Windows job in [Actions 48142365664](https://github.com/xjin6/tokenx/actions/runs/48142365664). The additional Mac CI job was still waiting for a runner at packaging time; the shipped Mac packages are the verified local builds.
+All three artifacts use source commit `6fd7fe784d5ccf5e3a586f3bd3fdb40d06fd428a`. Their218-file source maps are byte-identical and every digest was checked against Git. Mac packages were built and tested locally on macOS/arm64; Windows was built and self-tested by the Windows job in [Actions 48142365664](https://github.com/xjin6/tokenx/actions/runs/48142365664). The additional Mac CI job subsequently passed all race/vet, Admin, Cocoa lifecycle, rendered-reference and package checks. Both jobs in Actions 48142365664 completed successfully. The shipped Mac packages remain the verified local builds; no public asset was replaced after publication.
 
 | Package | Bytes | SHA-256 |
 | --- | ---: | --- |
