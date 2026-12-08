@@ -1,5 +1,13 @@
 # TokenX 功能更新
 
+## 2026-12-08 · GitHub Usage 故障保护与 AI credits 分摊恢复（生产）
+
+- GitHub Usage 页面短暂显示 `Usage information is temporarily unavailable`，内部接口却在同一 `2027-01-01` 账期把来源 A 从 674,600 返回为 `0 / Unlimited`。旧生产对账把这个假快照当作真实回退，于 19:10 将逐用户、逐日实际分摊全部减为 0；原始模型/token 计价、请求数和 `license_credit_totals/days` 未丢失。
+- 上游恢复后，旧算法只剩两条 pending 权重，把约 67.8 万 credits 错分给标哥和 Ziqi Yi。修复版在 `unlimited=true` 时拒绝对账，并禁止同一 `reset_date` 内累计来源计数下降，保留最后可信来源快照和全部分摊。
+- 从修复前完整生产 D1 导出验证恢复 SQL，再按整个当前账期的原始计价、已计价请求和未计价请求权重重建来源 A。恢复时上游与逐用户合计均为 678,926 credits：19 个用户全部非负且有独立分摊，120 条逐日记录合计完全一致，pending 权重清零后只接收新增量。
+- Admin 的 **Refresh usage** 完成来源刷新和对账后会自动重新加载 Activation codes，避免列表继续显示刷新前的 0。相关 Admin 回归 38 项、对账故障隔离测试 3 项通过。
+- 生产 Worker `ca892efb-c490-4344-806a-6e22af609b41` 已接收 100% 流量，保留 ASSETS、D1、7 个 Secrets、2 个公开变量、Record、limited-admin、来源分摊、Support、Antigravity 和现有 Admin 图标。健康、Admin、Admin JS、图标及 Support 均返回 200。一次缺失 ASSETS 的候选在探针发现后立即回滚，未执行数据库恢复。
+
 ## 2026-12-07 · 图标亮度、图片超限恢复与设备存储忙碌（已打包）
 
 - **Antigravity 图标**：TokenX 与 Kobashi 的原始 PNG 字节相同。Windows 启动图标映射漏掉 Antigravity，导致即使已授权也按不可用服务叠加 49% 透明度。补全映射；明暗主题、已启用/暂停状态使用原图透明度，真正无权限仍变暗并禁用。原生像素回归能重现修复前的错误并验证修复；Cocoa 现有通用映射正确。

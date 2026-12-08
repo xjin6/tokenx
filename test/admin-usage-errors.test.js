@@ -13,7 +13,8 @@ function harness(ids=['A']){
   const element=id=>{if(!elements.has(id))elements.set(id,{hidden:false,disabled:false,textContent:'',classList:{toggle(){}}});return elements.get(id);};
   const context=vm.createContext({document:{getElementById:element},Response,
     sources:ids.map(id=>({id,configured:true,enabled:true})),sourceGeneration:0,usageLoading:false,
-    renderSources(){},fetch:(url,options)=>respond(JSON.parse(options.body||'{}'),url,options),
+    licenseRefreshes:0,renderSources(){},async refresh(){context.licenseRefreshes++;},
+    fetch:(url,options)=>respond(JSON.parse(options.body||'{}'),url,options),
   });
   const run=code=>vm.runInContext(code,context);
   run(transport+`\nsecret='test-admin';
@@ -38,6 +39,7 @@ test('a successful later usage refresh clears its previous transport error',asyn
   await h.refresh();assert.match(h.element('message').textContent,/timed out/);
   h.respond(async()=>Response.json({usage:{creditsUsed:13},usageError:null}));
   await h.refresh();assert.equal(h.element('message').textContent,'');
+  assert.equal(h.run('licenseRefreshes'),1);
   assert.equal(h.element('refresh-usage').disabled,false);
 });
 

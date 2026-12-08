@@ -419,6 +419,10 @@ async function refreshUsage({reloadSources=false}={}){
       if(d.usageError)failure=errors[d.usageError]||'Usage could not be updated. The last available snapshot has been kept.';
     }catch(e){failure=e.message;}}};
     await Promise.all([run(),run()]);
+    // Source refresh can reconcile the actual GitHub credit counter into each
+    // license. Reload the user list so it never keeps the pre-reconciliation
+    // values until the separate table Refresh button is clicked.
+    if(completed&&secret&&generation===sourceGeneration)await refresh();
   }catch(e){failure=e.message;}
   finally{
     if(secret&&generation===sourceGeneration){
