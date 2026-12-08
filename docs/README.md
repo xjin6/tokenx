@@ -44,6 +44,8 @@ status.
 
 ## Release and implementation records
 
+- [TokenX 3.1.1 WorkBuddy and large-request recovery](releases/native-3.1.1.md)
+
 - [TokenX 2.5.0 Codex Fast and image tooling](releases/client-packages-2.5.0.md)
 - [GitHub Usage outage and source-credit recovery, December 8](releases/source-credit-recovery-20261208.md)
 - [TokenX 2.4.4 Mac and Windows packages](releases/client-packages-2.4.4.md)

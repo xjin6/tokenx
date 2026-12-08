@@ -1,0 +1,91 @@
+{
+  "version": "3.1.1",
+  "sourceCommit": "6fd7fe784d5ccf5e3a586f3bd3fdb40d06fd428a",
+  "githubRelease": "https://github.com/xjin6/tokenx/releases/tag/v3.1.1",
+  "edgeOneProjectId": "makers-2kccyarjztfk",
+  "edgeOneDeploymentId": "dpg8usbqa5jq",
+  "workerVersionId": "463fc86d-39be-4295-9f51-482211436764",
+  "previousWorkerVersion": "ca892efb-c490-4344-806a-6e22af609b41",
+  "publishedAt": "2026-12-08T19:36:39.623Z",
+  "artifacts": {
+    "darwin-universal": {
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.1.1-mac.zip",
+      "sha256": "3eeba99a981056aa7574cf157c388aa5c1d2148ccdec2645058ad44145c6359c",
+      "size": 8906051,
+      "format": "zip"
+    },
+    "win32-x64": {
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.1.1-windows.exe",
+      "sha256": "2c00028f99a255cff05e524f82e990ccf9d81ba9c5e40ff4d2f19d55a52ee7b3",
+      "size": 10359808,
+      "format": "exe"
+    }
+  },
+  "fullTencentDownloadsVerified": true,
+  "signatureVerified": true,
+  "discovery": [
+    {
+      "currentVersion": "2.5.0",
+      "platform": "darwin",
+      "arch": "arm64",
+      "state": "available"
+    },
+    {
+      "currentVersion": "2.5.0",
+      "platform": "darwin",
+      "arch": "x64",
+      "state": "available"
+    },
+    {
+      "currentVersion": "2.5.0",
+      "platform": "win32",
+      "arch": "x64",
+      "state": "available"
+    },
+    {
+      "currentVersion": "3.1.0",
+      "platform": "darwin",
+      "arch": "arm64",
+      "state": "available"
+    },
+    {
+      "currentVersion": "3.1.0",
+      "platform": "darwin",
+      "arch": "x64",
+      "state": "available"
+    },
+    {
+      "currentVersion": "3.1.0",
+      "platform": "win32",
+      "arch": "x64",
+      "state": "available"
+    },
+    {
+      "currentVersion": "3.1.1",
+      "platform": "darwin",
+      "arch": "arm64",
+      "state": "up-to-date"
+    },
+    {
+      "currentVersion": "3.1.1",
+      "platform": "darwin",
+      "arch": "x64",
+      "state": "up-to-date"
+    },
+    {
+      "currentVersion": "3.1.1",
+      "platform": "win32",
+      "arch": "x64",
+      "state": "up-to-date"
+    }
+  ],
+  "oldDownloadsRetained": [
+    "2.4.4",
+    "2.5.0"
+  ],
+  "rollbackPerformed": false,
+  "sourceFilesCompared": 218,
+  "macHost": "darwin/arm64",
+  "windowsHost": "windows/amd64",
+  "intelExecuted": false
+}

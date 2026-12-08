@@ -1,8 +1,8 @@
 # Native TokenX client
 
-The current 3.1.0 catch-up is documented in
-[native-3.1.0](../releases/native-3.1.0.md). It adds Kobashi's fourth Antigravity
-service and December 7 fixes while preserving the TokenX-specific behavior below.
+The current 3.1.1 catch-up is documented in
+[native-3.1.1](../releases/native-3.1.1.md). It adds the fifth WorkBuddy service
+and proactive Codex image-payload recovery while preserving the TokenX-specific behavior below.
 The older candidate hashes in this document remain historical 3.0.0 evidence.
 
 ## December 7 follow-up: packaged on native platforms

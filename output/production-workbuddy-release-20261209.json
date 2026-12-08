@@ -1,0 +1,29 @@
+{
+  "version": "3.1.1",
+  "sourceCommit": "6fd7fe784d5ccf5e3a586f3bd3fdb40d06fd428a",
+  "worker": "tokenx-licenses",
+  "versionId": "463fc86d-39be-4295-9f51-482211436764",
+  "previousVersion": "ca892efb-c490-4344-806a-6e22af609b41",
+  "bindingsPreserved": 11,
+  "licensesPreserved": 20,
+  "migration": "0028_workbuddy_service.sql",
+  "existingWorkBuddyDefault": false,
+  "unchangedProductionModules": 15,
+  "modules": {
+    "worker.js": "2382f3584e5e79595922b745c4e397889fbcf366126dca7169ffa3366480ef28",
+    "tokenx-admin-assets.js": "48c9cf78b35c83476b38e80c23e3fae19dfd9844c5d845db08dc3570f8c0a18b"
+  },
+  "adminAssets": {
+    "/": "4b0ed06abfc0fba1df1aa02575a14d7618c8878ececb0b8fd619029f29de915f",
+    "/admin.js": "43bfe7c21b68d3475d7887914ea8a9f9eec645c936f71f21dd15127554169bde",
+    "/admin.css": "6b30d550f67d548a17840c4aa5f076c92aa94541a501b75bc6c2b663ad4d8520"
+  },
+  "productionTests": {
+    "passed": 187,
+    "skipped": 2,
+    "failed": 0
+  },
+  "liveChecks": 89,
+  "fixtureCleaned": true,
+  "rollbackPerformed": false
+}

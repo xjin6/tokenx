@@ -1,6 +1,6 @@
 # TokenX
 
-One desktop control panel for Codex, Claude, and Grok.
+One desktop control panel for Codex, Claude, Grok, Antigravity, and WorkBuddy.
 
 <p align="center">
   <img src="assets/tokenx-client.png" alt="TokenX desktop client" width="400">
@@ -8,10 +8,11 @@ One desktop control panel for Codex, Claude, and Grok.
 
 ## Features
 
-- Connect and control Codex, Claude, and Grok from one compact window
+- Connect and control Codex, Claude, Grok, Antigravity, and WorkBuddy from one compact window
 - Open each supported desktop app directly from TokenX
 - View connection status, plan expiration, and shared usage
 - Use Codex Fast and image generation or editing when available
+- Continue large image-heavy Codex conversations with automatic outgoing-request recovery
 
 ## Download
 

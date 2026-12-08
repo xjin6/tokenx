@@ -1,5 +1,8 @@
 # TokenX 免费访问入口
 
+2026-12-09：3.1.1 已发布，CLI 部署 `dpg8usbqa5jq`。新增原生 Mac Universal 与 Windows x64 下载；两者实际下载哈希及签名更新清单均已验证。2.4.4、2.5.0 文件继续保留。WorkBuddy 权限与 Admin 由现有 Worker 提供，腾讯仍使用原有受限转发逻辑。详见 [3.1.1 发布记录](../../docs/releases/native-3.1.1.md)。
+
+
 状态：2026-11-28 已发布 2.5.0 双平台更新并保留 2.4.4，正式域名自检通过。项目 `makers-2kccyarjztfk`，名称 `tokenx-access-entry`，中国区账号，全球（不含中国大陆）区域。正式入口 `https://auth.tokenx.dns.army`，后台 `/admin`，客户支持 `/support`。当前下载部署为 `dpwe6y8oxklx`；完整下载、签名 feed 和归档验收见 [2.5.0 发布记录](../../docs/releases/client-packages-2.5.0.md)。数据库仍为原 Cloudflare D1，本轮未新增云服务。
 
 现有 Worker `tokenx-licenses` 和 D1 数据库保持为唯一授权来源，无数据库迁移或副本，无需复制长期 GitHub Token 或管理员口令到腾讯。腾讯入口负责受限 API 转发，并复用同一项目的静态文件服务提供已签名版本的安装包。

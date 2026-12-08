@@ -1,5 +1,16 @@
 # Large request recovery and diagnostics
 
+## Current 3.1.1 behavior
+
+Before sending Responses JSON to Copilot, the native bridge enforces a 28 MiB
+outbound safety budget and 64 inline image slots. It substitutes oldest images
+first in a temporary request copy, preserving text, tool relationships, reasoning,
+unknown fields and exact numbers. Saved chats and image files are untouched;
+the next turn can continue in the same conversation. An oversized request that
+remains after image reduction returns a standard 413 without an upstream charge.
+The bounded gzip and historical-image recovery described below remain available
+for explicit upstream size errors. See [3.1.1 validation](../releases/native-3.1.1.md).
+
 Status: native source extended and packaged on 2026-12-07. The current
 `dist/3.1.0` Windows x64 and Apple Silicon artifacts contain this follow-up. The
 retained JavaScript reference still implements the original lossless-only
