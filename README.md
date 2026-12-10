@@ -40,18 +40,18 @@ schema:
 
 ~~~json
 {
-  "version": "2.5.0",
-  "releasedAt": "2026-11-28",
+  "version": "3.1.1",
+  "releasedAt": "2026-12-09",
   "downloads": {
     "mac": {
-      "url": "https://auth.tokenx.dns.army/downloads/TokenX-2.5.0-mac.zip",
-      "filename": "TokenX-2.5.0-mac.zip",
-      "sizeBytes": 37459768
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.1.1-mac.zip",
+      "filename": "TokenX-3.1.1-mac.zip",
+      "sizeBytes": 8906051
     },
     "windows": {
-      "url": "https://auth.tokenx.dns.army/downloads/TokenX-2.5.0-windows.exe",
-      "filename": "TokenX-2.5.0-windows.exe",
-      "sizeBytes": 58254749
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.1.1-windows.exe",
+      "filename": "TokenX-3.1.1-windows.exe",
+      "sizeBytes": 10359808
     }
   },
   "updates": []
@@ -64,7 +64,8 @@ latest download version, because product development can be ahead of the
 published release.
 
 The same generator copies the canonical TokenX wordmark and the Codex, Claude,
-and Grok platform icons from main/assets into public/brands. Website builds
+Grok, Antigravity, and WorkBuddy platform icons from main/assets into
+public/brands. Website builds
 therefore use the exact product assets rather than redrawn approximations.
 English release copy is explicitly versioned in the generator so a future
 release cannot silently publish untranslated source notes.

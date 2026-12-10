@@ -498,19 +498,25 @@ main {
 }
 
 .brand-icon-codex {
-  width: 100%;
-  height: 100%;
+  width: 84%;
+  height: 84%;
 }
 
 .brand-icon-claude {
-  width: 58%;
-  height: 58%;
+  width: 64%;
+  height: 64%;
 }
 
 .brand-icon-grok {
-  width: 62%;
-  height: 62%;
+  width: 64%;
+  height: 64%;
   filter: invert(1);
+}
+
+.brand-icon-antigravity,
+.brand-icon-workbuddy {
+  width: 64%;
+  height: 64%;
 }
 
 .service-glyph-codex {
@@ -526,6 +532,14 @@ main {
 .service-glyph-grok {
   color: #e6e6e7;
   box-shadow: inset 0 0 12px rgba(255, 255, 255, 0.04);
+}
+
+.service-glyph-antigravity {
+  box-shadow: inset 0 0 12px rgba(84, 150, 255, 0.08);
+}
+
+.service-glyph-workbuddy {
+  box-shadow: inset 0 0 12px rgba(18, 201, 164, 0.08);
 }
 
 .hero-demo {
@@ -770,18 +784,10 @@ main {
 }
 
 .core-mark {
-  width: 48px;
-  height: 38px;
+  width: 52px;
+  height: 42px;
   object-fit: contain;
   filter: drop-shadow(0 0 13px rgba(126, 158, 255, 0.35));
-}
-
-.token-core > span {
-  color: #777d8e;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 8px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
 }
 
 .service-node {
@@ -816,18 +822,28 @@ main {
 }
 
 .service-node-codex {
-  top: 42px;
-  left: 54px;
+  top: 34px;
+  left: 40px;
+}
+
+.service-node-antigravity {
+  top: 34px;
+  right: 40px;
 }
 
 .service-node-claude {
-  top: 148px;
-  right: 36px;
+  top: 150px;
+  right: 18px;
 }
 
 .service-node-grok {
-  bottom: 42px;
-  left: 56px;
+  bottom: 34px;
+  left: 40px;
+}
+
+.service-node-workbuddy {
+  right: 40px;
+  bottom: 34px;
 }
 
 .service-node.is-pulsing::after {
@@ -1037,65 +1053,10 @@ main {
   60%, 100% { top: 100%; }
 }
 
-.capability-rail {
-  position: relative;
-  z-index: 4;
-  width: 100%;
-  overflow: hidden;
-  border-top: 1px solid rgba(255, 255, 255, 0.065);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
-  background: rgba(7, 7, 10, 0.78);
-  mask-image: linear-gradient(90deg, transparent, black 8%, black 92%, transparent);
-  -webkit-mask-image: linear-gradient(90deg, transparent, black 8%, black 92%, transparent);
-}
-
-.rail-track {
-  display: flex;
-  width: max-content;
-  animation: ticker 32s linear infinite;
-}
-
-.rail-set {
-  display: flex;
-  height: 54px;
-  align-items: center;
-  gap: 32px;
-  padding-right: 32px;
-  color: #626671;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 8px;
-  letter-spacing: 0.14em;
-  white-space: nowrap;
-}
-
-.rail-set i {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: #626d8a;
-  box-shadow: 0 0 7px rgba(130, 158, 236, 0.5);
-}
-
-@keyframes ticker {
-  to { transform: translateX(-50%); }
-}
-
 .section {
   position: relative;
   width: min(1160px, calc(100% - 48px));
   margin: 0 auto;
-}
-
-.feature-section {
-  padding: 160px 0 180px;
-}
-
-.section-heading {
-  display: grid;
-  grid-template-columns: 1.15fr 0.85fr;
-  column-gap: 72px;
-  align-items: end;
-  margin-bottom: 66px;
 }
 
 .section-kicker {
@@ -1107,7 +1068,6 @@ main {
   letter-spacing: 0.17em;
 }
 
-.section-heading h2,
 .release-heading h2,
 .download-heading h2 {
   margin: 0;
@@ -1116,14 +1076,6 @@ main {
   font-weight: 500;
   line-height: 0.96;
   letter-spacing: -0.068em;
-}
-
-.section-heading > p:last-child {
-  max-width: 400px;
-  margin: 0 0 5px;
-  color: #828793;
-  font-size: 15px;
-  line-height: 1.75;
 }
 
 .bento-grid {
@@ -1856,19 +1808,13 @@ main {
 .hero .reveal:nth-child(5) { transition-delay: 290ms; }
 .hero-demo.reveal { transition-delay: 180ms; }
 
-.bento-card:nth-child(2),
 .release-item:nth-child(2),
 .download-card:nth-child(2) {
   transition-delay: 90ms;
 }
 
-.bento-card:nth-child(3),
 .release-item:nth-child(3) {
   transition-delay: 150ms;
-}
-
-.bento-card:nth-child(4) {
-  transition-delay: 210ms;
 }
 
 @media (max-width: 1120px) {
@@ -1932,28 +1878,6 @@ main {
 
   .scroll-cue {
     display: none;
-  }
-
-  .section-heading {
-    grid-template-columns: 1fr;
-    gap: 25px;
-  }
-
-  .section-heading > p:last-child {
-    max-width: 520px;
-  }
-
-  .bento-grid {
-    grid-template-columns: 1fr 1fr;
-    grid-template-areas:
-      "bridge bridge"
-      "status launch"
-      "vision vision";
-  }
-
-  .bento-status,
-  .bento-launch {
-    min-height: 365px;
   }
 
   .release-content {
@@ -2052,20 +1976,30 @@ main {
   }
 
   .service-node {
-    width: 124px;
-    min-height: 52px;
-    gap: 7px;
-    padding: 7px;
+    width: 46px;
+    height: 46px;
+    min-height: 46px;
+    justify-content: center;
+    gap: 0;
+    padding: 6px;
+    border-radius: 13px;
   }
 
   .service-node .service-glyph {
-    width: 29px;
-    height: 29px;
+    width: 32px;
+    height: 32px;
   }
 
-  .service-node-codex { top: 34px; left: 18px; }
-  .service-node-claude { top: 132px; right: 13px; }
-  .service-node-grok { bottom: 33px; left: 22px; }
+  .service-copy,
+  .node-status {
+    display: none;
+  }
+
+  .service-node-codex { top: 28px; left: 24px; }
+  .service-node-antigravity { top: 28px; right: 24px; }
+  .service-node-claude { top: 130px; right: 10px; }
+  .service-node-grok { bottom: 28px; left: 24px; }
+  .service-node-workbuddy { right: 24px; bottom: 28px; }
 
   .demo-console {
     grid-template-columns: 1fr 115px;
@@ -2087,49 +2021,13 @@ main {
     width: calc(100% - 28px);
   }
 
-  .feature-section,
   .download-section {
     padding: 115px 0;
   }
 
-  .section-heading {
-    margin-bottom: 43px;
-  }
-
-  .section-heading h2,
   .release-heading h2,
   .download-heading h2 {
     font-size: clamp(44px, 14vw, 66px);
-  }
-
-  .bento-grid {
-    grid-template-columns: 1fr;
-    grid-template-areas:
-      "bridge"
-      "status"
-      "launch"
-      "vision";
-  }
-
-  .bento-card,
-  .bento-status,
-  .bento-launch {
-    min-height: 360px;
-    padding: 24px;
-  }
-
-  .bento-bridge {
-    min-height: 430px;
-  }
-
-  .card-index {
-    margin-bottom: 48px;
-  }
-
-  .mini-bridge {
-    right: -10px;
-    bottom: 0;
-    transform: scale(0.92);
   }
 
   .updates-section {
@@ -2221,18 +2119,6 @@ main {
   .bridge-stage {
     height: 322px;
   }
-
-  .service-node {
-    width: 112px;
-  }
-
-  .service-copy small {
-    display: none;
-  }
-
-  .service-node-codex { left: 9px; }
-  .service-node-claude { right: 7px; }
-  .service-node-grok { left: 12px; }
 
   .console-stat {
     display: none;

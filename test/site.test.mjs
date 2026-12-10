@@ -119,6 +119,8 @@ test("generated website data follows the latest complete public release", () => 
     "codex.png",
     "claude.png",
     "grok.png",
+    "antigravity.png",
+    "workbuddy.png",
   ]) {
     assert.deepEqual(
       readFileSync(resolve(siteRoot, "public/brands", asset)),
@@ -136,18 +138,19 @@ test("homepage contains the product, update, and dual-platform download experien
 
   assert.match(index, /<html lang="en">/);
   assert.match(pageSource, /One bridge\./);
-  assert.match(app, /id="product"/);
   assert.match(app, /id="updates"/);
   assert.match(app, /id="download"/);
   assert.match(app, /Codex/);
   assert.match(app, /Claude/);
   assert.match(app, /Grok/);
+  assert.match(app, /Antigravity/);
+  assert.match(app, /WorkBuddy/);
   assert.match(app, /macOS Universal/);
   assert.match(app, /Windows x64/);
-  assert.match(app, /When supported by your account/);
   assert.match(css, /\.download-link::before/);
   assert.match(css, /\.hero h1 > span\s*\{[\s\S]*?white-space:\s*nowrap/);
   assert.doesNotMatch(app, /download-file|closing-section/);
+  assert.doesNotMatch(app, /capability-rail|FeatureSection|id="product"|<span>Local<\/span>/);
   assert.doesNotMatch(pageSource, /3\.0\.0/);
 });
 
@@ -180,6 +183,8 @@ test("motion has an accessible fallback and visual assets stay local", () => {
     "public/brands/codex.png",
     "public/brands/claude.png",
     "public/brands/grok.png",
+    "public/brands/antigravity.png",
+    "public/brands/workbuddy.png",
   ]) {
     assert.ok(existsSync(resolve(siteRoot, asset)), "missing brand asset: " + asset);
   }

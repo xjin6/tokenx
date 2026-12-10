@@ -19,7 +19,9 @@ const requiredFiles = [
   "assets/tokenx-wordmark.svg",
   "assets/codex.png",
   "assets/claude.png",
-  "assets/grok.png"
+  "assets/grok.png",
+  "assets/antigravity.png",
+  "assets/workbuddy.png"
 ];
 
 function isProductRoot(path) {
@@ -81,6 +83,26 @@ function compareSemver(a, b) {
 }
 
 const englishReleaseCopy = {
+  "3.1.1": {
+    releasedAt: "2026-12-09",
+    updates: [
+      {
+        title: "WorkBuddy joins TokenX",
+        description:
+          "A fifth independent service with its own local gateway and permission, without touching personal sign-in, conversations, MCP, Remote Host, or workspaces."
+      },
+      {
+        title: "Five native services",
+        description:
+          "Launch and control Codex, Claude, Grok, Antigravity, and WorkBuddy from the same native Mac or Windows panel."
+      },
+      {
+        title: "Long image chats recover",
+        description:
+          "Codex can compact oversized temporary image payloads while preserving text, tool relationships, reasoning, and the original local chat."
+      }
+    ]
+  },
   "2.5.0": {
     releasedAt: "2026-11-28",
     updates: [
@@ -116,7 +138,9 @@ const brandAssets = [
   "tokenx-wordmark.svg",
   "codex.png",
   "claude.png",
-  "grok.png"
+  "grok.png",
+  "antigravity.png",
+  "workbuddy.png"
 ];
 const brandOutput = resolve(siteRoot, "public/brands");
 mkdirSync(brandOutput, {recursive: true});

@@ -11,32 +11,32 @@ import {
 const RELEASE_ORIGIN = "https://auth.tokenx.dns.army/downloads/";
 
 const FALLBACK_DATA = {
-  version: "2.5.0",
-  releasedAt: "2026.11.28",
+  version: "3.1.1",
+  releasedAt: "2026-12-09",
   downloads: {
     mac: {
-      filename: "TokenX-2.5.0-mac.zip",
-      url: RELEASE_ORIGIN + "TokenX-2.5.0-mac.zip",
-      sizeBytes: 37459768,
+      filename: "TokenX-3.1.1-mac.zip",
+      url: RELEASE_ORIGIN + "TokenX-3.1.1-mac.zip",
+      sizeBytes: 8906051,
     },
     windows: {
-      filename: "TokenX-2.5.0-windows.exe",
-      url: RELEASE_ORIGIN + "TokenX-2.5.0-windows.exe",
-      sizeBytes: 58254749,
+      filename: "TokenX-3.1.1-windows.exe",
+      url: RELEASE_ORIGIN + "TokenX-3.1.1-windows.exe",
+      sizeBytes: 10359808,
     },
   },
   updates: [
     {
-      title: "Codex Fast",
-      description: "Verified Fast endpoints appear in Codex’s native Fast control, with usage attributed to the model actually called.",
+      title: "WorkBuddy joins TokenX",
+      description: "A fifth independent service with its own local gateway and permission, without touching personal sign-in, conversations, MCP, Remote Host, or workspaces.",
     },
     {
-      title: "Image generation and editing",
-      description: "When supported by your account, generate images in Codex and continue editing with reference images.",
+      title: "Five native services",
+      description: "Launch and control Codex, Claude, Grok, Antigravity, and WorkBuddy from the same native Mac or Windows panel.",
     },
     {
-      title: "Stronger permissions and metering",
-      description: "Source isolation, permission changes, and shared AI Credit metering stay aligned; stale requests are invalidated safely.",
+      title: "Long image chats recover",
+      description: "Codex can compact oversized temporary image payloads while preserving text, tool relationships, reasoning, and the original local chat.",
     },
   ],
 };
@@ -62,6 +62,20 @@ const SERVICES = [
     status: "Ready",
     detail: "Profile synced",
     latency: "18 ms",
+  },
+  {
+    key: "antigravity",
+    label: "Antigravity",
+    status: "Ready",
+    detail: "Gemini + Web Search",
+    latency: "14 ms",
+  },
+  {
+    key: "workbuddy",
+    label: "WorkBuddy",
+    status: "Ready",
+    detail: "Custom model bridge",
+    latency: "15 ms",
   },
 ];
 
@@ -143,7 +157,7 @@ function DemoPanel({ reducedMotion }) {
   useEffect(() => {
     if (reducedMotion) return undefined;
     const timer = window.setInterval(() => {
-      setPulse((value) => (value + 1) % 3);
+      setPulse((value) => (value + 1) % SERVICES.length);
     }, 2400);
     return () => window.clearInterval(timer);
   }, [reducedMotion]);
@@ -203,7 +217,6 @@ function DemoPanel({ reducedMotion }) {
           <div className="token-core">
             <div className="core-halo" aria-hidden="true" />
             <LogoMark className="core-mark" />
-            <span>Local</span>
           </div>
 
           {SERVICES.map((service, index) => (
@@ -259,77 +272,6 @@ function DemoPanel({ reducedMotion }) {
         <span>Select a service node to preview its route</span>
       </div>
     </div>
-  );
-}
-
-function MiniBridge() {
-  return (
-    <div className="mini-bridge" aria-hidden="true">
-      <span className="mini-core"><LogoMark /></span>
-      <span className="mini-service mini-service-a"><BrandIcon service="codex" /></span>
-      <span className="mini-service mini-service-b"><BrandIcon service="claude" /></span>
-      <span className="mini-service mini-service-c"><BrandIcon service="grok" /></span>
-      <i className="mini-line mini-line-a" />
-      <i className="mini-line mini-line-b" />
-      <i className="mini-line mini-line-c" />
-    </div>
-  );
-}
-
-function FeatureSection() {
-  return (
-    <section className="section feature-section" id="product" aria-labelledby="product-title">
-      <div className="section-heading reveal">
-        <p className="section-kicker">CONTROL SURFACE</p>
-        <h2 id="product-title">Less switching.<br />More focus.</h2>
-        <p>TokenX brings three AI tools into one clean, focused desktop control panel.</p>
-      </div>
-
-      <div className="bento-grid">
-        <article className="bento-card bento-bridge reveal">
-          <div className="card-index">01 / LOCAL</div>
-          <h3>One local bridge.</h3>
-          <p>Connect Codex, Claude, and Grok locally. Clear status, direct controls, and an uninterrupted workflow.</p>
-          <MiniBridge />
-        </article>
-
-        <article className="bento-card bento-status reveal">
-          <div className="card-index">02 / STATUS</div>
-          <h3>Everything in sight.</h3>
-          <p>See connection status, plan expiration, and shared usage the moment you open TokenX.</p>
-          <div className="status-stack" aria-hidden="true">
-            <div><span>Codex</span><i><b style={{ width: "84%" }} /></i><em>Live</em></div>
-            <div><span>Claude</span><i><b style={{ width: "68%" }} /></i><em>Ready</em></div>
-            <div><span>Grok</span><i><b style={{ width: "52%" }} /></i><em>Ready</em></div>
-          </div>
-        </article>
-
-        <article className="bento-card bento-launch reveal">
-          <div className="card-index">03 / CONTROL</div>
-          <h3>Launch. Connect. Done.</h3>
-          <p>Download TokenX, enter your activation code, and enable the apps you want to use. Nothing extra.</p>
-          <div className="launch-sequence" aria-hidden="true">
-            <span><b>01</b>Download</span>
-            <i />
-            <span><b>02</b>Activate</span>
-            <i />
-            <span><b>03</b>Flow</span>
-          </div>
-        </article>
-
-        <article className="bento-card bento-vision reveal">
-          <div className="card-index">04 / CODEX</div>
-          <h3>Fast, with vision.</h3>
-          <p>When supported by your account, use Fast in Codex and generate or edit images without leaving your workflow.</p>
-          <div className="vision-grid" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-            <span>gpt-image</span>
-          </div>
-        </article>
-      </div>
-    </section>
   );
 }
 
@@ -479,7 +421,7 @@ export default function App() {
   }, [data, reducedMotion]);
 
   useEffect(() => {
-    const sections = ["product", "updates", "download"]
+    const sections = ["updates", "download"]
       .map((id) => document.getElementById(id))
       .filter(Boolean);
 
@@ -525,7 +467,6 @@ export default function App() {
 
         <nav className="site-nav" aria-label="Primary navigation">
           {[
-            ["product", "Product"],
             ["updates", "Updates"],
             ["download", "Download"],
           ].map(([id, label]) => (
@@ -562,7 +503,7 @@ export default function App() {
               <span className="hero-gradient">Every model.</span>
             </h1>
             <p className="hero-description reveal is-visible">
-              Connect Codex, Claude, and Grok from one desktop control panel. Launch apps, manage connections, and see status and shared usage at a glance.
+              Connect Codex, Claude, Grok, Antigravity, and WorkBuddy from one desktop control panel. Launch apps, manage connections, and see status and shared usage at a glance.
             </p>
             <div className="hero-actions reveal is-visible">
               <a className="button button-primary" href={smartDownload.url}>
@@ -597,22 +538,6 @@ export default function App() {
           </div>
         </section>
 
-        <div className="capability-rail" aria-hidden="true">
-          <div className="rail-track">
-            {[0, 1].map((set) => (
-              <div className="rail-set" key={set}>
-                <span>CODEX FAST</span><i />
-                <span>IMAGE GENERATION</span><i />
-                <span>CLAUDE DESKTOP</span><i />
-                <span>GROK PROFILES</span><i />
-                <span>LOCAL BRIDGE</span><i />
-                <span>SHARED USAGE</span><i />
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <FeatureSection />
         <UpdatesSection data={data} />
         <DownloadSection data={data} platform={platform} />
       </main>
@@ -621,9 +546,8 @@ export default function App() {
         <a className="brand footer-brand" href="#top" aria-label="Back to top">
           <LogoWordmark className="brand-wordmark" />
         </a>
-        <p>One desktop control panel for Codex, Claude, and Grok.</p>
+        <p>One desktop control panel for Codex, Claude, Grok, Antigravity, and WorkBuddy.</p>
         <div className="footer-links">
-          <a href="#product">Product</a>
           <a href="#updates">Updates</a>
           <a href="#download">Download</a>
           <a href="https://github.com/xjin6/tokenx" target="_blank" rel="noreferrer">

@@ -1,30 +1,30 @@
 {
-  "version": "2.5.0",
-  "releasedAt": "2026-11-28",
+  "version": "3.1.1",
+  "releasedAt": "2026-12-09",
   "downloads": {
     "mac": {
-      "url": "https://auth.tokenx.dns.army/downloads/TokenX-2.5.0-mac.zip",
-      "filename": "TokenX-2.5.0-mac.zip",
-      "sizeBytes": 37459768
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.1.1-mac.zip",
+      "filename": "TokenX-3.1.1-mac.zip",
+      "sizeBytes": 8906051
     },
     "windows": {
-      "url": "https://auth.tokenx.dns.army/downloads/TokenX-2.5.0-windows.exe",
-      "filename": "TokenX-2.5.0-windows.exe",
-      "sizeBytes": 58254749
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.1.1-windows.exe",
+      "filename": "TokenX-3.1.1-windows.exe",
+      "sizeBytes": 10359808
     }
   },
   "updates": [
     {
-      "title": "Codex Fast",
-      "description": "Verified Fast endpoints appear in Codex’s native Fast control, with usage attributed to the model actually called."
+      "title": "WorkBuddy joins TokenX",
+      "description": "A fifth independent service with its own local gateway and permission, without touching personal sign-in, conversations, MCP, Remote Host, or workspaces."
     },
     {
-      "title": "Image generation and editing",
-      "description": "When supported by your account, generate images in Codex and continue editing with reference images."
+      "title": "Five native services",
+      "description": "Launch and control Codex, Claude, Grok, Antigravity, and WorkBuddy from the same native Mac or Windows panel."
     },
     {
-      "title": "Stronger permissions and metering",
-      "description": "Source isolation, permission changes, and shared AI Credit metering stay aligned; stale requests are invalidated safely."
+      "title": "Long image chats recover",
+      "description": "Codex can compact oversized temporary image payloads while preserving text, tool relationships, reasoning, and the original local chat."
     }
   ]
 }
