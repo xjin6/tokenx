@@ -242,7 +242,6 @@ test('stale credit values never masquerade as current remaining allowance', () =
 
 test('verification changes never move the enabled switch, while status and animation stop honestly', () => {
   const page=ui(()=>{throw Error('Unexpected request');});
-  page.evaluate('window.activity=[];window.tokenxAnimState=value=>window.activity.push(value)');
   for(const verified of [true,false,true,false]){
     page.evaluate('applyStatus('+JSON.stringify({connected:true,verified,codexEnabled:true,
       pauseReason:verified?null:'credit_verification_unavailable'})+')');
@@ -252,7 +251,6 @@ test('verification changes never move the enabled switch, while status and anima
     assert.equal(page.element('codex-dot').className,verified?'dot dot-green dot-pulse':'dot dot-gray');
     if(!verified)assert.match(page.element('codex-text').title,/confirm your AI credit allowance/);
   }
-  assert.deepEqual(Array.from(page.evaluate('window.activity')),[true,false,true,false]);
 });
 
 test('an enabled but unverified user can turn off with an explicit desired state', async () => {

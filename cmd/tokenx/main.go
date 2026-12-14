@@ -146,7 +146,11 @@ func main() {
 	if isolated {
 		namespace = isolatedNamespace(*home)
 	}
-	options.License, err = license.New(license.Options{ServiceURL: service.URL, PreviousServiceURLs: service.Previous, Home: *home, HelperPath: *helperPath, TestNamespace: namespace})
+	licenseOptions := license.Options{ServiceURL: service.URL, PreviousServiceURLs: service.Previous, Home: *home, HelperPath: *helperPath, TestNamespace: namespace}
+	if runtime.GOOS == "windows" {
+		licenseOptions.ResolveProxy = bridge.ResolveProxy
+	}
+	options.License, err = license.New(licenseOptions)
 	if err != nil {
 		desktop.ShowError(err.Error())
 		os.Exit(1)

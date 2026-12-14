@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,17 +20,40 @@ import (
 	"time"
 )
 
+// ProxyResolver reports the proxy selected for a TLS destination. A resolved
+// nil URL requires direct TLS and forbids trying any fallback proxy.
+type ProxyResolver func(context.Context, string) (*url.URL, bool, error)
+
 // Select and authenticate a TLS route before net/http writes a single byte of
 // the device proof. A failed HTTP exchange is never replayed onto another route.
-func newServiceHTTPClient() *http.Client {
+func newServiceHTTPClient(resolve ProxyResolver) *http.Client {
 	return &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true, ForceAttemptHTTP2: false,
 			DialTLSContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				directOnly := false
+				if resolve != nil {
+					proxy, resolved, err := resolve(ctx, address)
+					if err != nil {
+						return nil, err
+					}
+					if proxy != nil {
+						proxyCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+						defer cancel()
+						if proxy.Scheme == "http" && proxy.Port() == "" {
+							// Match WinHTTP and the bridge's HTTP CONNECT default.
+							configured := *proxy
+							configured.Host = net.JoinHostPort(proxy.Hostname(), "80")
+							proxy = &configured
+						}
+						return dialProxyTLS(proxyCtx, address, proxy)
+					}
+					directOnly = resolved
+				}
 				directCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 				conn, directErr := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 8 * time.Second}, Config: &tls.Config{MinVersion: tls.VersionTLS12}}).DialContext(directCtx, network, address)
 				cancel()
-				if directErr == nil {
-					return conn, nil
+				if directErr == nil || directOnly {
+					return conn, directErr
 				}
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
@@ -71,26 +93,6 @@ func serviceProxyURLs(ctx context.Context) []*url.URL {
 						scheme = "socks5"
 					}
 					values = append(values, scheme+"://"+net.JoinHostPort(fields[kind+"Proxy"], fields[kind+"Port"]))
-				}
-			}
-		}
-	} else if runtime.GOOS == "windows" {
-		command := exec.CommandContext(probeCtx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$p=Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'; if($p.ProxyEnable -eq 1){@{proxy=$p.ProxyServer}|ConvertTo-Json -Compress}`)
-		configureCommand(command)
-		if b, err := command.Output(); err == nil {
-			var value map[string]string
-			if json.Unmarshal(b, &value) == nil {
-				for _, part := range strings.Split(value["proxy"], ";") {
-					if strings.Contains(part, "=") {
-						bits := strings.SplitN(part, "=", 2)
-						if bits[0] == "https" || bits[0] == "http" {
-							values = append(values, "http://"+bits[1])
-						} else if bits[0] == "socks" {
-							values = append(values, "socks5://"+bits[1])
-						}
-					} else if part != "" {
-						values = append(values, "http://"+part)
-					}
 				}
 			}
 		}

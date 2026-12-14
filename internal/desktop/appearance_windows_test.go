@@ -191,7 +191,7 @@ func TestNativeAppearanceMatchesTokenXInterface(t *testing.T) {
 			}
 		}
 		if view == "connected" {
-			for id, want := range map[int]visualRect{idCodex: {299, 145, 44, 24}, idClaude: {299, 191, 44, 24}, idGrok: {299, 237, 44, 24}, idAntigravity: {299, 283, 44, 24}, idWorkBuddy: {299, 329, 44, 24}, idOpenCodex: {57, 141, 32, 32}, idOpenClaude: {57, 187, 32, 32}, idOpenGrok: {57, 233, 32, 32}, idOpenAntigravity: {57, 279, 32, 32}, idOpenWorkBuddy: {57, 325, 32, 32}, idDisconnect: {60, 524, 280, 44}, idInbox: {309, 29, 29, 29}, idUpdate: {343, 29, 29, 29}} {
+			for id, want := range map[int]visualRect{idCodex: {299, 96, 44, 24}, idClaude: {299, 142, 44, 24}, idGrok: {299, 188, 44, 24}, idAntigravity: {299, 234, 44, 24}, idWorkBuddy: {299, 280, 44, 24}, idOpenCodex: {57, 92, 32, 32}, idOpenClaude: {57, 138, 32, 32}, idOpenGrok: {57, 184, 32, 32}, idOpenAntigravity: {57, 230, 32, 32}, idOpenWorkBuddy: {57, 276, 32, 32}, idDisconnect: {60, 475, 280, 44}, idInbox: {309, 29, 29, 29}, idUpdate: {343, 29, 29, 29}} {
 				if got := w.visualBounds(id); got != want {
 					t.Fatalf("TokenX DOM geometry changed id=%d got=%+v want=%+v", id, got, want)
 				}
@@ -236,8 +236,8 @@ func TestNativeAppearanceMatchesTokenXInterface(t *testing.T) {
 		if int(client.Right) != 400*dpi/96 || int(client.Bottom) != dashboardHeight*dpi/96 {
 			t.Fatalf("DPI scaling changed canvas %d: %+v", dpi, client)
 		}
-		if box := w.visualBounds(idDisconnect); box.Y+box.H > 572 {
-			t.Fatal("footer overlaps Disconnect")
+		if box := w.visualBounds(idDisconnect); dashboardHeight-(box.Y+box.H) != 31 {
+			t.Fatal("incorrect bottom inset below Disconnect")
 		}
 	}
 }

@@ -1,68 +1,151 @@
 package bridge
 
-// WorkBuddy AI is a standalone Electron desktop on Windows. The script only
-// discovers exact known executable names, focuses an existing top-level window
-// or starts the selected executable; it never stops another instance.
+// The domestic WorkBuddy and international WorkBuddy AI clients are separate
+// Electron products. Discover only their exact launch/runtime identities,
+// prefer the topmost existing window across both editions, and otherwise keep
+// the established international-first launch order. Never stop either client.
 const windowsWorkBuddyOpen = `
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $local = [Environment]::GetFolderPath('LocalApplicationData')
-$roots = @(
-  (Join-Path $local 'Programs\WorkBuddy AI'),
-  (Join-Path $local 'Programs\WorkBuddyAI'),
-  (Join-Path $local 'WorkBuddy AI')
+$specs = @(
+  [pscustomobject]@{
+    Variant = 'international'
+    Roots = @(
+      (Join-Path $local 'Programs\WorkBuddy AI'),
+      (Join-Path $local 'Programs\WorkBuddyAI'),
+      (Join-Path $local 'WorkBuddy AI')
+    )
+    Launcher = 'WorkBuddyAI.exe'
+    Runtime = 'WorkBuddyAI-app.exe'
+    ProcessNames = @('WorkBuddyAI', 'WorkBuddyAI-app')
+  },
+  [pscustomobject]@{
+    Variant = 'domestic'
+    Roots = @(
+      (Join-Path $local 'Programs\WorkBuddy'),
+      (Join-Path $local 'WorkBuddy')
+    )
+    Launcher = 'WorkBuddy.exe'
+    Runtime = 'WorkBuddy-app.exe'
+    ProcessNames = @('WorkBuddy', 'WorkBuddy-app')
+  }
 )
 foreach ($programs in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
   if ($programs) {
-    $roots += (Join-Path $programs 'WorkBuddy AI')
+    $specs[0].Roots += (Join-Path $programs 'WorkBuddy AI')
+    $specs[1].Roots += (Join-Path $programs 'WorkBuddy')
   }
 }
-$names = @('WorkBuddyAI.exe')
-$paths = @()
-foreach ($root in $roots) {
-  foreach ($name in $names) {
-    $candidate = Join-Path $root $name
-    if (Test-Path -LiteralPath $candidate -PathType Leaf) { $paths += $candidate }
+$uninstallPatterns = @(
+  'Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'Registry::HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'Registry::HKEY_LOCAL_MACHINE\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)
+$registryRoots = @{ international = @(); domestic = @() }
+foreach ($entry in @(Get-ItemProperty -Path $uninstallPatterns -ErrorAction SilentlyContinue)) {
+  $root = [Environment]::ExpandEnvironmentVariables([string]$entry.InstallLocation).Trim().Trim('"')
+  if (!$root -or $root.Contains([char]0) -or $root.Contains([char]13) -or $root.Contains([char]10)) { continue }
+  if ($entry.DisplayName -eq 'WorkBuddy AI' -or $entry.DisplayName -eq 'WorkBuddyAI') {
+    $registryRoots.international += $root
+  } elseif ($entry.DisplayName -eq 'WorkBuddy') {
+    $registryRoots.domestic += $root
   }
-  Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
-    Where-Object Name -Match '^app-' | ForEach-Object {
-      foreach ($name in $names) {
-        $candidate = Join-Path $_.FullName $name
-        if (Test-Path -LiteralPath $candidate -PathType Leaf) { $paths += $candidate }
-      }
-    }
 }
-$paths = @($paths | Select-Object -Unique)
-if (!$paths.Count) { 'desktop_not_found'; return }
-function DesktopWindows($candidates) {
-  Get-Process -Name WorkBuddyAI,WorkBuddy,'WorkBuddy-app' -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -and $candidates -contains $_.Path -and $_.MainWindowHandle -ne [IntPtr]::Zero }
+$specs[0].Roots += @($registryRoots.international | Sort-Object -Unique)
+$specs[1].Roots += @($registryRoots.domestic | Sort-Object -Unique)
+function PlainInstallItem([string]$path, [bool]$directory) {
+  if (!$path -or $path -notmatch '^[A-Za-z]:[\\/]' -or $path.StartsWith('\\')) { return $false }
+  $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+  if (!$item) { return $false }
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+  if ($directory) { return [bool]$item.PSIsContainer }
+  return !$item.PSIsContainer
 }
-$before = @(DesktopWindows $paths)
-$exe = if ($before.Count) { $before[0].Path } else { $paths[0] }
-if ($before.Count) {
-  Add-Type -TypeDefinition @'
+function ReviewedWorkBuddyApp($spec, [string]$root) {
+  if ($root -notmatch '^[A-Za-z]:[\\/]') { return $null }
+  try { $root = [IO.Path]::GetFullPath($root) } catch { return $null }
+  $record = Join-Path $root 'activation.record'
+  if (!(PlainInstallItem $root $true) -or !(PlainInstallItem $record $false)) { return $null }
+  $fields = @((Get-Content -LiteralPath $record -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -split '\s+' | Where-Object { $_ })
+  if ($fields.Count -lt 4 -or $fields[0] -ne 'WB-ACTIVATION-1' -or $fields[2] -ne 'healthy' -or $fields[3] -ne '5.12.3') { return $null }
+  $versions = Join-Path $root 'versions'
+  $versionRoot = Join-Path $versions $fields[3]
+  $launcher = Join-Path $root $spec.Launcher
+  $runtime = Join-Path $versionRoot $spec.Runtime
+  if (!(PlainInstallItem $versions $true) -or !(PlainInstallItem $versionRoot $true) -or
+      !(PlainInstallItem $launcher $false) -or !(PlainInstallItem $runtime $false)) { return $null }
+  return [pscustomobject]@{
+    Variant = $spec.Variant
+    LauncherPath = $launcher
+    RuntimePaths = @($launcher, $runtime)
+    ProcessNames = $spec.ProcessNames
+  }
+}
+$apps = @()
+foreach ($spec in $specs) {
+  $seenRoots = @{}
+  foreach ($root in $spec.Roots) {
+    if ($seenRoots.ContainsKey($root)) { continue }
+    $seenRoots[$root] = $true
+    $app = ReviewedWorkBuddyApp $spec $root
+    if ($null -ne $app -and !($apps.LauncherPath -contains $app.LauncherPath)) { $apps += $app }
+  }
+}
+if (!$apps.Count) { 'desktop_not_found'; return }
+Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class TokenXWorkBuddyActivation {
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr handle);
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr handle, int command);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr handle);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetTopWindow(IntPtr handle);
+  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr handle, uint command);
 }
 '@
-  $window = $before[0].MainWindowHandle
+function DesktopWindows($app) {
+  Get-Process -Name $app.ProcessNames -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $app.RuntimePaths -contains $_.Path -and $_.MainWindowHandle -ne [IntPtr]::Zero }
+}
+function WindowRank([IntPtr]$handle) {
+  $current = [TokenXWorkBuddyActivation]::GetTopWindow([IntPtr]::Zero)
+  for ($rank = 0; $current -ne [IntPtr]::Zero -and $rank -lt 10000; $rank++) {
+    if ($current -eq $handle) { return $rank }
+    $current = [TokenXWorkBuddyActivation]::GetWindow($current, 2)
+  }
+  return 10000
+}
+$running = @()
+foreach ($app in $apps) {
+  foreach ($process in @(DesktopWindows $app)) {
+    $running += [pscustomobject]@{ App = $app; Process = $process; Rank = (WindowRank $process.MainWindowHandle) }
+  }
+}
+if ($running.Count) {
+  $selected = @($running | Sort-Object Rank)[0]
+  $window = $selected.Process.MainWindowHandle
   if ([TokenXWorkBuddyActivation]::IsIconic($window)) {
     [void][TokenXWorkBuddyActivation]::ShowWindowAsync($window, 9)
   }
-  [void][TokenXWorkBuddyActivation]::SetForegroundWindow($window)
+  $requested = [TokenXWorkBuddyActivation]::SetForegroundWindow($window)
+  for ($attempt = 0; $attempt -lt 10; $attempt++) {
+    if ([TokenXWorkBuddyActivation]::GetForegroundWindow() -eq $window) { 'already_running'; return }
+    Start-Sleep -Milliseconds 50
+  }
+  if (!$requested) { 'launch_failed'; return }
+  'launch_failed'
+  return
 } else {
-  Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe)
+  $selected = $apps[0]
+  Start-Process -FilePath $selected.LauncherPath -WorkingDirectory (Split-Path -Parent $selected.LauncherPath)
 }
 $deadline = [DateTime]::UtcNow.AddSeconds(8)
 do {
-  $after = @(DesktopWindows @($exe))
+  $after = @(DesktopWindows $selected)
   if ($after.Count) {
-    if (@($after | Where-Object { $before.Id -contains $_.Id }).Count) { 'already_running' } else { 'opened' }
+    'opened'
     return
   }
   Start-Sleep -Milliseconds 200

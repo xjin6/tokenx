@@ -64,6 +64,25 @@ func cliWrite(t *testing.T, path string, value object) {
 		t.Fatal(err)
 	}
 }
+func TestTokenXClaudeSettingsRestorePreservesNumericValues(t *testing.T) {
+	a := nativeCLIApp(t)
+	file := a.tokenXClaudeSettingsFile()
+	raw := []byte(`{"userField":90071992547409931,"env":{"ANTHROPIC_MODEL":90071992547409933,"CUSTOM":90071992547409935}}`)
+	if err := writeAtomic(file, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.injectClaudeSettings(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.restoreClaudeSettings(); err != nil {
+		t.Fatal(err)
+	}
+	want, err := decodeObject(raw)
+	if err != nil || !reflect.DeepEqual(cliRead(t, file), want) {
+		t.Fatal("lost exact numeric settings during licensed CLI restore")
+	}
+}
+
 func TestTokenXNativeCLIUpgradeRestoresOldJournalBeforeTakingBaseline(t *testing.T) {
 	a := nativeCLIApp(t)
 	file := filepath.Join(a.options.Home, ".claude", "settings.json")

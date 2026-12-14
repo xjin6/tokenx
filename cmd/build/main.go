@@ -11,12 +11,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
 
+	"github.com/xjin6/tokenx/internal/pdfinput"
 	"github.com/xjin6/tokenx/internal/winicon"
 )
+
+var stableVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 func main() {
 	target := flag.String("target", runtime.GOOS, "windows or darwin")
@@ -177,6 +181,9 @@ func build(target, destination, architecture string) error {
 	if err = json.Unmarshal(data, &pkg); err != nil || pkg.Version == "" {
 		return errors.New("package.json must contain the app version")
 	}
+	if !stableVersion.MatchString(pkg.Version) {
+		return errors.New("package.json version must be a stable MAJOR.MINOR.PATCH release")
+	}
 	scratchRoot := os.Getenv("TOKENX_BUILD_TMPDIR")
 	if scratchRoot == "" {
 		scratchRoot = os.TempDir()
@@ -314,6 +321,9 @@ func buildPackage(workspace, output string, env []string, version, buildDate str
 			if err = verifyRuntime(workspace, env, filepath.Join(output, name), version); err != nil {
 				return 0, err
 			}
+			if err = verifyPDFPages(workspace, pdfinput.Renderer{}); err != nil {
+				return 0, err
+			}
 		}
 	} else {
 		if err = buildMac(workspace, output, env, version, buildDate, plan.Architectures); err != nil {
@@ -357,7 +367,11 @@ func buildMac(workspace, output string, env []string, version, buildDate string,
 	}
 	launcher := filepath.Join(app, "MacOS", "tokenx")
 	helper := filepath.Join(binaries, "tokenx-device-key")
-	launchers, helpers := []string{}, []string{}
+	pdfRenderer := filepath.Join(app, "Helpers", "tokenx-pdf")
+	if err := os.MkdirAll(filepath.Dir(pdfRenderer), 0700); err != nil {
+		return err
+	}
+	launchers, helpers, renderers := []string{}, []string{}, []string{}
 	for _, architecture := range specs {
 		childEnv := envWith(env, "GOOS", "darwin")
 		childEnv = envWith(childEnv, "GOARCH", architecture.goArch)
@@ -366,18 +380,24 @@ func buildMac(workspace, output string, env []string, version, buildDate string,
 		}
 		thinLauncher := filepath.Join(output, "launcher-"+architecture.goArch)
 		thinHelper := filepath.Join(output, "device-"+architecture.goArch)
-		for _, build := range []struct{ source, framework, output string }{{"native/macos/main.swift", "Cocoa", thinLauncher}, {"native/macos/device-key.swift", "Security", thinHelper}} {
+		thinRenderer := filepath.Join(output, "pdf-"+architecture.goArch)
+		for _, build := range []struct{ source, framework, output string }{
+			{"native/macos/main.swift", "Cocoa", thinLauncher},
+			{"native/macos/device-key.swift", "Security", thinHelper},
+			{"native/macos/pdf_renderer.swift", "CoreGraphics", thinRenderer},
+		} {
 			if err := run(workspace, env, "xcrun", "--toolchain", "XcodeDefault", "swiftc", "-O", "-module-cache-path", filepath.Join(workspace, "swift-module-cache"), "-framework", build.framework, "-target", architecture.swiftArch+"-apple-macos12", build.source, "-o", build.output); err != nil {
 				return err
 			}
 		}
 		launchers = append(launchers, thinLauncher)
 		helpers = append(helpers, thinHelper)
+		renderers = append(renderers, thinRenderer)
 	}
 	for _, entry := range []struct {
 		parts []string
 		dest  string
-	}{{launchers, launcher}, {helpers, helper}} {
+	}{{launchers, launcher}, {helpers, helper}, {renderers, pdfRenderer}} {
 		if len(entry.parts) == 1 {
 			if err := copyFile(entry.parts[0], entry.dest); err != nil {
 				return err
@@ -411,14 +431,14 @@ func buildMac(workspace, output string, env []string, version, buildDate string,
 			return err
 		}
 		mode := os.FileMode(0644)
-		if entry.IsDir() || strings.Contains(filepath.ToSlash(path), "/MacOS/") || strings.Contains(filepath.ToSlash(path), "/Resources/bin/") {
+		if entry.IsDir() || path == pdfRenderer || strings.Contains(filepath.ToSlash(path), "/MacOS/") || strings.Contains(filepath.ToSlash(path), "/Resources/bin/") {
 			mode = 0755
 		}
 		return os.Chmod(path, mode)
 	}); err != nil {
 		return err
 	}
-	sign := []string{}
+	sign := []string{pdfRenderer}
 	for _, architecture := range specs {
 		sign = append(sign, filepath.Join(binaries, architecture.binary))
 	}

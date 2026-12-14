@@ -65,6 +65,11 @@ const (
 	idOpenWorkBuddy
 )
 
+const (
+	idStartingTitle  = 14
+	idStartingDetail = 15
+)
+
 type point struct{ X, Y int32 }
 type rect struct{ Left, Top, Right, Bottom int32 }
 type message struct {
@@ -126,6 +131,10 @@ type event struct {
 	revision    uint64
 }
 type Window struct {
+	keyboardFocus                                                                              bool
+	aboutVersion, aboutReleaseDate                                                             string
+	toggleErrors                                                                               map[int]string
+	launchRestartID                                                                            int
 	dialog                                                                                     *nativeDialog
 	communicationsSerial                                                                       uint64
 	copiedUntil                                                                                time.Time
@@ -163,7 +172,6 @@ type Window struct {
 	palette                                                                                    palette
 	artwork                                                                                    map[string]image.Image
 	scaledArtwork                                                                              map[artworkKey]*image.NRGBA
-	backgrounds                                                                                [2]*image.NRGBA
 	smallIcon                                                                                  uintptr
 	taskbar                                                                                    uint32
 	animation                                                                                  bool
@@ -171,8 +179,7 @@ type Window struct {
 	noticeUntil                                                                                time.Time
 	stateRevision                                                                              uint64
 	tokenInvalid                                                                               bool
-	backdrop, surface                                                                          *image.NRGBA
-	backdropDark                                                                               bool
+	surface                                                                                    *image.NRGBA
 	toggleTransitions                                                                          [5]visualTransition
 	lastToggle                                                                                 [5]bool
 	visualInitialized                                                                          bool
@@ -232,6 +239,14 @@ func (w *Window) setText(id int, text string) {
 		proc("NotifyWinEvent", 2, h, ^uintptr(3), 0)
 	}
 }
+func (w *Window) captureAboutMetadata(value map[string]any) {
+	if version := text(value["version"]); version != "" {
+		w.aboutVersion = version
+	}
+	if date := text(value["releaseDate"]); date != "" {
+		w.aboutReleaseDate = date
+	}
+}
 func (w *Window) add(class, title, view string, id, x, y, width, height int, style uintptr) error {
 	h, _, err := user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(wide(class))), uintptr(unsafe.Pointer(wide(title))), 0x50000000|style, uintptr(x*w.dpi/96), uintptr(y*w.dpi/96), uintptr(width*w.dpi/96), uintptr(height*w.dpi/96), w.Handle, uintptr(id), 0, 0)
 	if h == 0 {
@@ -257,28 +272,29 @@ func (w *Window) build() error {
 		{"STATIC", "TokenX", "all", 1, 32, 20, 148, 44, 0},
 		{"BUTTON", "Messages", "all", idInbox, 309, 29, 29, 29, 0x10000},
 		{"BUTTON", "App updates", "all", idUpdate, 343, 29, 29, 29, 0x10000},
-		{"STATIC", "Codex, Claude, Grok, Antigravity & WorkBuddy.\r\nOne account, shared usage.", "all", 13, 32, 72, 336, 38, 0},
-		{"STATIC", "Activation code", "idle", 4, 60, 239, 280, 16, 1},
-		{"EDIT", "", "idle", idToken, 74, 276, 252, 16, 0x10000 | 0x80 | 0x20},
-		{"BUTTON", "Connect", "idle", idLogin, 60, 432, 280, 44, 0x10000 | 1},
-		{"BUTTON", "&Disconnect", "connected", idDisconnect, 60, 432, 280, 44, 0x10000},
-		{"BUTTON", "&Codex", "connected", idCodex, 299, 145, 44, 24, 0x10000 | 3},
-		{"BUTTON", "C&laude", "connected", idClaude, 299, 191, 44, 24, 0x10000 | 3},
-		{"BUTTON", "&Grok", "connected", idGrok, 299, 237, 44, 24, 0x10000 | 3},
-		{"BUTTON", "Open Codex", "connected", idOpenCodex, 57, 141, 32, 32, 0x10000},
-		{"BUTTON", "Open Claude", "connected", idOpenClaude, 57, 187, 32, 32, 0x10000},
-		{"BUTTON", "Open Grok", "connected", idOpenGrok, 57, 233, 32, 32, 0x10000},
-		{"BUTTON", "&Antigravity", "connected", idAntigravity, 299, 283, 44, 24, 0x10000 | 3},
-		{"BUTTON", "Open Antigravity", "connected", idOpenAntigravity, 57, 279, 32, 32, 0x10000},
-		{"BUTTON", "&WorkBuddy", "connected", idWorkBuddy, 299, 329, 44, 24, 0x10000 | 3},
-		{"BUTTON", "Open WorkBuddy", "connected", idOpenWorkBuddy, 57, 325, 32, 32, 0x10000},
-		{"STATIC", "Today’s usage", "connected", idUsageTitle, 57, 291, 150, 15, 0},
-		{"STATIC", "Waiting for report", "connected", idUsageSync, 205, 292, 138, 12, 2},
-		{"STATIC", "—", "connected", idUsageAmount, 57, 312, 286, 27, 0},
-		{"STATIC", "No report yet", "connected", idUsageRemaining, 57, 357, 150, 15, 0},
-		{"STATIC", "", "connected", idUsageReset, 194, 357, 149, 15, 2},
-		{"STATIC", "Expires on", "connected", idExpiryLabel, 57, 390, 70, 16, 0},
-		{"STATIC", "—", "connected", idExpiry, 131, 389, 212, 17, 2},
+		{"STATIC", "Starting TokenX…", "starting", idStartingTitle, 32, 241, 336, 20, 1},
+		{"STATIC", "Restoring your saved connection.", "starting", idStartingDetail, 32, 269, 336, 18, 1},
+		{"STATIC", "Activation code", "idle", 4, 60, 236, 280, 16, 1},
+		{"EDIT", "", "idle", idToken, 74, 273, 252, 16, 0x10000 | 0x80 | 0x20},
+		{"BUTTON", "Connect", "idle", idLogin, 60, 475, 280, 44, 0x10000 | 1},
+		{"BUTTON", "&Disconnect", "connected", idDisconnect, 60, 475, 280, 44, 0x10000},
+		{"BUTTON", "&Codex", "connected", idCodex, 299, 96, 44, 24, 0x10000 | 3},
+		{"BUTTON", "C&laude", "connected", idClaude, 299, 142, 44, 24, 0x10000 | 3},
+		{"BUTTON", "&Grok", "connected", idGrok, 299, 188, 44, 24, 0x10000 | 3},
+		{"BUTTON", "Open Codex", "connected", idOpenCodex, 57, 92, 32, 32, 0x10000},
+		{"BUTTON", "Open Claude", "connected", idOpenClaude, 57, 138, 32, 32, 0x10000},
+		{"BUTTON", "Open Grok", "connected", idOpenGrok, 57, 184, 32, 32, 0x10000},
+		{"BUTTON", "&Antigravity", "connected", idAntigravity, 299, 234, 44, 24, 0x10000 | 3},
+		{"BUTTON", "Open Antigravity", "connected", idOpenAntigravity, 57, 230, 32, 32, 0x10000},
+		{"BUTTON", "&WorkBuddy", "connected", idWorkBuddy, 299, 280, 44, 24, 0x10000 | 3},
+		{"BUTTON", "Open WorkBuddy", "connected", idOpenWorkBuddy, 57, 276, 32, 32, 0x10000},
+		{"STATIC", "Today’s usage", "connected", idUsageTitle, 57, 334, 150, 15, 0},
+		{"STATIC", "Waiting for report", "connected", idUsageSync, 205, 335, 138, 12, 2},
+		{"STATIC", "—", "connected", idUsageAmount, 57, 355, 286, 27, 0},
+		{"STATIC", "No report yet", "connected", idUsageRemaining, 57, 400, 150, 15, 0},
+		{"STATIC", "", "connected", idUsageReset, 194, 400, 149, 15, 2},
+		{"STATIC", "Expires on", "connected", idExpiryLabel, 57, 433, 70, 16, 0},
+		{"STATIC", "—", "connected", idExpiry, 131, 432, 212, 17, 2},
 		{"STATIC", "Settings", "settings", 9, 32, 70, 260, 32, 0},
 		{"BUTTON", "Toggle light/dark &mode", "settings", idTheme, 336, 70, 32, 32, 0x10000},
 		{"BUTTON", "&Start at login", "settings", idStartup, 32, 118, 336, 88, 0x10000 | 3},
@@ -420,11 +436,22 @@ func (w *Window) post(path string, value map[string]any) {
 	w.busy = true
 	w.stateRevision++
 	w.notice = "Working..."
-	w.noticeUntil = time.Time{}
+	if index := bridgeToggleIndex(path); index >= 0 {
+		row := dashboardBridges[index]
+		delete(w.toggleErrors, row.openID)
+		if w.launchErrorID == row.openID {
+			w.launchErrorID = 0
+		}
+		if w.launchRestartID == row.openID {
+			w.launchRestartID = 0
+		}
+	}
 	if name := launchName(path); name != "" {
 		w.launchErrorID = 0
+		w.launchRestartID = 0
 		w.pendingLaunchID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity, "/api/workbuddy/open": idOpenWorkBuddy}[path]
-		w.notice = "Opening " + name + "…"
+		delete(w.toggleErrors, w.pendingLaunchID)
+		w.notice = ""
 	}
 	w.render()
 	go func() {
@@ -472,8 +499,18 @@ func (w *Window) render() {
 			w.pageAt = time.Time{}
 		}
 	}
-	for i, field := range []string{"claudeEnabled", "codexEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"} {
-		on := w.status[field] == true
+	for i, row := range dashboardBridges {
+		name := strings.TrimSuffix(row.field, "Enabled")
+		on := serviceSelected(w.status, name)
+		if !serviceAllowed(w.status, name) {
+			delete(w.toggleErrors, row.openID)
+			if w.launchErrorID == row.openID {
+				w.launchErrorID = 0
+			}
+			if w.launchRestartID == row.openID {
+				w.launchRestartID = 0
+			}
+		}
 		if w.visualInitialized && on != w.lastToggle[i] {
 			from := w.toggleAmount(i, w.lastToggle[i])
 			w.toggleTransitions[i] = visualTransition{from: from, at: time.Now()}
@@ -490,16 +527,10 @@ func (w *Window) render() {
 			_, _, show = w.usage()
 			show = show && w.view == "connected"
 		}
-		if c.id == idProject && text(w.status["version"]) == "" {
-			show = false
-		}
-		if c.id == 13 {
-			show = w.view != "settings" && (w.view != "connected" || (w.notice == "" && text(w.status["error"]) == ""))
-		}
 		if c.id == 12 {
 			// An empty STATIC still paints its background. On the connected
-			// page it occupies the same header slot as the route description.
-			show = w.notice != "" || text(w.status["error"]) != "" || w.view == "starting" || w.view == "settings" || w.view == "device"
+			// page status belongs to the affected provider row, never a header.
+			show = w.view != "connected" && w.view != "starting" && (w.notice != "" || text(w.status["error"]) != "" || w.view == "bridge-error" || w.view == "settings" || w.view == "device")
 		}
 		visible := uintptr(0)
 		if show {
@@ -524,13 +555,8 @@ func (w *Window) render() {
 					enabled = 0
 				}
 			}
-			for _, launch := range []struct {
-				id    int
-				field string
-				grok  bool
-			}{{idOpenCodex, "desktopLaunchSupported", false}, {idOpenClaude, "claudeDesktopLaunchSupported", false}, {idOpenGrok, "grokDesktopLaunchSupported", true}, {idOpenAntigravity, "antigravityDesktopLaunchSupported", false}, {idOpenWorkBuddy, "workbuddyDesktopLaunchSupported", false}} {
-				name := map[int]string{idOpenCodex: "codex", idOpenClaude: "claude", idOpenGrok: "grok", idOpenAntigravity: "antigravity", idOpenWorkBuddy: "workbuddy"}[launch.id]
-				if c.id == launch.id && (w.status["connected"] != true || !serviceAllowed(w.status, name) || w.status[launch.field] != true || (launch.grok && w.status["grokEnabled"] != true) || (c.id == idOpenAntigravity && !serviceSelected(w.status, "antigravity")) || (c.id == idOpenWorkBuddy && !serviceSelected(w.status, "workbuddy"))) {
+			for _, launch := range dashboardBridges {
+				if c.id == launch.openID && !w.bridgeLauncherEnabled(c.id) {
 					enabled = 0
 				}
 			}
@@ -548,11 +574,10 @@ func (w *Window) render() {
 			proc("SendMessageW", w.control(id), 0xf1, n, 0)
 		}
 	}
-	check(idCodex, w.status["codexEnabled"])
-	check(idClaude, w.status["claudeEnabled"])
-	check(idGrok, w.status["grokEnabled"])
-	check(idAntigravity, w.status["antigravityEnabled"])
-	check(idWorkBuddy, w.status["workbuddyEnabled"])
+	for _, row := range dashboardBridges {
+		check(row.toggleID, serviceSelected(w.status, strings.TrimSuffix(row.field, "Enabled")))
+	}
+	w.syncBridgeAccessibility()
 	check(idStartup, w.settings["startAtLogin"])
 	check(idTray, w.settings["closeToTray"])
 	w.setText(6, w.code)
@@ -589,11 +614,6 @@ func (w *Window) render() {
 		notice = "Waiting for authorization..."
 	}
 	w.setText(12, notice)
-	footer := "xjin6 · v" + text(w.status["version"])
-	if date := text(w.status["releaseDate"]); date != "" {
-		footer += " · " + date
-	}
-	w.setText(idProject, footer)
 	w.applyTheme()
 	w.syncAnimation()
 	proc("RedrawWindow", w.Handle, 0, 0, 0x85)
@@ -624,8 +644,12 @@ func (w *Window) accept(e event) {
 		if e.value != nil {
 			if e.value["connected"] != true || text(object(e.value["inbox"])["licenseId"]) != text(object(w.status["inbox"])["licenseId"]) {
 				w.closeCommunications()
+				w.toggleErrors = nil
+				w.launchErrorID = 0
+				w.launchRestartID = 0
 			}
 			w.status = e.value
+			w.captureAboutMetadata(e.value)
 			w.view = dashboardViewForStatus(w.view, w.status)
 		}
 		if e.settings != nil {
@@ -644,8 +668,17 @@ func (w *Window) accept(e event) {
 	if e.err != nil {
 		w.notice = e.err.Error()
 		if launchName(e.path) != "" {
+			w.notice = ""
 			w.launchErrorID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity, "/api/workbuddy/open": idOpenWorkBuddy}[e.path]
 			w.noticeUntil = time.Now().Add(6 * time.Second)
+		}
+		if index := bridgeToggleIndex(e.path); index >= 0 {
+			row := dashboardBridges[index]
+			if w.toggleErrors == nil {
+				w.toggleErrors = map[int]string{}
+			}
+			w.toggleErrors[row.openID] = bridgeToggleFailureLabel(w.status[row.field] == true, e.err.Error())
+			w.notice = ""
 		}
 		if e.path == "/api/token-login" {
 			w.notice = activationError(e.err.Error())
@@ -711,6 +744,9 @@ func (w *Window) accept(e event) {
 		w.notice = "Settings saved."
 	case "/api/disconnect":
 		w.launchErrorID = 0
+		w.launchRestartID = 0
+		w.noticeUntil = time.Time{}
+		w.toggleErrors = nil
 		w.view = "idle"
 		w.focus = w.control(idToken)
 		w.closeCommunications()
@@ -721,11 +757,7 @@ func (w *Window) accept(e event) {
 		w.status["connected"] = false
 		w.refresh()
 	case "/api/codex/open", "/api/claude/open", "/api/grok/open", "/api/antigravity/open", "/api/workbuddy/open":
-		w.notice = launchName(e.path) + " opened."
-		if e.value["state"] == "already_running" {
-			w.notice = launchName(e.path) + " is already running."
-		}
-		w.noticeUntil = time.Now().Add(6 * time.Second)
+		w.notice = ""
 	case "/api/toggle-codex", "/api/toggle-claude", "/api/toggle-grok", "/api/toggle-antigravity", "/api/toggle-workbuddy":
 		for _, field := range []string{"codexEnabled", "claudeEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"} {
 			if enabled, ok := e.value[field].(bool); ok {
@@ -737,7 +769,12 @@ func (w *Window) accept(e event) {
 		w.refresh()
 	}
 	if e.value["restartRequired"] == true {
-		w.notice = launchMessages["antigravity_restart_required"]
+		w.notice = ""
+		w.launchErrorID = 0
+		w.launchRestartID = idOpenAntigravity
+		if index := bridgeToggleIndex(e.path); index >= 0 {
+			w.launchRestartID = dashboardBridges[index].openID
+		}
 		w.noticeUntil = time.Now().Add(10 * time.Second)
 	}
 	w.render()
@@ -803,15 +840,25 @@ func (w *Window) command(id int) {
 	case idWorkBuddy:
 		w.post("/api/toggle-workbuddy", map[string]any{})
 	case idOpenClaude:
-		w.post("/api/claude/open", map[string]any{})
+		if w.bridgeLauncherEnabled(idOpenClaude) {
+			w.post("/api/claude/open", map[string]any{})
+		}
 	case idOpenCodex:
-		w.post("/api/codex/open", map[string]any{})
+		if w.bridgeLauncherEnabled(idOpenCodex) {
+			w.post("/api/codex/open", map[string]any{})
+		}
 	case idOpenGrok:
-		w.post("/api/grok/open", map[string]any{})
+		if w.bridgeLauncherEnabled(idOpenGrok) {
+			w.post("/api/grok/open", map[string]any{})
+		}
 	case idOpenAntigravity:
-		w.post("/api/antigravity/open", map[string]any{})
+		if w.bridgeLauncherEnabled(idOpenAntigravity) {
+			w.post("/api/antigravity/open", map[string]any{})
+		}
 	case idOpenWorkBuddy:
-		w.post("/api/workbuddy/open", map[string]any{})
+		if w.bridgeLauncherEnabled(idOpenWorkBuddy) {
+			w.post("/api/workbuddy/open", map[string]any{})
+		}
 	case idDisconnect:
 		w.post("/api/disconnect", map[string]any{})
 	case idInbox:
@@ -1047,11 +1094,8 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 					proc("RedrawWindow", hwnd, 0, 0, 0x85)
 				} else {
 					_, _, usage := w.usage()
-					host, _ := dashboardFooter(w.view, usage)
-					region := rect{int32(host.X * float64(w.dpi) / 96), int32(host.Y * float64(w.dpi) / 96), int32((host.X + host.W) * float64(w.dpi) / 96), int32((host.Y + host.H) * float64(w.dpi) / 96)}
-					proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&region)), 0)
 					if w.view == "connected" {
-						for i := 0; i < 4; i++ {
+						for i := range dashboardBridges {
 							y := int(dashboardPanelTop(i, usage))
 							r := rect{int32(96 * w.dpi / 96), int32((y + 20) * w.dpi / 96), int32(114 * w.dpi / 96), int32((y + 36) * w.dpi / 96)}
 							proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&r)), 0)
@@ -1067,7 +1111,7 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		if w.view != "quitting" {
 			if !w.noticeUntil.IsZero() && time.Now().After(w.noticeUntil) {
 				w.launchErrorID = 0
-				w.notice = ""
+				w.launchRestartID = 0
 				w.noticeUntil = time.Time{}
 				w.render()
 			}
@@ -1155,7 +1199,7 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			}
 			return w.brush
 		}
-	case 0x1a:
+	case 0x1a, 0x31a:
 		w.applyTheme()
 		w.syncAnimation()
 	case 0x06, 0x18, 0x05:
@@ -1189,6 +1233,9 @@ func Run(app *bridge.App, hidden bool) error {
 		proc("SetProcessDPIAware")
 	}
 	w := &Window{app: app, view: "starting", dpi: 96, events: make(chan event, 32), status: map[string]any{}, settings: map[string]any{"startAtLogin": false, "closeToTray": true}, client: &http.Client{Transport: &http.Transport{Proxy: nil}}}
+	if status, err := w.request("/api/status", nil); err == nil {
+		w.captureAboutMetadata(status)
+	}
 	if err := w.loadArtwork(); err != nil {
 		return err
 	}
@@ -1263,6 +1310,9 @@ func Run(app *bridge.App, hidden bool) error {
 		if msg.Message == 0x100 && msg.WParam == 0x1b && (w.view == "settings" || w.view == "token" || w.view == "device") {
 			w.command(idDone)
 			continue
+		}
+		if keyboardNavigationMessage(msg.Message, msg.WParam) {
+			w.setKeyboardFocus(true)
 		}
 		if msg.Message == 0x100 && msg.WParam == 0xd {
 			focus := proc("GetFocus")

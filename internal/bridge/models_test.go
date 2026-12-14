@@ -73,6 +73,98 @@ func TestProbeRequiresCompletedStreamingToolCall(t *testing.T) {
 		})
 	}
 }
+
+func TestStrictCatalogRefreshRetriesOnlyTransientResponses(t *testing.T) {
+	t.Run("transient-503-recovers", func(t *testing.T) {
+		var calls atomic.Int32
+		a := testApp(t, func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != "/models" {
+				t.Fatalf("unexpected request: %s", r.URL)
+			}
+			if calls.Add(1) < 3 {
+				return response(http.StatusServiceUnavailable, object{"error": "temporarily unavailable"}), nil
+			}
+			return response(http.StatusOK, object{"data": []any{compatibleModel("gpt-6-astra")}}), nil
+		})
+		a.state.Token, a.bearer = "account", "bearer"
+		a.expiry = float64(time.Now().Add(time.Hour).Unix())
+		models, err := a.discoverStrict(t.Context(), false)
+		if err != nil || len(models) != 1 || calls.Load() != 3 || a.rawAt.IsZero() {
+			t.Fatalf("transient catalog refresh did not recover: models=%#v calls=%d err=%v", models, calls.Load(), err)
+		}
+	})
+
+	t.Run("permission-denial-is-not-retried", func(t *testing.T) {
+		var calls atomic.Int32
+		a := testApp(t, func(r *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return response(http.StatusForbidden, object{"error": "denied"}), nil
+		})
+		a.state.Token, a.bearer = "account", "bearer"
+		a.expiry = float64(time.Now().Add(time.Hour).Unix())
+		if models, err := a.discoverStrict(t.Context(), false); err == nil || models != nil || calls.Load() != 1 {
+			t.Fatalf("permission denial was retried or authorized: models=%#v calls=%d err=%v", models, calls.Load(), err)
+		}
+	})
+
+	t.Run("persistent-failure-is-shared-with-waiters", func(t *testing.T) {
+		var calls atomic.Int32
+		var recover atomic.Bool
+		a := testApp(t, func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != "/models" {
+				t.Fatalf("unexpected request: %s", r.URL)
+			}
+			calls.Add(1)
+			if recover.Load() {
+				return response(http.StatusOK, object{"data": []any{compatibleModel("gpt-6-astra")}}), nil
+			}
+			return response(http.StatusServiceUnavailable, object{"error": "still unavailable"}), nil
+		})
+		a.state.Token, a.bearer = "account", "bearer"
+		a.expiry = float64(time.Now().Add(time.Hour).Unix())
+
+		const waiters = 8
+		results := make(chan error, waiters)
+		for range waiters {
+			go func() {
+				_, err := a.discoverStrict(t.Context(), false)
+				results <- err
+			}()
+		}
+		for range waiters {
+			if err := <-results; err == nil || !strings.Contains(err.Error(), "after 3 attempt") {
+				t.Fatalf("waiter did not receive the shared strict failure: %v", err)
+			}
+		}
+		if calls.Load() != 3 {
+			t.Fatalf("concurrent strict waiters amplified one outage into %d requests", calls.Load())
+		}
+		if _, err := a.discoverStrict(t.Context(), false); err == nil || calls.Load() != 3 {
+			t.Fatalf("immediate client retry did not reuse the strict failure: calls=%d err=%v", calls.Load(), err)
+		}
+
+		recover.Store(true)
+		a.models.catalogFailureAt = time.Now().Add(-strictCatalogFailureCooldown)
+		models, err := a.discoverStrict(t.Context(), false)
+		if err != nil || len(models) != 1 || calls.Load() != 4 || a.models.catalogFailure != nil {
+			t.Fatalf("successful refresh did not clear the shared failure: models=%#v calls=%d err=%v failure=%v", models, calls.Load(), err, a.models.catalogFailure)
+		}
+	})
+
+	t.Run("oversized-directory-is-not-retried", func(t *testing.T) {
+		var calls atomic.Int32
+		a := testApp(t, func(*http.Request) (*http.Response, error) {
+			calls.Add(1)
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(strings.Repeat("x", (4<<20)+1)))}, nil
+		})
+		a.state.Token, a.bearer = "account", "bearer"
+		a.expiry = float64(time.Now().Add(time.Hour).Unix())
+		if models, err := a.discoverStrict(t.Context(), false); err == nil || models != nil || calls.Load() != 1 || !strings.Contains(err.Error(), "exceeds limit") {
+			t.Fatalf("oversized directory was retried or accepted: models=%#v calls=%d err=%v", models, calls.Load(), err)
+		}
+	})
+}
+
 func completedProbe(items ...any) *http.Response {
 	result := successfulProbe()
 	result.Body = io.NopCloser(strings.NewReader("data: " + string(jsonBytes(object{"type": "response.completed",
@@ -189,5 +281,70 @@ func TestCodexAuthRetryIsSharedAcrossCompatibilityAttempts(t *testing.T) {
 	a.codex(w, httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"gpt-test","input":"unchanged","text":{"verbosity":"low"}}`)))
 	if calls != 3 || refreshes != 1 || w.Code != 401 {
 		t.Fatal(calls, refreshes, w.Code)
+	}
+}
+
+func TestCatalogCanceledWaiterDoesNotWaitForAnotherService(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	a := testApp(t, func(r *http.Request) (*http.Response, error) {
+		close(started)
+		<-release
+		return response(200, object{"data": []any{compatibleModel("gpt-6-astra")}}), nil
+	})
+	a.state.Token, a.bearer, a.expiry = "account", "bearer", float64(time.Now().Add(time.Hour).Unix())
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.discoverStrict(t.Context(), false)
+		done <- err
+	}()
+	<-started
+	ctx, cancel := context.WithCancel(t.Context())
+	waiter := make(chan error, 1)
+	go func() {
+		_, err := a.discoverStrict(ctx, false)
+		waiter <- err
+	}()
+	cancel()
+	select {
+	case err := <-waiter:
+		if err != context.Canceled {
+			t.Errorf("cancelled catalog lookup returned %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("a revoked service waited for another service's network request")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if models, err := a.discoverStrict(ctx, false); err != context.Canceled || models != nil {
+		t.Fatal("returned cached models after cancellation")
+	}
+}
+
+func TestCatalogInterruptedBodyRespectsHTTPStatus(t *testing.T) {
+	for _, code := range []int{http.StatusOK, http.StatusRequestTimeout, http.StatusForbidden, http.StatusTooManyRequests} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			var calls int
+			a := testApp(t, func(r *http.Request) (*http.Response, error) {
+				calls++
+				if calls == 1 {
+					reader, writer := io.Pipe()
+					_ = writer.CloseWithError(io.ErrUnexpectedEOF)
+					return &http.Response{StatusCode: code, Body: reader, Header: make(http.Header)}, nil
+				}
+				return response(200, object{"data": []any{compatibleModel("gpt-6-astra")}}), nil
+			})
+			a.state.Token, a.bearer, a.expiry = "account", "bearer", float64(time.Now().Add(time.Hour).Unix())
+			models, err := a.discoverStrict(t.Context(), false)
+			if code == http.StatusOK || code == http.StatusRequestTimeout {
+				if err != nil || len(models) != 1 || calls != 2 {
+					t.Fatal(calls, err)
+				}
+			} else if err == nil || len(models) != 0 || calls != 1 || !strings.Contains(err.Error(), fmt.Sprint(code)) {
+				t.Fatalf("truncated HTTP %d response was retried or lost its status: %v, calls %d", code, err, calls)
+			}
+		})
 	}
 }

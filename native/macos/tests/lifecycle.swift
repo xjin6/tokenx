@@ -12,13 +12,22 @@ final class Subject:AppDelegate {
 }
 let subject=Subject();subject.setUpMainMenu();subject.setUpStatusItem()
 check(subject.createWindow(),"Native TokenX assets load")
-check(subject.window.contentView?.bounds.size==NSSize(width:400,height:668),"TokenX extends original compact content by a fifth service row")
+check(subject.window.contentView?.bounds.size==NSSize(width:400,height:550),"TokenX extends original compact content by a fifth service row")
 check(!subject.window.styleMask.contains(.resizable),"Native window keeps fixed layout")
 check(subject.statusItem?.button?.image?.isTemplate==true && subject.statusItem?.button?.accessibilityLabel()=="TokenX","Menu bar uses adaptive TokenX brand")
-let bundle:[String:Any]=["TokenXVersion":"3.0.0","CFBundleShortVersionString":"3.0.0","CFBundleVersion":"3.0.0"]
+let bundle:[String:Any]=["TokenXVersion":"3.0.0","CFBundleShortVersionString":"3.0.0","CFBundleVersion":"3.0.0","TokenXBuildDate":"2026-12-14"]
 subject.status["version"]="3.0.0"
 let about=subject.aboutPanelOptions(bundleInfo:bundle)
-check(about[.applicationVersion] as? String=="3.0.0" && about[.version] as? String=="" && about[.credits]==nil,"About displays one full version")
+check(about[.applicationVersion] as? String=="3.0.0" && about[.version] as? String=="" && about[.credits] != nil,"About displays one full version")
+let aboutCredits=about[.credits] as! NSAttributedString
+let project=URL(string:"https://github.com/xjin6/tokenx")!
+let linkRange=(aboutCredits.string as NSString).range(of:project.absoluteString)
+check(aboutCredits.string.contains("Developer: xjin6") && aboutCredits.string.contains("Released 2026-12-14") && !aboutCredits.string.contains("Core "),"About includes developer and release date without duplicate versions")
+check(linkRange.location != NSNotFound && aboutCredits.attribute(.link,at:linkRange.location,effectiveRange:nil) as? URL == project,"About uses clickable TokenX project link")
+subject.status["version"]="3.1.3"
+check((subject.aboutPanelOptions(bundleInfo:bundle)[.credits] as? NSAttributedString)?.string.contains("Core 3.1.3")==true,"About exposes a mismatched core")
+check(subject.window.isOpaque && subject.window.backgroundColor.alphaComponent==1 && subject.window.contentView!.isOpaque,"Window and content are fully opaque")
+check(subject.ticker.frame == .zero && subject.controls["subtitle"] == nil && subject.window.contentView!.bounds.maxY-subject.controls["disconnect"]!.frame.maxY == 31,"Compact native dashboard keeps the 31-point inset")
 subject.startupState = .ready;subject.currentView="connected"
 subject.status=["connected":true,"verified":true,"services":["codex":true,"claude":true,"grok":false],"codexEnabled":true,"effectiveActive":true,"claudeEnabled":false,"grokEnabled":false]
 subject.render()
@@ -33,12 +42,12 @@ check(subject.requests.count==before+1 && subject.requests.last=="/api/toggle-cl
 // WorkBuddy-only activation must animate shared quota and retain native launcher semantics.
 let savedStatus=subject.status
 subject.status=["connected":true,"verified":true,"services":["codex":false,"claude":false,"grok":false,"antigravity":false,"workbuddy":true],"workbuddyEnabled":true,"workbuddyEffectiveActive":true,"workbuddyDesktopLaunchSupported":true]
-subject.render();subject.dither.frozen=true
+subject.render();subject.ticker.frozen=true
 let workbuddy=subject.controls["workbuddyLaunch"] as! NativeButton
-check(subject.anyActive && subject.serviceState("workbuddy")=="Active" && subject.dither.active,"WorkBuddy-only activity drives shared usage and footer")
+check(subject.anyActive && subject.serviceState("workbuddy")=="Active" && subject.ticker.active,"WorkBuddy-only activity drives shared usage and pulse")
 check(subject.statusBridgeItems["workbuddyEnabled"]?.title=="WorkBuddy" && subject.statusBridgeItems["workbuddyEnabled"]?.isEnabled==true,"WorkBuddy has its own granted status-menu row")
 check(subject.statusBridgeArtwork["workbuddyEnabled"]?.active.size==NSSize(width:16,height:16),"WorkBuddy menu uses dedicated 16-point adaptive artwork")
-check(subject.controls["workbuddy"]?.frame==NSRect(x:57,y:323,width:286,height:36) && workbuddy.frame==NSRect(x:57,y:325,width:32,height:32),"Fifth row keeps existing compact rhythm")
+check(subject.controls["workbuddy"]?.frame==NSRect(x:57,y:274,width:286,height:36) && workbuddy.frame==NSRect(x:57,y:276,width:32,height:32),"Fifth row keeps existing compact rhythm")
 func launcherPixels(_ button:NativeButton)->Data? {
     button.needsDisplay=true
     guard let bitmap=button.bitmapImageRepForCachingDisplay(in:button.bounds) else{return nil}
@@ -61,10 +70,10 @@ workbuddy.setHover(true)
 check(!workbuddy.isEnabled && workbuddy.layer?.shadowOpacity==0 && !subject.anyActive,"Paused WorkBuddy cannot launch or glow")
 subject.status["services"]=["workbuddy":false];subject.render()
 check(subject.serviceState("workbuddy")=="Unavailable" && (subject.controls["workbuddy"] as? NSButton)?.isEnabled==false && subject.statusBridgeItems["workbuddyEnabled"]?.isEnabled==false,"Revoked WorkBuddy disables dashboard and menu")
-subject.status=savedStatus;subject.dither.frozen=false;subject.render()
+subject.status=savedStatus;subject.ticker.frozen=false;subject.render()
 let originalWindow=subject.window,originalContent=subject.window.contentView
 subject.window.performClose(nil)
-check(!subject.window.isVisible && subject.dither.timer==nil,"Red close hides the native window and suspends animation")
+check(!subject.window.isVisible && subject.ticker.timer==nil,"Red close hides the native window and suspends animation")
 check(application.activationPolicy() == .regular && !subject.applicationShouldTerminateAfterLastWindowClosed(application),"Close preserves Dock and running core")
 _ = subject.applicationShouldHandleReopen(application,hasVisibleWindows:false)
 check(subject.window===originalWindow && subject.window.contentView===originalContent && subject.window.isVisible,"Dock restores the same window and controls")

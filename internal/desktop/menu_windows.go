@@ -175,7 +175,7 @@ func (w *Window) activateTrayItem(selected uintptr) {
 		w.Show()
 		w.command(idSettings)
 	case 5:
-		proc("MessageBoxW", w.Handle, uintptr(unsafe.Pointer(wide("TokenX "+text(w.status["version"])))), uintptr(unsafe.Pointer(wide("About TokenX"))), 0x40)
+		w.showAbout()
 	case idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy:
 		name := map[int]string{idCodex: "codex", idClaude: "claude", idGrok: "grok", idAntigravity: "antigravity", idWorkBuddy: "workbuddy"}[int(selected)]
 		if w.trayConnected() && !w.busy && serviceAllowed(w.status, name) {

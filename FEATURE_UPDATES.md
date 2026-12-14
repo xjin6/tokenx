@@ -1,5 +1,16 @@
 # TokenX 功能更新
 
+## 2026-12-14 · 3.1.3 源码对齐，未发布
+
+基线是 Kobashi 3.1.1 `a623c79` 到 3.1.3 `51af0bf`，包含 3.1.2 的双版本 WorkBuddy 与 Grok Build 更新。TokenX 的客户端版本号更新为 3.1.3，沿用五项服务、协议 4、设备身份、时长与 Credit、消息和签名更新。服务端和在线更新清单未改动。
+
+- **附件和工具调用（KB-005/006/007/014/015）**。Claude、Grok、Antigravity、Gemini CLI 与 WorkBuddy 在可接收原文件的接口保留内联文档。视觉 Chat 路径用系统解码器按页渲染 PDF，扫描件和图表一起传入。支持工具返回附件、并行调用、函数名往返、推理签名及大整数精度。Claude Desktop 切换到外部配置后，重启、刷新与恢复都会保留用户的选择。
+- **WorkBuddy（KB-015）**。国内版和国际版共用原服务开关与授权。自动配置限定已核实的 5.12.3，Windows 支持自定义安装盘。两套个人配置独立上锁，v3 日志保留加密密钥、既有模型和外部修改，跨文件失败时回滚。自动标题请求指定不支持的 `none` 时按该模型最低推理档处理，其他不支持的档位仍报错。
+- **Grok 和 Gemini（KB-007/008/014）**。Windows 和 Mac 的 Grok Build 都使用独立配置，Mac 优先原生 Grok.app。独立 Gemini CLI 0.73.0 复用 Antigravity 的 GenAI 网关，文件读取和带引用搜索沿用同一授权，搜索只发查询词。Grok 流式 Chat 保留现有选项并请求实际用量。
+- **连接与权限（KB-001/002）**。目录刷新对 408、5xx 和中断响应最多尝试三次，同账号故障短暂合并。队列可取消，权限拒绝和过期目录不会授权推理。Windows 激活、续期和推理按目标地址识别 PAC、WPAD、静态代理和系统排除项。保持 TokenX 激活码流程，不增加 GitHub 登录入口。
+- **原生界面（KB-008/009/010/013）**。Mac 和 Windows 采用不透明紧凑五行，去掉副标题与像素页脚。TokenX 保留用量、到期、Disconnect、消息与更新，内容区由 400×668 调整至 400×550。启动仅对已授权且实际运行的服务可用，失败在原行反馈。About 显示 TokenX 项目信息。构建器使用三段稳定版本号，并将 PDF 解码器纳入架构、签名与解压权限检查。
+- **验证范围**。本机完整 Go 竞态检查 1,001 个测试及子测试通过，4 项跳过。Node 兼容测试 929 项通过、17 项跳过。Mac 端 68 项 Cocoa 检查和六种界面状态的渲染比对通过。Mac 与 Windows x64 的 vet、Windows x64 交叉编译、Intel Mac 界面及 PDF 解码器类型检查均通过。隔离 Codex、已安装 Grok Build 的配置解析器和另行运行的官方 Gemini CLI 合同验证通过。使用本地模拟模型与内存 Worker，未消费真实用户额度。Windows GUI、WinRT、注册表与 PAC 实机行为，Antigravity 官方 CLI 和真实桌面对话仍未验收。详见[原生客户端说明](docs/features/native-client.md)。
+
 ## 2026-12-09 · 3.1.1 WorkBuddy 与长图片会话恢复
 
 - **基准**：对照 Kobashi 3.1.1（发布代码 `f4e328f`，文档 `a623c79`），完整移植 WorkBuddy 核心、配置所有权、Responses/Neon façade、友好模型别名与 Mac/Windows 启动行为。TokenX 的激活设备身份、共享时长/Credit、消息和签名更新机制保留。

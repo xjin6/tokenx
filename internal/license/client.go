@@ -42,6 +42,7 @@ type Options struct {
 	PreviousServiceURLs             []string
 	Home, HelperPath, TestNamespace string
 	HTTPClient                      *http.Client
+	ResolveProxy                    ProxyResolver
 	Device                          Device
 	Clock                           func() time.Time
 	Wait                            func(context.Context, time.Duration) error
@@ -118,7 +119,7 @@ func New(o Options) (*Client, error) {
 		o.Device = NativeDevice{HelperPath: o.HelperPath, TestNamespace: o.TestNamespace}
 	}
 	if o.HTTPClient == nil {
-		o.HTTPClient = newServiceHTTPClient()
+		o.HTTPClient = newServiceHTTPClient(o.ResolveProxy)
 	}
 	return &Client{options: o, device: o.Device, http: o.HTTPClient, services: noServices(), serviceVersion: -1, usagePaused: true, queues: map[string]*creditQueue{}}, nil
 }
@@ -186,6 +187,14 @@ func (c *Client) Allows(s string) bool {
 	return c.session != nil && c.services[s]
 }
 func (c *Client) Authorized() bool { c.mu.RLock(); defer c.mu.RUnlock(); return c.authorizedLocked() }
+
+// CanLaunch checks one consistent grant. A saved toggle can outlive the lease
+// or a source change while the desktop is waiting for a status refresh.
+func (c *Client) CanLaunch(service, scope string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.session != nil && c.services[service] && c.scope == scope && c.authorizedLocked()
+}
 func (c *Client) hasAuthLocked() bool {
 	return c.grant != nil && c.authDeadline.After(c.now().Add(5*time.Second))
 }

@@ -12,7 +12,7 @@ import (
 func TestMacArchiveMatchesExistingSignedUpdateContract(t *testing.T) {
 	root := t.TempDir()
 	app := filepath.Join(root, "TokenX.app")
-	fixture(t, app, map[string]string{"Contents/Info.plist": "plist", "Contents/MacOS/tokenx": "native launcher", "Contents/Resources/bin/tokenx-arm64": "go core", "Contents/_CodeSignature/CodeResources": "signature"})
+	fixture(t, app, map[string]string{"Contents/Info.plist": "plist", "Contents/MacOS/tokenx": "native launcher", "Contents/Resources/bin/tokenx-arm64": "go core", "Contents/Helpers/tokenx-pdf": "pdf renderer", "Contents/_CodeSignature/CodeResources": "signature"})
 	if err := os.Chmod(filepath.Join(app, "Contents/MacOS/tokenx"), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestMacArchiveMatchesExistingSignedUpdateContract(t *testing.T) {
 		if !strings.HasPrefix(entry.Name, "TokenX.app/") {
 			t.Fatal("non-bundle metadata", entry.Name)
 		}
-		if entry.Name == "TokenX.app/Contents/MacOS/tokenx" && entry.Mode().Perm() != 0755 {
+		if (entry.Name == "TokenX.app/Contents/MacOS/tokenx" || entry.Name == "TokenX.app/Contents/Helpers/tokenx-pdf") && entry.Mode().Perm() != 0755 {
 			t.Fatal("lost executable mode")
 		}
 	}

@@ -65,8 +65,8 @@ test('status refresh updates platform support even when no activation is connect
   page.run('applyStatus({connected:false,desktopLaunchSupported:true})');
   assert.equal(page.element('view-idle').style.display, 'flex');
   assert.equal(page.element('view-connected').style.display, 'none');
-  assert.equal(page.element('codex-launch').disabled, false);
-  assert.equal(page.element('codex-launch').getAttribute('aria-label'), 'Open Codex');
+  assert.equal(page.element('codex-launch').disabled, true);
+  assert.equal(page.element('codex-launch').getAttribute('aria-label'), 'Codex');
   page.run('applyStatus({connected:false,desktopLaunchSupported:false})');
   assert.equal(page.element('codex-launch').disabled, true);
 });
@@ -75,7 +75,7 @@ test('duplicate clicks issue one launch request and never change verification or
   let release;const calls = [];
   const pending = new Promise(resolve => { release = resolve; });
   const page = fixture(async (url, options) => { calls.push({url,options});return pending; });
-  page.run('applyStatus({connected:true,codexEnabled:true,verified:false,desktopLaunchSupported:true})');
+  page.run('applyStatus({connected:true,codexEnabled:true,verified:true,effectiveActive:true,desktopLaunchSupported:true})');
   const first = page.run('openCodexDesktop()');
   await page.run('openCodexDesktop()');
   assert.equal(calls.length, 1);
@@ -86,22 +86,22 @@ test('duplicate clicks issue one launch request and never change verification or
   assert.equal(page.element('codex-launch').disabled, true);
   assert.equal(page.element('codex-launch').getAttribute('aria-busy'), 'true');
   // An ordinary poll during the action cannot re-enable the launch button.
-  page.run('applyStatus({connected:true,codexEnabled:true,verified:false,desktopLaunchSupported:true})');
+  page.run('applyStatus({connected:true,codexEnabled:true,verified:true,effectiveActive:true,desktopLaunchSupported:true})');
   assert.equal(page.element('codex-launch').disabled, true);
   release({ok:true,json:async()=>({ok:true,state:'opened'})});await first;
   assert.equal(page.element('codex-launch').disabled, false);
   assert.equal(page.element('codex-launch').getAttribute('aria-busy'), 'false');
   assert.equal(page.element('codex-launch').title, 'Codex opened.');
-  assert.equal(page.element('codex-text').textContent, 'Verification paused');
+  assert.equal(page.element('codex-text').textContent, 'Active');
   assert.equal(page.element('codex-toggle').getAttribute('aria-checked'), 'true');
-  assert.equal(page.element('codex-dot').className, 'dot dot-gray');
+  assert.equal(page.element('codex-dot').className, 'dot dot-green dot-pulse');
   page.expire();assert.equal(page.element('codex-launch').title, 'Open Codex');
 });
 
 test('already-running feedback remains separate and permits another click later', async () => {
   let calls = 0;
   const page = fixture(async()=>{ calls++;return {ok:true,json:async()=>({ok:true,state:'already_running'})}; });
-  page.run('setDesktopLaunchSupport(true)');
+  page.run('applyStatus({connected:true,codexEnabled:true,verified:true,effectiveActive:true,desktopLaunchSupported:true})');
   await page.run('openCodexDesktop()');
   assert.equal(page.element('codex-launch-feedback').textContent, 'Codex is already running.');
   await page.run('openCodexDesktop()');
@@ -115,19 +115,20 @@ test('launch failures expose only public feedback and never overwrite quota or v
     return state==='failed'?{ok:false,json:async()=>({ok:false,error:'private error including a secret'})}
       :{ok:true,json:async()=>({ok:true,state:'opened'})};
   });
-  page.run(`applyStatus({connected:true,codexEnabled:true,verified:false,desktopLaunchSupported:true,
-    quota:{mode:'credits',usedCredits:200,creditLimit:200,remainingCredits:0,exhausted:true}})`);
+  page.run(`applyStatus({connected:true,codexEnabled:true,verified:true,effectiveActive:true,desktopLaunchSupported:true,
+    quota:{mode:'credits',usedCredits:100,creditLimit:200,remainingCredits:100,exhausted:false}})`);
   const quotaBefore = page.element('today-remaining').textContent;
   const bridgeTitle = page.element('codex-text').title;
   await page.run('openCodexDesktop()');
   assert.equal(page.element('codex-launch').title, 'Could not open Codex. Please try again.');
   assert.equal(page.element('codex-launch').classList.contains('launch-error'), true);
+  assert.equal(page.element('codex-text').textContent, 'Open failed');
   state='network';await page.run('openCodexDesktop()');
   assert.equal(page.element('codex-launch').title, 'Could not reach TokenX. Please try again.');
   assert.equal(page.element('codex-launch').disabled, false);
   state='success';await page.run('openCodexDesktop()');
   assert.equal(page.element('codex-launch').classList.contains('launch-error'), false);
-  assert.equal(page.element('codex-text').textContent, 'Credit limit reached');
+  assert.equal(page.element('codex-text').textContent, 'Active');
   assert.equal(page.element('codex-text').title, bridgeTitle);
   assert.equal(page.element('today-remaining').textContent, quotaBefore);
   assert.equal(page.element('codex-toggle').getAttribute('aria-checked'), 'true');
@@ -141,8 +142,8 @@ test('a paused bridge is not silently enabled by the icon and retry feedback sta
   });
   page.run('applyStatus({connected:true,codexEnabled:false,verified:true,desktopLaunchSupported:true})');
   await page.run('openCodexDesktop()');
-  assert.deepEqual(calls.map(call=>call.url), ['/api/codex/open']);
-  assert.equal(page.element('codex-launch-feedback').textContent, 'Connect TokenX and enable the Codex bridge before opening Codex.');
+  assert.deepEqual(calls, []);
+  assert.equal(page.element('codex-launch').disabled, true);
   assert.equal(page.element('codex-toggle').getAttribute('aria-checked'), 'false');
   assert.equal(page.element('codex-text').textContent, 'Paused');
 });
@@ -180,9 +181,9 @@ test('Claude and Grok shortcuts dispatch the appropriate app and preserve shared
     assert.equal(calls[0].options.body,'{}');
     assert.equal(page.element('today-used').textContent,before);
     assert.equal(page.element(app+'-toggle').getAttribute('aria-checked'),'true');
-    assert.match(page.element('launch-notice').textContent,/opened/);
-    assert.equal(page.element('dashboard-description').hidden,true);
-    page.expire();assert.equal(page.element('launch-notice').hidden,true);
+    assert.match(page.element(app+'-launch-feedback').textContent,/opened/);
+    assert.equal(page.element(app+'-text').textContent,'Active');
+    page.expire();assert.equal(page.element(app+'-launch-feedback').textContent,'');
   }
 });
 
@@ -199,5 +200,27 @@ test('a Grok shortcut waits for its profile-enabled state and discards a stale l
   complete({ok:true,json:async()=>({ok:true,state:'opened'})});await pending;
   assert.equal(page.element('grok-launch').disabled,true);
   assert.equal(page.element('grok-text').textContent,'Unavailable');
-  assert.equal(page.element('launch-notice').hidden,true);
+  assert.equal(page.element('grok-launch-feedback').textContent,'');
+});
+
+test('verification pauses and exhausted allowances block all five launcher requests',async()=>{
+  const calls=[];
+  const page=fixture(async url=>{calls.push(url);return {ok:true,json:async()=>({ok:true})};});
+  const status={connected:true,verified:true,services:{}};
+  const names=['codex','claude','grok','antigravity','workbuddy'];
+  for(const name of names){
+    status.services[name]=true;
+    status[name+'Enabled']=true;
+    status[name==='codex'?'effectiveActive':name+'EffectiveActive']=true;
+    status[name==='codex'?'desktopLaunchSupported':name+'DesktopLaunchSupported']=true;
+  }
+  for(const paused of [{verified:false},{quota:{mode:'credits',exhausted:true,remainingCredits:0}},{usage:{quotaExhausted:true}}]){
+    page.run('applyStatus('+JSON.stringify({...status,...paused})+')');
+    for(const name of names){
+      await page.run('desktopShortcuts.'+name+'.open()');
+      assert.equal(page.element(name+'-launch').disabled,true,name);
+      assert.equal(page.element(name+'-toggle').getAttribute('aria-checked'),'true');
+    }
+  }
+  assert.deepEqual(calls,[]);
 });

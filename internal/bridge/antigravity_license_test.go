@@ -72,8 +72,8 @@ func TestLicensedAntigravitySharesLedgerPreservesPersonalProfileAndHonorsRevocat
 	if err = client.Activate(ctx, str(record["code"])); err != nil {
 		t.Fatal(err)
 	}
-	if !client.Allows("antigravity") || client.Allows("codex") || client.Allows("claude") || client.Allows("grok") {
-		t.Fatal("four-service isolation", client.Snapshot())
+	if !client.Allows("antigravity") || client.Allows("codex") || client.Allows("claude") || client.Allows("grok") || client.Allows("workbuddy") {
+		t.Fatal("Antigravity-only permission was not isolated")
 	}
 	var upstream atomic.Int32
 	var stall atomic.Bool
@@ -90,6 +90,9 @@ func TestLicensedAntigravitySharesLedgerPreservesPersonalProfileAndHonorsRevocat
 		if r.URL.Path == "/responses" {
 			if payload["model"] != "gpt-6-astra" {
 				t.Error("search helper model identity changed", payload["model"])
+			}
+			if strings.Contains(string(jsonBytes(payload)), "private workspace marker") {
+				t.Error("Gemini CLI workspace details reached the hosted search helper")
 			}
 			result := antigravitySearchFixture()
 			result["model"] = "gpt-6-astra"
@@ -194,6 +197,26 @@ func TestLicensedAntigravitySharesLedgerPreservesPersonalProfileAndHonorsRevocat
 	if err = client.FlushCredits(ctx, true); err != nil || number(nested(client.Snapshot(), "quota", "usedCredits")) != 240 {
 		t.Fatal("stream usage missing or counted twice", err, client.Snapshot()["quota"])
 	}
+	cliSearch := func() *httptest.ResponseRecorder {
+		body := object{
+			"systemInstruction": object{"parts": []any{object{"text": "private workspace marker"}}},
+			"contents":          []any{object{"role": "user", "parts": []any{object{"text": "Go stable"}}}},
+			"tools":             []any{object{"googleSearch": object{}}},
+			"generationConfig":  object{"temperature": 0, "topP": 1},
+		}
+		req := httptest.NewRequest("POST", "/v1beta/models/gemini-3-flash-preview:generateContent", bytes.NewReader(jsonBytes(body)))
+		req.Header.Set("X-Goog-Api-Key", key)
+		req.Header.Set("User-Agent", "GeminiCLI-tui/0.73.0/gemini-4-neon (darwin; arm64; terminal)")
+		result := httptest.NewRecorder()
+		app.licensedHandler("antigravity", app.antigravityGateway).ServeHTTP(result, req)
+		return result
+	}
+	if result := cliSearch(); result.Code != 200 || !strings.Contains(result.Body.String(), "https://go.dev/dl/") {
+		t.Fatal("standalone licensed Gemini CLI search", result.Code, result.Body.String())
+	}
+	if err = client.FlushCredits(ctx, true); err != nil || number(nested(client.Snapshot(), "quota", "usedCredits")) != 390 {
+		t.Fatal("Gemini CLI helper usage missing or counted twice", err, client.Snapshot()["quota"])
+	}
 	stall.Store(true)
 	gateway := httptest.NewServer(app.licensedHandler("antigravity", app.antigravityGateway))
 	defer gateway.Close()
@@ -216,8 +239,11 @@ func TestLicensedAntigravitySharesLedgerPreservesPersonalProfileAndHonorsRevocat
 		t.Fatal("revoked in-flight stream sent additional bytes or completed normally", streamErr, string(remaining))
 	}
 	result = call("/v1beta/models/gemini-4-neon@medium:generateContent", genai)
-	if result.Code != 403 || upstream.Load() != 4 {
+	if result.Code != 403 || upstream.Load() != 5 {
 		t.Fatal("revoked Antigravity permission reached upstream", result.Code, upstream.Load(), result.Body.String())
+	}
+	if result := cliSearch(); result.Code != 403 || upstream.Load() != 5 {
+		t.Fatal("revoked Gemini CLI search reached upstream", result.Code, upstream.Load())
 	}
 	app.syncLicenseState()
 	if app.snapshot().Antigravity || app.anyLicensedService() {

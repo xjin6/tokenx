@@ -99,7 +99,7 @@ func isolatedPaintWindow(t testing.TB, dpi int) *Window {
 	})
 	// Use the production monitor-fitting path before reading live screen pixels.
 	// A hosted Windows runner can have a 768px-high desktop: a requested 144-DPI
-	// 668px canvas is taller than that display, and BitBlt cannot capture its
+	// 550px canvas is taller than that display, and BitBlt cannot capture its
 	// clipped lower controls. The empty App is only the fixedSize mode sentinel;
 	// no bridge is started and no application method is called here.
 	w.app = &bridge.App{}
@@ -127,22 +127,29 @@ func flushNativePaint(w *Window) {
 	gdi.NewProc("GdiFlush").Call()
 }
 
+func TestWindowsWindowAndCanvasStayFullyOpaque(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	const wsExLayered = uintptr(0x00080000)
+	if style := proc("GetWindowLongW", w.Handle, ^uintptr(19)); style&wsExLayered != 0 {
+		t.Fatalf("dashboard unexpectedly uses whole-window alpha: exstyle=%#x", style)
+	}
+	for _, point := range [][2]int{{0, 0}, {200, 80}, {399, dashboardHeight - 1}} {
+		if alpha := w.surface.NRGBAAt(point[0], point[1]).A; alpha != 255 {
+			t.Fatalf("dashboard pixel at %v is translucent: alpha=%d", point, alpha)
+		}
+	}
+}
+
 func TestWindowsLiveHeaderAndNativeStateRepaints(t *testing.T) {
 	w := isolatedPaintWindow(t, 144)
 	for _, theme := range []string{"dark", "light", "dark", "light"} {
 		w.status["appearance"] = theme
 		w.render()
 		flushNativePaint(w)
-		if proc("IsWindowVisible", w.control(12)) != 0 {
-			t.Fatal("empty header feedback covers route description")
+		if proc("IsWindowVisible", w.control(12)) != 0 || w.control(13) != 0 {
+			t.Fatal("connected header must remain free of status overlays and the old subtitle")
 		}
 		var bounds rect
-		proc("GetWindowRect", w.control(13), uintptr(unsafe.Pointer(&bounds)))
-		header := captureWindowPixels(t, w.control(13), int(bounds.Right-bounds.Left), int(bounds.Bottom-bounds.Top), false)
-		want := captureClient(t, w.control(13), header.Rect.Dx(), header.Rect.Dy())
-		if !bytes.Equal(header.Pix, want.Pix) {
-			t.Fatalf("%s live description differs from its unobscured paint", theme)
-		}
 		for _, id := range []int{idInbox, idDisconnect, idClaude} {
 			h := w.control(id)
 			proc("GetWindowRect", h, uintptr(unsafe.Pointer(&bounds)))
@@ -214,6 +221,12 @@ func TestWindowsTrayBridgeMenuStates(t *testing.T) {
 				t.Fatal("incorrect checked state", row.title)
 			}
 		}
+		about := menuItemInfo{Mask: 0x40}
+		name := make([]uint16, 32)
+		about.Text, about.Length, about.Size = &name[0], uint32(len(name)), uint32(unsafe.Sizeof(about))
+		if proc("GetMenuItemInfoW", menu, 5, 0, uintptr(unsafe.Pointer(&about))) == 0 || syscall.UTF16ToString(name) != "About TokenX" {
+			t.Fatal("tray menu lost the About entry")
+		}
 		proc("DestroyMenu", menu)
 	}
 }
@@ -279,8 +292,8 @@ func TestWindowsAppearanceRespondsBeforePersistenceAndRollsBackFailure(t *testin
 	if w.dark || w.busy || !w.appearancePending {
 		t.Fatal("theme waits for persistence or disables unrelated controls")
 	}
-	if proc("IsWindowVisible", w.control(13)) == 0 || proc("IsWindowVisible", w.control(12)) != 0 {
-		t.Fatal("theme change replaced the description with Working")
+	if w.control(13) != 0 || proc("IsWindowVisible", w.control(12)) != 0 {
+		t.Fatal("theme change overlaid the compact dashboard with Working")
 	}
 	w.accept(event{path: "refresh", revision: previousRevision, value: map[string]any{"appearance": "dark"}})
 	if w.dark {
@@ -295,6 +308,90 @@ func TestWindowsAppearanceRespondsBeforePersistenceAndRollsBackFailure(t *testin
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("appearance request did not finish")
+	}
+}
+
+func TestWindowsToggleFailureStaysOnRowAndActivationErrorIsVisible(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	root := t.TempDir()
+	a, err := bridge.New(bridge.Options{Home: root, License: uiTestLicense(t, root), CodexHome: filepath.Join(root, ".codex")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.app = a
+	defer a.Stop()
+	w.client = &http.Client{Transport: previewTransport(func(r *http.Request) (*http.Response, error) {
+		message := "no verified supported WorkBuddy installation or explicit profile"
+		if r.URL.Path == "/api/token-login" {
+			message = "invalid_code"
+		}
+		data, _ := json.Marshal(map[string]any{"error": message})
+		return &http.Response{StatusCode: 400, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(data))}, nil
+	})}
+	w.polling.Store(true)
+	defer w.polling.Store(false)
+	w.post("/api/toggle-workbuddy", map[string]any{})
+	select {
+	case e := <-w.events:
+		w.accept(e)
+	case <-time.After(5 * time.Second):
+		t.Fatal("toggle failure request did not finish")
+	}
+	if label, kind := w.bridgeRowState(4); label != "Unsupported app" || kind != "error" || w.notice != "" {
+		t.Fatal("toggle failure was not retained on the WorkBuddy row", label, kind, w.notice)
+	}
+	if proc("IsWindowVisible", w.control(12)) != 0 {
+		t.Fatal("connected toggle failure restored the removed header notice")
+	}
+	name := make([]uint16, 96)
+	proc("GetWindowTextW", w.control(idWorkBuddy), uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
+	if got := syscall.UTF16ToString(name); got != "WorkBuddy, Unsupported app" {
+		t.Fatal("native switch accessible status missing", got)
+	}
+	w.view = "idle"
+	w.status["connected"] = false
+	w.render()
+	w.post("/api/token-login", map[string]any{})
+	select {
+	case e := <-w.events:
+		w.accept(e)
+	case <-time.After(5 * time.Second):
+		t.Fatal("activation failure request did not finish")
+	}
+	if !strings.Contains(w.notice, "activation code") || proc("IsWindowVisible", w.control(12)) == 0 {
+		t.Fatal("activation failure did not show the backend's actionable message", w.notice)
+	}
+}
+
+func TestWindowsProviderLaunchersFollowTheirBridgeToggles(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	for _, row := range dashboardBridges {
+		w.status[row.supportField] = true
+		w.status[row.field] = false
+	}
+	w.render()
+	for _, row := range dashboardBridges {
+		if proc("IsWindowEnabled", w.control(row.openID)) != 0 {
+			t.Fatalf("%s launcher is clickable while its bridge is off", row.name)
+		}
+	}
+
+	for _, activeRow := range dashboardBridges {
+		w.status[activeRow.field] = true
+		key := strings.TrimSuffix(activeRow.field, "Enabled") + "EffectiveActive"
+		if activeRow.openID == idOpenCodex {
+			key = "effectiveActive"
+		}
+		w.status[key] = true
+		w.render()
+		for _, row := range dashboardBridges {
+			want := row.openID == activeRow.openID
+			got := proc("IsWindowEnabled", w.control(row.openID)) != 0
+			if got != want {
+				t.Fatalf("active=%s launcher=%s enabled=%t want=%t", activeRow.name, row.name, got, want)
+			}
+		}
+		w.status[activeRow.field] = false
 	}
 }
 

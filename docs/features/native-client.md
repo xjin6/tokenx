@@ -1,9 +1,47 @@
 # Native TokenX client
 
-The current 3.1.1 catch-up is documented in
-[native-3.1.1](../releases/native-3.1.1.md). It adds the fifth WorkBuddy service
-and proactive Codex image-payload recovery while preserving the TokenX-specific behavior below.
-The older candidate hashes in this document remain historical 3.0.0 evidence.
+## December 14, 2026 — 3.1.3 source, not released
+
+The current working copy includes the 3.1.2 and 3.1.3 changes from Kobashi through
+`51af0bf`. The last published TokenX release remains [3.1.1](../releases/native-3.1.1.md).
+The five service permissions and protocol 4 are unchanged. Updating this source
+does not install a client, change account permissions or publish a feed.
+
+| Service | Current behavior |
+| --- | --- |
+| Codex | Keeps native sign-in, Fast, image generation and existing 413 recovery. Catalog refreshes coalesce brief outages within an account generation. A canceled waiter can leave independently. |
+| Claude | Code and Desktop preserve PDF and image tool results, including parallel reads. Externally selected Desktop profiles are left in place. |
+| Grok | macOS prioritizes the native app, then checks Grok Build 3.33.38. Windows verifies the Grok Build executable and product branding. Each managed profile is separate from personal Cursor data. |
+| Antigravity | Its GenAI route handles PDFs from the composer and read tools. Standalone Gemini CLI 0.73.0 uses the same service grant and supports cited web search. It needs its own CLI settings and does not add a dashboard row. |
+| WorkBuddy | Domestic and international 5.12.3 share a toggle and model aliases, with separate personal profiles and transactional updates. Other versions such as 5.13.1 require an explicit single-profile override. |
+
+Messages and Responses can keep native inline documents. Vision-only Chat
+routes use the system PDF decoder with a 16 MiB per-file limit, 24 MiB total
+source bytes, 12 pages and 16 MiB total page images per request. Per-page
+limits are 4 MiB and 1600 pixels on the long edge. A model's tighter limits
+take precedence. The adapter does not open arbitrary file paths or remote
+URLs. A client that sends only a placeholder cannot supply the original PDF.
+Use the default GenAI route for Antigravity PDF tool results.
+
+For visual Chat calls, the native Mac decoder is built from `native/macos/pdf_renderer.swift`. It
+belongs at `Contents/Helpers/tokenx-pdf` with the same architectures as the
+launcher, including both slices for the Universal updater. Windows uses
+Windows.Data.Pdf through the embedded script in `internal/pdfinput`.
+The build verifier exercises the two-page fixture on a matching host.
+
+The compact 400×550 panel keeps the shared quota and expiration area, inbox,
+updates and disconnect button. Each row reports launch and toggle failures.
+The launcher requires a current grant, active toggle and usable allowance.
+The [connected-state image](../../assets/tokenx-client.png) uses synthetic data.
+
+Validation on this Mac included real Core Graphics page rendering, isolated
+Cocoa checks, the signed Grok Build configuration parser and the native Codex
+provider with temporary settings. An isolated official Gemini CLI 0.73.0
+also completed a two-page read and cited search with a local mock upstream.
+Local Windows x64 checks cover compilation and vet. The Windows Actions job
+compiles the device helper from source and runs native tests. Its downloadable
+artifacts are separate from GitHub Releases and the in-app update feed.
+Earlier evidence below describes previous releases.
 
 ## December 7 follow-up: packaged on native platforms
 
@@ -55,7 +93,7 @@ and restoration without touching installed application settings.
 ## Runtime and source layout
 
 - `cmd/tokenx`: native executable, local control authentication, helper discovery, image MCP mode and isolated-home options.
-- `internal/bridge`: shared Codex/Claude/Grok behavior plus TokenX authorization and response accounting hooks. The production executable always constructs a licensing client; the shared bridge's direct-account behavior exists only in isolated reference fixtures.
+- `internal/bridge`: the five service bridges, Gemini CLI adapter, authorization and response accounting hooks. The production executable always constructs a licensing client; the shared bridge's direct-account behavior exists only in isolated reference fixtures.
 - `internal/bridge/payload*.go` and `history_images.go`: TokenX-specific bounded payload recovery, identity/gzip 128 MiB input bounds and private diagnostic metadata. One gzip and one older-image retry share their budgets across authentication/compatibility retries. Isolated Worker tests prove failed refusals are not charged, access is rechecked and the successful reply is charged once.
 - `internal/license`: existing secure device helper, activation/renewal, monotonic leases, shared time and credit quotas, service checks and durable reporting.
 - `internal/communications`: existing signed inbox and Ed25519 update-feed contract, bounded downloads, hash/archive/native binary validation and recoverable install.
@@ -76,7 +114,7 @@ go run ./cmd/build -target darwin
 go run ./cmd/build -target windows
 ```
 
-The default macOS build creates separate Apple Silicon and Intel archives, matching the latest Kobashi packaging. An explicit `-target darwin -arch universal` creates the existing `TokenX.zip` shape for compatibility with the current `darwin-universal` signed update feed. This compatibility option does not change or publish that feed.
+The default macOS build targets Apple Silicon. Use `-arch amd64` for a separate Intel archive. An explicit `-target darwin -arch universal` creates the existing `TokenX.zip` shape for compatibility with the current `darwin-universal` signed update feed. This compatibility option does not change or publish that feed.
 
 Use `--home <temporary-directory> --port-offset <unused-offset> --no-startup-registration --no-open` for isolated runtime checks. An isolated home uses a test device namespace and isolated configuration/environment; it must never impersonate a production device. Do not stop or replace a running TokenX/Kobashi to validate a build.
 
@@ -86,7 +124,7 @@ Activation codes remain valid. Secure helper namespaces, device keys, service en
 
 The protocol tests run the existing Worker with an in-memory SQLite binding and mocked GitHub, including activation, renewal, shared time, credits, preserved device identity and revocation. They do not consume production accounts or model credits. UI checks use synthetic states and isolated Cocoa processes. Windows cross-compilation and PE checks are recorded separately from execution on a Windows machine.
 
-The migration has not been published to GitHub Releases, Tencent downloads or the production update feed.
+The 3.1.3 changes are local to this source tree. The existing GitHub release, Tencent downloads and signed update feed are unchanged.
 
 ## Local build validation, 2026-12-07
 

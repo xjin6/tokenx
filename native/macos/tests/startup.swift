@@ -8,6 +8,20 @@ final class Subject:AppDelegate {
     override func startServer(){fatalError("No live process in isolated startup test")}
 }
 let subject=Subject();check(subject.createWindow(),"Startup UI loads without live bridge")
+for view in ["starting","idle","token","bridge-error","settings","connected"] {
+    subject.currentView=view
+    subject.notice=view=="settings" ? "Settings could not be saved." : ""
+    subject.render()
+    let visible=subject.controls.values.filter{!$0.isHidden}
+    check(visible.allSatisfy{subject.window.contentView!.bounds.contains($0.frame)} && subject.ticker.frame == .zero,
+          "All visible controls fit the compact \(view) window")
+    if view=="settings" {
+        let notice=subject.controls["notice"]!
+        check(!notice.isHidden && notice.frame.minY>=subject.controls["tray"]!.frame.maxY &&
+              notice.frame.maxY<=subject.controls["done"]!.frame.minY,"Settings feedback fits between the last option and Done")
+    }
+}
+subject.currentView="starting";subject.notice="";subject.render()
 subject.beginStartup();subject.failure="connection refused";subject.refresh()
 check(subject.startupState == .waiting && subject.currentView=="starting" && subject.controls["token"]?.isHidden==true,"Port startup race never flashes sign-in form")
 subject.failure=nil;subject.reply=["ready":false,"connected":false];subject.refresh()

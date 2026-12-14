@@ -8,17 +8,15 @@
 <title>TokenX</title>
 <style>
   *{margin:0;padding:0;box-sizing:border-box}
-  :root{color-scheme:dark;--bg:#0a0c10;--fg:#e6edf3;--muted:#8b949e;--card-bg:rgba(22,27,34,.85);--card-border:rgba(48,54,61,.6);--card-shadow:0 24px 48px rgba(0,0,0,.4),0 0 0 1px rgba(48,54,61,.3);--bg-glow:radial-gradient(ellipse at 20% 50%,rgba(88,166,255,.15),transparent 60%),radial-gradient(ellipse at 80% 20%,rgba(63,185,80,.12),transparent 50%),radial-gradient(ellipse at 50% 80%,rgba(136,103,255,.12),transparent 50%);--accent1:#58a6ff;--accent2:#a371f7;--btn-bg:rgba(33,38,45,.8);--btn-border:rgba(48,54,61,.8);--btn-hover-bg:rgba(48,54,61,.8);--btn-hover-border:rgba(88,166,255,.3);--btn-hover-glow:0 0 20px rgba(88,166,255,.1);--code-bg:rgba(13,17,23,.8);--code-border:rgba(48,54,61,.6);--panel-bg:rgba(33,38,45,.85);--panel-border:rgba(48,54,61,.5);--toggle-bg:#21262d;--toggle-border:#30363d;--badge-bg:rgba(88,166,255,.1);--badge-border:rgba(88,166,255,.2);--badge-color:#58a6ff;--disconnect-color:#f85149;--disconnect-border:rgba(248,81,73,.3);--env-bg:rgba(33,38,45,.85);--env-border:rgba(48,54,61,.5);--env-key:#ff7b72;--env-val:#a5d6ff;--dot-gray:#484f58;--spinner-bg:rgba(48,54,61,.8);--logo-color:#58a6ff;--toggle-on-bg:#1f6feb;--toggle-on-border:#1f6feb;--toggle-on-shadow:rgba(31,111,235,.25);--dot-active:#58a6ff;--dot-active-glow:rgba(88,166,255,.35);--copied-color:#58a6ff;--tile-bg:rgba(60,66,74,.55);--tile-border:rgba(82,88,96,.5)}
+  :root{color-scheme:dark;--bg:#0a0c10;--fg:#e6edf3;--muted:#8b949e;--card-bg:#14191f;--card-border:rgba(48,54,61,.6);--card-shadow:0 24px 48px rgba(0,0,0,.4),0 0 0 1px rgba(48,54,61,.3);--bg-glow:radial-gradient(ellipse at 20% 50%,rgba(88,166,255,.15),transparent 60%),radial-gradient(ellipse at 80% 20%,rgba(63,185,80,.12),transparent 50%),radial-gradient(ellipse at 50% 80%,rgba(136,103,255,.12),transparent 50%);--accent1:#58a6ff;--accent2:#a371f7;--btn-bg:rgba(33,38,45,.8);--btn-border:rgba(48,54,61,.8);--btn-hover-bg:rgba(48,54,61,.8);--btn-hover-border:rgba(88,166,255,.3);--btn-hover-glow:0 0 20px rgba(88,166,255,.1);--code-bg:rgba(13,17,23,.8);--code-border:rgba(48,54,61,.6);--panel-bg:#1f242b;--panel-border:rgba(48,54,61,.5);--toggle-bg:#21262d;--toggle-border:#30363d;--badge-bg:rgba(88,166,255,.1);--badge-border:rgba(88,166,255,.2);--badge-color:#58a6ff;--disconnect-color:#f85149;--disconnect-border:rgba(248,81,73,.3);--env-bg:rgba(33,38,45,.85);--env-border:rgba(48,54,61,.5);--env-key:#ff7b72;--env-val:#a5d6ff;--dot-gray:#484f58;--spinner-bg:rgba(48,54,61,.8);--logo-color:#58a6ff;--toggle-on-bg:#1f6feb;--toggle-on-border:#1f6feb;--toggle-on-shadow:rgba(31,111,235,.25);--dot-active:#58a6ff;--dot-active-glow:rgba(88,166,255,.35);--copied-color:#58a6ff;--tile-bg:#2f343d;--tile-border:rgba(82,88,96,.5)}
   html,body{height:100%}
   body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;background:var(--bg);color:var(--fg);height:100vh;display:flex;flex-direction:column;overflow:hidden;transition:background .3s,color .3s}
   .bg{position:fixed;inset:0;z-index:0;background:var(--bg-glow)}
-  .card{position:relative;z-index:1;background:var(--card-bg);backdrop-filter:blur(20px);border:none;border-radius:0;padding:20px 32px 16px;width:100%;flex:1;display:flex;flex-direction:column;overflow-y:auto;scrollbar-gutter:stable;transition:background .3s,color .3s}
-  .card{max-width:400px;max-height:668px;min-height:0;margin:auto}
-  .logo{position:relative;flex-shrink:0;width:148px;height:44px;margin-bottom:8px}
+  .card{position:relative;z-index:1;background:var(--card-bg);border:none;border-radius:0;padding:20px 32px 31px;width:100%;flex:1;display:flex;flex-direction:column;overflow-y:auto;scrollbar-gutter:stable;transition:background .3s,color .3s}
+  .card{max-width:400px;max-height:550px;min-height:0;margin:auto}
+  .logo{position:relative;flex-shrink:0;width:148px;height:44px;margin-bottom:9px}
   .logo svg{display:block;width:100%;height:100%}
-  .sub{color:var(--muted);font-size:13px;line-height:1.45;height:38px;flex-shrink:0;margin-bottom:8px}
-  #launch-notice{font-size:11.5px;line-height:1.5;color:var(--accent1)}#launch-notice.failed{color:var(--disconnect-color)}
-  .btn{display:inline-flex;align-items:center;gap:8px;padding:11px 22px;border-radius:10px;border:1px solid var(--btn-border);background:var(--btn-bg);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer;transition:all .2s;backdrop-filter:blur(4px)}
+  .btn{display:inline-flex;align-items:center;gap:8px;padding:11px 22px;border-radius:10px;border:1px solid var(--btn-border);background:var(--btn-bg);color:var(--fg);font-size:14px;font-weight:600;cursor:pointer;transition:all .2s;}
   .btn:hover{background:var(--btn-hover-bg);border-color:var(--btn-hover-border);box-shadow:var(--btn-hover-glow)}
   .btn:active{transform:scale(.97)}
   .spinner{width:14px;height:14px;border:2px solid var(--spinner-bg);border-top-color:var(--accent1);border-radius:50%;display:inline-block;animation:spin .7s linear infinite}
@@ -71,7 +69,7 @@
   button.toggle{padding:0;appearance:none}
   .connection-actions{display:flex;justify-content:center;width:100%;max-width:280px;margin:0 auto;flex-shrink:0}
   .connection-actions .btn{width:100%;min-height:44px;justify-content:center}
-  .logo,.sub{position:relative;z-index:2}
+  .logo{position:relative;z-index:2}
   .bridge-logo{width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;flex-shrink:0;background:var(--tile-bg);border:1px solid var(--tile-border);overflow:hidden}
   .bridge-logo svg{width:20px;height:20px}
   .bridge-logo img{width:24px;height:24px;object-fit:contain}
@@ -81,19 +79,9 @@
   button.bridge-logo:disabled{cursor:default}
   button.bridge-logo[aria-busy="true"]{cursor:wait;opacity:.65}
   button.bridge-logo.launch-error{border-color:var(--disconnect-color)}
+  .panel-value.launch-error{color:var(--disconnect-color)}
   .launch-feedback{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
   .panel-row-left{display:flex;align-items:center;gap:12px}
-  /* ── Ambient footer animation ("Dither Crossing") ────────────────────────
-     A Bayer ordered-dither field whose dissolve edge sweeps left→right: sparse
-     muted grain on the local-client side resolving into dense accent pixels on
-     the Copilot side. margin-top:auto pushes it to the bottom of the card, and
-     the top padding is the breathing room between it and the Codex panel. */
-  .dx{position:relative;width:100%;height:80px;margin-top:auto;padding-top:16px;overflow:hidden;pointer-events:none;flex-shrink:0}
-  .dx canvas{display:block;width:100%;height:100%;opacity:.9;transition:opacity .6s ease}
-  /* Pausing Codex dims and freezes the field. */
-  .dx[data-state="paused"] canvas{opacity:.32}
-  /* Feather every edge into the card so the block never reads as a panel. */
-  .dx::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(to bottom,var(--card-bg) 0%,transparent 26%,transparent 74%,var(--card-bg) 100%),linear-gradient(to right,var(--card-bg) 0%,transparent 10%,transparent 94%,var(--card-bg) 100%)}
 #view-connected .panel-row{margin-bottom:0;gap:12px;min-width:0}
 #view-connected .panel-row-left,#view-connected .panel-row-left>div:last-child{min-width:0}
 #view-connected .panel-value{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -132,7 +120,7 @@
 .tool-dot{position:absolute;right:2px;top:2px;width:5px;height:5px;border-radius:50%;background:#8a85ff}
 .client-dialog{margin:auto;color:var(--fg);background:#171c23;border:1px solid #353d49;border-radius:14px;padding:0;width:calc(100% - 32px);max-width:370px;max-height:calc(100dvh - 32px);box-shadow:0 20px 70px #0008;overflow:hidden}
 .client-dialog{overscroll-behavior:none}body:has(.client-dialog[open]) .card{overflow-y:hidden}
-.client-dialog::backdrop{background:#05070bb8;backdrop-filter:blur(4px)}
+.client-dialog::backdrop{background:#05070bb8;}
 .client-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 18px 14px;border-bottom:1px solid var(--panel-border)}
 .client-dialog h2{font-size:15px;font-weight:600;margin:0}.client-dialog h3{font-size:14px;line-height:1.5;margin:0;color:var(--fg)}
 .client-dialog .close-dialog{border:0;background:transparent;color:var(--muted);font-size:21px;line-height:1;cursor:pointer;padding:3px 5px;border-radius:5px}
@@ -148,7 +136,7 @@
 .update-version{font-size:22px!important;font-weight:550;color:var(--fg)!important;letter-spacing:-.4px;margin:10px 0 8px!important}.update-notes{margin:15px 0;white-space:pre-wrap;font-size:12px;line-height:1.7;color:#bdc5cf;overflow-wrap:anywhere}.update-progress{height:5px;background:#2b323c;border-radius:5px;overflow:hidden;margin-top:16px}.update-progress>div{height:100%;background:linear-gradient(90deg,var(--accent1),var(--accent2));width:0%;transition:width .2s}
 #update-confirm{border-top:1px solid var(--panel-border);padding-top:15px;margin-top:17px}#update-confirm p{color:var(--fg)}
 @media(max-width:350px){.client-tools{right:20px;gap:1px}.client-tool{width:25px}.client-dialog-head{padding:15px}.client-dialog-body{padding:15px}}
-@media(max-width:350px){.card{padding-inline:20px}.sub{font-size:13px}.service-list .panel-row-left{gap:8px}}
+@media(max-width:350px){.card{padding-inline:20px}.service-list .panel-row-left{gap:8px}}
 
 </style>
 </head>
@@ -168,7 +156,6 @@
       <g fill="url(#tokenxGrad)"><path d="M11.35546875 42.0V18.2109375H2.859375V13.3671875H25.61328125V18.2109375H17.13671875V42.0ZM27.33515625 31.3359375Q27.33515625 28.6015625 28.6828125 26.04296875Q30.03046875 23.484375 32.501171875 22.13671875Q34.971875 20.7890625 38.01875 20.7890625Q42.72578125 20.7890625 45.73359375 23.845703125Q48.74140625 26.90234375 48.74140625 31.5703125Q48.74140625 36.27734375 45.704296875 39.373046875Q42.6671875 42.46875 38.0578125 42.46875Q35.20625 42.46875 32.618359375 41.1796875Q30.03046875 39.890625 28.6828125 37.400390625Q27.33515625 34.91015625 27.33515625 31.3359375ZM32.96015625 31.62890625Q32.96015625 34.71484375 34.425 36.35546875Q35.88984375 37.99609375 38.03828125 37.99609375Q40.18671875 37.99609375 41.641796875 36.35546875Q43.096875 34.71484375 43.096875 31.58984375Q43.096875 28.54296875 41.641796875 26.90234375Q40.18671875 25.26171875 38.03828125 25.26171875Q35.88984375 25.26171875 34.425 26.90234375Q32.96015625 28.54296875 32.96015625 31.62890625ZM52.14296875 42.0V13.3671875H57.63125V28.5625L64.05703125 21.2578125H70.81484375L63.725 28.8359375L71.32265625 42.0H65.4046875L60.18984375 32.68359375L57.63125 35.359375V42.0ZM85.89609375 35.3984375 91.36484375 36.31640625Q90.31015625 39.32421875 88.034765625 40.896484375Q85.759375 42.46875 82.34140625 42.46875Q76.93125 42.46875 74.33359375 38.93359375Q72.2828125 36.1015625 72.2828125 31.78515625Q72.2828125 26.62890625 74.978125 23.708984375Q77.6734375 20.7890625 81.79453125 20.7890625Q86.4234375 20.7890625 89.09921875 23.845703125Q91.775 26.90234375 91.6578125 33.2109375H77.9078125Q77.96640625 35.65234375 79.2359375 37.009765625Q80.50546875 38.3671875 82.4 38.3671875Q83.6890625 38.3671875 84.56796875 37.6640625Q85.446875 36.9609375 85.89609375 35.3984375ZM86.20859375 29.8515625Q86.15 27.46875 84.978125 26.228515625Q83.80625 24.98828125 82.1265625 24.98828125Q80.3296875 24.98828125 79.1578125 26.296875Q77.9859375 27.60546875 78.00546875 29.8515625ZM114.29765625 42.0H108.809375V31.4140625Q108.809375 28.0546875 108.4578125 27.068359375Q108.10625 26.08203125 107.315234375 25.53515625Q106.52421875 24.98828125 105.4109375 24.98828125Q103.98515625 24.98828125 102.85234375 25.76953125Q101.71953125 26.55078125 101.299609375 27.83984375Q100.8796875 29.12890625 100.8796875 32.60546875V42.0H95.39140625V21.2578125H100.4890625V24.3046875Q103.20390625 20.7890625 107.325 20.7890625Q109.14140625 20.7890625 110.6453125 21.443359375Q112.14921875 22.09765625 112.920703125 23.11328125Q113.6921875 24.12890625 113.994921875 25.41796875Q114.29765625 26.70703125 114.29765625 29.109375Z"/><path transform="translate(122 28) scale(.86) translate(-122 -28)" d="M125 14C140 11 141 29 151 38C161 47 175 48 183 42C175 54 158 53 147 44C137 36 136 22 125 14Z M122 52C134 36 143 26 155 16C163 9 174 5 184 4C168 15 162 22 152 33C141 45 132 50 122 52Z"/></g>
     </svg>
   </h1>
-  <p class="sub"><span id="dashboard-description">Codex, Claude, Grok, Antigravity &amp; WorkBuddy.<br>One account, shared usage.</span><span id="launch-notice" role="status" aria-live="polite" hidden></span></p>
 
   <div class="state-stage">
   <div id="view-idle">
@@ -250,7 +237,6 @@
   </div>
   <div class="connection-actions"><button class="btn" id="token-submit" type="submit" form="token-area" disabled>Connect</button></div>
   </div>
-  <div class="dx" id="dx" data-state="active" aria-hidden="true"><canvas id="dx-canvas"></canvas></div>
 </div>
 
 <dialog id="inbox-dialog" class="client-dialog" aria-labelledby="inbox-title"><div class="client-dialog-head"><h2 id="inbox-title">Messages</h2><button id="inbox-close" class="close-dialog" type="button" aria-label="Close messages">×</button></div><div class="client-dialog-body"><div id="inbox-overview"><div class="inbox-toolbar"><p id="inbox-summary" role="status">Messages from TokenX Support</p><button id="inbox-refresh" class="dialog-button small-button" type="button">Refresh</button></div><div id="inbox-list" class="message-list"></div><p id="inbox-empty">No messages yet.</p><button id="inbox-more" type="button" class="dialog-button small-button" hidden>Load earlier</button></div><div id="inbox-detail" hidden><button id="inbox-back" type="button" class="dialog-button small-button message-back">← All messages</button><h3 id="inbox-subject"></h3><time id="inbox-date" class="message-date"></time><div id="inbox-body" class="message-copy"></div><a class="dialog-button small-button" href="https://auth.tokenx.dns.army/support" target="_blank" rel="noopener noreferrer">Reply in Support Center ↗</a></div><p id="inbox-error" class="dialog-error" role="alert" hidden></p></div></dialog>
@@ -274,6 +260,7 @@ function show(v){
   }
 }
 function setToggle(prefix,on,active=on){
+  launchState[prefix]=active;
   const t=document.getElementById(prefix+'-toggle'),d=document.getElementById(prefix+'-dot'),s=document.getElementById(prefix+'-text');
   if(on)t.classList.add('on');else t.classList.remove('on');
   d.className=active?'dot dot-green dot-pulse':'dot dot-gray';
@@ -282,10 +269,6 @@ function setToggle(prefix,on,active=on){
   document.getElementById(prefix+'-launch').setAttribute('data-service-enabled',String(on));
 }
 // The knob records the user's choice; activity indicators require verified access.
-function syncAnim(){
-  if(!window.tokenxAnimState)return;
-  window.tokenxAnimState(bridgeEffectiveActive);
-}
 function setBridgeBusy(busy){
   bridgeActionBusy=busy;
   for(const app of serviceNames){
@@ -401,7 +384,7 @@ async function submitToken(){
   setBridgeBusy(false);
 }
 const launchSupport={codex:false,claude:false,grok:false,antigravity:false,workbuddy:false};
-let currentLaunchNotice=null;
+const launchState=Object.create(null);
 const DESKTOP_LAUNCH_ERRORS={
   __proto__:null,
   desktop_not_found:'Install the official Codex desktop app, then try again.',
@@ -433,11 +416,9 @@ const GROK_LAUNCH_ERRORS={
 };
 function launchNotice(id,message='',failed=false){
   document.getElementById(id+'-launch-feedback').textContent=message;
-  if(!message&&currentLaunchNotice!==id)return;
-  currentLaunchNotice=message?id:null;
-  const notice=document.getElementById('launch-notice');
-  notice.textContent=message;notice.hidden=!message;notice.classList.toggle('failed',failed);
-  document.getElementById('dashboard-description').hidden=!!message;
+  const state=document.getElementById(id+'-text');
+  if(launchState[id]===true)state.textContent=failed?'Open failed':message.startsWith('Opening ')?'Opening…':'Active';
+  state.classList.toggle('launch-error',failed&&launchState[id]===true);
 }
 function desktopShortcut(id,name,errors){
   const button=document.getElementById(id+'-launch');
@@ -458,6 +439,7 @@ function desktopShortcut(id,name,errors){
       const next=value===true;
       if(enabled&&!next){generation++;feedback();}
       enabled=next;render();
+      if(enabled&&message)launchNotice(id,message,failed);
     },
     async open(){
       if(!enabled||pending)return;
@@ -472,9 +454,9 @@ function desktopShortcut(id,name,errors){
       }catch(_){text='Could not reach TokenX. Please try again.';error=true;}
       finally{
         pending=false;
-        if(enabled&&version===generation&&epoch===statusEpoch&&currentLaunchNotice===id){
+        if(enabled&&version===generation&&epoch===statusEpoch){
           feedback(text,error);
-          if(!error)timer=setTimeout(()=>feedback(),6000);
+          timer=setTimeout(()=>feedback(),6000);
         }else{message='';failed=false;launchNotice(id);render();}
       }
     }
@@ -489,7 +471,7 @@ const desktopShortcuts={
 };
 function renderDesktopLaunch(){
   for(const app of serviceNames){
-    const ready=!['grok','antigravity','workbuddy'].includes(app)||document.getElementById(app+'-toggle').getAttribute('aria-checked')==='true';
+    const ready=launchState[app]===true;
     desktopShortcuts[app].setEnabled(serviceAccess[app]&&launchSupport[app]&&ready);
   }
 }
@@ -529,7 +511,7 @@ async function disconnect(){
     resetTokenForm();
     for(const app of serviceNames)setToggle(app,false);
     renderDesktopLaunch();
-    bridgeEffectiveActive=false;syncAnim();
+    bridgeEffectiveActive=false;
     show('idle');
     document.getElementById('token-input').focus();
   }catch(_){}finally{setBridgeBusy(false);}
@@ -601,7 +583,7 @@ function syncStatus(d){
   renderBridgeState('workbuddy',workbuddyOn,workbuddyActive,d,exhausted,workbuddyActionError||d.workbuddyError);
   renderDesktopLaunch();
   const on=codexActive||claudeActive||grokActive||antigravityActive||workbuddyActive;
-  bridgeEffectiveActive=on;syncAnim();
+  bridgeEffectiveActive=on;
   const card=document.getElementById('today-card');
   card.classList.toggle('inactive',!on);card.classList.toggle('unlimited',!limited);
   card.setAttribute('aria-label',credit?'AI credit usage':"Today's usage");
@@ -646,7 +628,7 @@ function applyStatus(d){
     for(const app of serviceNames)setToggle(app,false,false);
     serviceAccess={codex:true,claude:false,grok:false,antigravity:false,workbuddy:false};claudeActionError=null;bridgeActionError=null;grokActionError=null;antigravityActionError=null;workbuddyActionError=null;
     renderDesktopLaunch();
-    bridgeEffectiveActive=false;syncAnim();
+    bridgeEffectiveActive=false;
     resetTokenForm();show('idle');
     if(d.authError){document.getElementById('token-errmsg').textContent=TOKEN_ERRS[d.authError]||TOKEN_ERRS.verification_unavailable;document.getElementById('token-err').classList.add('show');}
   }
@@ -660,114 +642,6 @@ setInterval(()=>fetch('/api/heartbeat',{method:'POST'}).catch(()=>{}),2000);
 // persisted===true means bfcache (not a real close) — skip those.
 window.addEventListener('pagehide',function(e){if(e.persisted)return;try{navigator.sendBeacon('/api/closing')}catch(_){}});
 
-// ─── Ambient footer animation: "Dither Crossing" ───────────────────────────
-// A 4px-pitch grid thresholded through an 8x8 Bayer matrix, with a travelling
-// crest so the dissolve EDGE sweeps left→right — packets leaving the local
-// client and arriving saturated on the Copilot side.
-//
-// This window can sit open for days, so idle cost is the whole design problem:
-//   • No frames are scheduled at all when the tab is hidden, Codex is
-//     paused, or prefers-reduced-motion is set — those draw ONE static frame
-//     and then cancel the rAF, rather than redrawing an identical picture 20x
-//     a second forever.
-//   • The fixed dark palette is resolved once into a cached alpha ramp, so
-//     the hot loop indexes an array instead of building rgba() strings per
-//     cell (which would be ~20k string allocations a second).
-//   • Redraw is capped at 20fps by a timestamp gate inside a single rAF loop.
-(function(){
-  var host=document.getElementById('dx');
-  if(!host||!host.querySelector) return;
-  var cv=document.getElementById('dx-canvas');
-  if(!cv||!cv.getContext) return;            // no canvas → block stays empty
-  var ctx=cv.getContext('2d');
-  var BAYER=[0,32,8,40,2,34,10,42,48,16,56,24,50,18,58,26,12,44,4,36,14,46,6,38,60,28,52,20,62,30,54,22,3,35,11,43,1,33,9,41,51,19,59,27,49,17,57,25,15,47,7,39,13,45,5,37,63,31,55,23,61,29,53,21];
-  for(var i=0;i<64;i++)BAYER[i]=(BAYER[i]+0.5)/64;
-  var P=4,D=3,W=0,H=0,t=0,raf=0,last=0,pal=null;
-  var reduceMQ=window.matchMedia?matchMedia('(prefers-reduced-motion:reduce)'):{matches:false};
-
-  function rgb(h){var m=/^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec((h||'').trim());
-    return m?[parseInt(m[1],16),parseInt(m[2],16),parseInt(m[3],16)]:[128,128,128];}
-  // Continuous muted → accent1 → accent2 ramp across the span, so the colour
-  // shifts smoothly instead of stepping between three hard bands. Built as a
-  // 2D lookup (HUES columns x 13 alpha steps) once, so the hot loop
-  // only indexes an array — no per-cell string building, no per-cell lerp.
-  var HUES=48;
-  function mix(a,b,k){return [a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k,a[2]+(b[2]-a[2])*k];}
-  function buildPalette(){
-    var cs=getComputedStyle(document.documentElement);
-    var cm=rgb(cs.getPropertyValue('--muted')||'#8b949e');
-    var c1=rgb(cs.getPropertyValue('--accent1')||'#58a6ff');
-    var c2=rgb(cs.getPropertyValue('--accent2')||'#a371f7');
-    pal=[];
-    for(var h=0;h<HUES;h++){
-      var u=h/(HUES-1);
-      // Two smoothstepped legs: muted→accent1 over the first half, then
-      // accent1→accent2. Smoothstep keeps the joint at u=0.5 from reading as a
-      // crease the way a raw linear blend does.
-      var c;
-      if(u<0.5){var k=u/0.5;c=mix(cm,c1,k*k*(3-2*k));}
-      else{var k2=(u-0.5)/0.5;c=mix(c1,c2,k2*k2*(3-2*k2));}
-      var r=Math.round(c[0]),g=Math.round(c[1]),b=Math.round(c[2]),col=[];
-      for(var i=0;i<=12;i++)col.push('rgba('+r+','+g+','+b+','+(i/12).toFixed(3)+')');
-      pal.push(col);
-    }
-  }
-  function size(){
-    var r=cv.getBoundingClientRect(),dpr=Math.min(2,window.devicePixelRatio||1);
-    W=Math.max(1,r.width);H=Math.max(1,r.height);
-    cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
-    ctx.setTransform(cv.width/W,0,0,cv.height/H,0,0);
-  }
-  function isPaused(){return host.getAttribute('data-state')==='paused';}
-  function paint(){
-    ctx.clearRect(0,0,W,H);
-    if(!pal)return;
-    var paused=isPaused(), head=((t*0.16)%1.9)-0.45;
-    for(var x=1;x<W;x+=P){
-      var u=x/W;
-      var col=pal[(u*(HUES-1))|0];
-      var g=paused?0:Math.exp(-Math.pow((u-head)*3.4,2))*0.55;
-      for(var y=1;y<H;y+=P){
-        var d=(0.10+u*0.80)*(0.35+0.65*(y/H))+g;
-        if(d<=0.02)continue; if(d>1)d=1;
-        if(d>BAYER[(((y/P)|0)&7)*8+(((x/P)|0)&7)]){
-          ctx.fillStyle=col[(d*12)|0];
-          ctx.fillRect(x,y,D,D);
-        }
-      }
-    }
-  }
-  function loop(ts){raf=requestAnimationFrame(loop);if(ts-last<50)return;last=ts;t+=0.05;paint();}
-  // The crux: when nothing can change, schedule nothing.
-  function sync(){
-    if(reduceMQ.matches||document.hidden||isPaused()){
-      if(raf){cancelAnimationFrame(raf);raf=0;}
-      paint(); return;
-    }
-    if(!raf){last=0;raf=requestAnimationFrame(loop);}
-  }
-  window.addEventListener('resize',function(){size();paint();},{passive:true});
-  if(window.ResizeObserver)new ResizeObserver(function(){size();paint();}).observe(cv);
-  function watchPixelRatio(){
-    if(!window.matchMedia)return;
-    var mq=matchMedia('(resolution: '+(window.devicePixelRatio||1)+'dppx)');
-    function changed(){
-      if(mq.removeEventListener)mq.removeEventListener('change',changed);
-      else if(mq.removeListener)mq.removeListener(changed);
-      size();paint();watchPixelRatio();
-    }
-    if(mq.addEventListener)mq.addEventListener('change',changed);
-    else if(mq.addListener)mq.addListener(changed);
-  }
-  watchPixelRatio();
-  document.addEventListener('visibilitychange',sync);
-  if(reduceMQ.addEventListener)reduceMQ.addEventListener('change',sync);
-  // Driven by setToggle(): dim and freeze when Codex is paused.
-  window.tokenxAnimState=function(active){
-    host.setAttribute('data-state',active?'active':'paused');sync();
-  };
-  buildPalette();size();sync();
-})();
 </script>
 <script id="client-communications">
 // Separate from the Codex panel: messages and updates cannot change its layout.

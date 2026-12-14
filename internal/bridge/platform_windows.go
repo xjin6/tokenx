@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -24,7 +25,30 @@ var regSet = advapi.NewProc("RegSetValueExW")
 var regDelete = advapi.NewProc("RegDeleteValueW")
 var regClose = advapi.NewProc("RegCloseKey")
 var kernel = syscall.NewLazyDLL("kernel32.dll")
+var winhttp = syscall.NewLazyDLL("winhttp.dll")
 var ntQueryProcess = syscall.NewLazyDLL("ntdll.dll").NewProc("NtQueryInformationProcess")
+
+type winHTTPCurrentUserProxy struct {
+	AutoDetect    uint32
+	AutoConfigURL *uint16
+	Proxy         *uint16
+	ProxyBypass   *uint16
+}
+
+type winHTTPAutoProxyOptions struct {
+	Flags                 uint32
+	AutoDetectFlags       uint32
+	AutoConfigURL         *uint16
+	Reserved              uintptr
+	ReservedFlags         uint32
+	AutoLogonIfChallenged uint32
+}
+
+type winHTTPProxyInfo struct {
+	AccessType  uint32
+	Proxy       *uint16
+	ProxyBypass *uint16
+}
 
 func wide(s string) *uint16 { p, _ := syscall.UTF16PtrFromString(s); return p }
 func registryHandle(path string, write bool) (uintptr, error) {
@@ -148,42 +172,148 @@ func configureStartup(options Options, enabled bool) error {
 	}
 	return registryWrite(`Software\Microsoft\Windows\CurrentVersion\Run`, "TokenX", value)
 }
-func systemProxy() (*url.URL, error) {
+func freeWindowsProxyString(value *uint16) {
+	if value != nil {
+		kernel.NewProc("GlobalFree").Call(uintptr(unsafe.Pointer(value)))
+	}
+}
+
+func windowsUTF16String(value *uint16) string {
+	if value == nil {
+		return ""
+	}
+	length, _, _ := kernel.NewProc("lstrlenW").Call(uintptr(unsafe.Pointer(value)))
+	if length > 32768 {
+		return ""
+	}
+	return syscall.UTF16ToString(unsafe.Slice(value, int(length)))
+}
+
+func proxyFromWinHTTPInfo(info *winHTTPProxyInfo, address string, automatic bool) (*url.URL, bool, error) {
+	defer freeWindowsProxyString(info.Proxy)
+	defer freeWindowsProxyString(info.ProxyBypass)
+	if info.AccessType != 3 || info.Proxy == nil { // WINHTTP_ACCESS_TYPE_NAMED_PROXY
+		// PAC/WPAD can explicitly return DIRECT. The unconfigured machine
+		// default also reports NO_PROXY and should permit legacy discovery.
+		return nil, automatic && info.AccessType == 1, nil
+	}
+	return windowsProxyRule(address, windowsUTF16String(info.Proxy), windowsUTF16String(info.ProxyBypass), automatic)
+}
+
+func automaticWindowsProxy(address string, config *winHTTPCurrentUserProxy) (*url.URL, bool, error) {
+	flags := uint32(0)
+	options := winHTTPAutoProxyOptions{AutoLogonIfChallenged: 1}
+	if config.AutoDetect != 0 {
+		flags |= 1                      // WINHTTP_AUTOPROXY_AUTO_DETECT
+		options.AutoDetectFlags = 1 | 2 // DHCP and DNS A record discovery
+	}
+	if config.AutoConfigURL != nil {
+		flags |= 2 // WINHTTP_AUTOPROXY_CONFIG_URL
+		options.AutoConfigURL = config.AutoConfigURL
+	}
+	if flags == 0 {
+		return nil, false, nil
+	}
+	options.Flags = flags
+	session, _, openErr := winhttp.NewProc("WinHttpOpen").Call(uintptr(unsafe.Pointer(wide("TokenX"))), 1, 0, 0, 0)
+	if session == 0 {
+		return nil, true, openErr
+	}
+	defer winhttp.NewProc("WinHttpCloseHandle").Call(session)
+	// Bound PAC/WPAD network work. The surrounding TLS dial has its own
+	// context, while WinHTTP's synchronous PAC API uses these session limits.
+	winhttp.NewProc("WinHttpSetTimeouts").Call(session, 1500, 1500, 1500, 1500)
+	target := "https://" + address + "/"
+	var info winHTTPProxyInfo
+	ok, _, proxyErr := winhttp.NewProc("WinHttpGetProxyForUrl").Call(session, uintptr(unsafe.Pointer(wide(target))), uintptr(unsafe.Pointer(&options)), uintptr(unsafe.Pointer(&info)))
+	if ok == 0 {
+		return nil, true, proxyErr
+	}
+	// WinHTTP already evaluated PAC/WPAD for this exact target. Do not apply a
+	// second local bypass interpretation to its resolved result.
+	return proxyFromWinHTTPInfo(&info, address, true)
+}
+
+func systemProxy(ctx context.Context, address string) (*url.URL, bool, error) {
+	// WinHTTP discovery is synchronous. Keep all its resources in the worker
+	// until Windows returns, even if the initiating request has been cancelled.
+	type result struct {
+		url      *url.URL
+		resolved bool
+		err      error
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	done := make(chan result, 1)
+	go func() {
+		proxy, resolved, err := resolveWindowsProxy(address)
+		done <- result{proxy, resolved, err}
+	}()
+	select {
+	case policy := <-done:
+		return policy.url, policy.resolved, policy.err
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	}
+}
+
+func resolveWindowsProxy(address string) (*url.URL, bool, error) {
+	var current winHTTPCurrentUserProxy
+	ok, _, _ := winhttp.NewProc("WinHttpGetIEProxyConfigForCurrentUser").Call(uintptr(unsafe.Pointer(&current)))
+	if ok != 0 {
+		defer freeWindowsProxyString(current.AutoConfigURL)
+		defer freeWindowsProxyString(current.Proxy)
+		defer freeWindowsProxyString(current.ProxyBypass)
+		if proxy, resolved, err := automaticWindowsProxy(address, &current); err == nil && resolved {
+			return proxy, true, nil
+		}
+		if current.Proxy != nil {
+			proxy, resolved, err := windowsProxyRule(address, windowsUTF16String(current.Proxy), windowsUTF16String(current.ProxyBypass), false)
+			if resolved || err != nil {
+				return proxy, resolved, err
+			}
+		}
+	}
+
+	var defaults winHTTPProxyInfo
+	ok, _, defaultErr := winhttp.NewProc("WinHttpGetDefaultProxyConfiguration").Call(uintptr(unsafe.Pointer(&defaults)))
+	if ok != 0 {
+		proxy, resolved, err := proxyFromWinHTTPInfo(&defaults, address, false)
+		if resolved || err != nil {
+			return proxy, resolved, err
+		}
+	}
+	if fallback, resolved, err := legacyWindowsProxy(address); err != nil || resolved {
+		return fallback, resolved, err
+	}
+	if ok == 0 && defaultErr != nil && defaultErr != syscall.Errno(0) {
+		return nil, false, defaultErr
+	}
+	return nil, false, nil
+}
+
+func legacyWindowsProxy(address string) (*url.URL, bool, error) {
 	path := `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
 	data, _, err := registryRead(path, "ProxyEnable")
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if len(data) < 4 || binary.LittleEndian.Uint32(data) != 1 {
-		return nil, nil
+		return nil, false, nil
 	}
 	value, err := registryString(path, "ProxyServer")
 	if err != nil || value == nil || *value == "" {
-		return nil, err
+		return nil, false, err
 	}
-	server := *value
-	scheme := "http"
-	if strings.Contains(server, "=") {
-		parts := map[string]string{}
-		for _, part := range strings.Split(server, ";") {
-			key, value, ok := strings.Cut(part, "=")
-			if ok {
-				parts[strings.TrimSpace(key)] = strings.TrimSpace(value)
-			}
-		}
-		server = parts["https"]
-		if server == "" {
-			server = parts["http"]
-		}
-		if server == "" {
-			server = parts["socks"]
-			scheme = "socks5"
-		}
+	override, err := registryString(path, "ProxyOverride")
+	if err != nil {
+		return nil, false, err
 	}
-	if server == "" {
-		return nil, nil
+	bypass := ""
+	if override != nil {
+		bypass = *override
 	}
-	return url.Parse(scheme + "://" + server)
+	return windowsProxyRule(address, *value, bypass, false)
 }
 func hideCommand(cmd *exec.Cmd)                       { cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true} }
 func readUserEnvironment(key string) (*string, error) { return registryString("Environment", key) }

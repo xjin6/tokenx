@@ -87,7 +87,9 @@ func readTokenXClaudeJournal(path string) (*tokenXClaudeCLIJournal, error) {
 		return nil, errors.New("Invalid Claude Code settings journal")
 	}
 	var state tokenXClaudeCLIJournal
-	if json.Unmarshal(source, &state) != nil || !filepath.IsAbs(state.SettingsFile) || filepath.Base(state.SettingsFile) != "settings.json" || len(state.Expected) != 2 {
+	decoder := json.NewDecoder(bytes.NewReader(source))
+	decoder.UseNumber()
+	if decoder.Decode(&state) != nil || !filepath.IsAbs(state.SettingsFile) || filepath.Base(state.SettingsFile) != "settings.json" || len(state.Expected) != 2 {
 		return nil, errors.New("Invalid Claude Code settings journal")
 	}
 	if _, err = tokenXClaudeOrigin(str(state.Expected["ANTHROPIC_BASE_URL"]), str(state.Expected["ANTHROPIC_AUTH_TOKEN"])); err != nil {

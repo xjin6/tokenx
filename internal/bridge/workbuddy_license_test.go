@@ -68,6 +68,8 @@ func TestLicensedWorkBuddySharesLedgerAndHonorsIndependentGrant(t *testing.T) {
 		"services": object{"codex": false, "claude": false, "grok": false, "antigravity": false, "workbuddy": true}})
 	record := obj(arr(issued["codes"])[0])
 	home := t.TempDir()
+	t.Setenv("WORKBUDDY_CONFIG_DIR", "")
+	t.Setenv("CODEBUDDY_CONFIG_DIR", "")
 	client, err := license.New(license.Options{ServiceURL: fixture.URL, HTTPClient: http.DefaultClient, Device: &bridgeTestDevice{}, Home: home})
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +134,7 @@ func TestLicensedWorkBuddySharesLedgerAndHonorsIndependentGrant(t *testing.T) {
 		}
 		return response(200, object{"model": "gemini-4-neon", "usage": usage, "choices": []any{object{"index": 0, "message": object{"role": "assistant", "content": "fixture answer"}, "finish_reason": "stop"}}}), nil
 	})
-	app, err := New(Options{Home: home, CodexHome: filepath.Join(home, ".codex"), WorkBuddyHome: filepath.Join(home, ".workbuddy-ai"), License: client, Client: &http.Client{Transport: transport}})
+	app, err := New(Options{Home: home, CodexHome: filepath.Join(home, ".codex"), License: client, Client: &http.Client{Transport: transport}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +158,20 @@ func TestLicensedWorkBuddySharesLedgerAndHonorsIndependentGrant(t *testing.T) {
 	if err = writeAtomic(app.workbuddyConfigPath(), personal); err != nil {
 		t.Fatal(err)
 	}
+	domesticPath := filepath.Join(home, ".workbuddy", "models.json")
+	domestic := []byte(`[{"id":"domestic-personal","vendor":"personal"}]`)
+	if err = writeAtomic(domesticPath, domestic); err != nil {
+		t.Fatal(err)
+	}
+	stale := context.WithValue(ctx, licensedIdentityContext{}, requestLicenseScope{client.Generation(), "different-source"})
+	if err := app.updateWorkBuddyConfig(stale, []object{workbuddyTestEntry("gpt-6-astra", app.workbuddyGatewayURL(), "local")}); err == nil {
+		t.Fatal("a stale source was allowed to inject WorkBuddy models")
+	}
+	for file, want := range map[string][]byte{app.workbuddyConfigPath(): personal, domesticPath: domestic} {
+		if data, err := os.ReadFile(file); err != nil || !bytes.Equal(data, want) {
+			t.Fatalf("stale source changed %s: %v", filepath.Base(filepath.Dir(file)), err)
+		}
+	}
 	settingsPath := filepath.Join(app.workbuddyDataDir(), "settings.json")
 	settings := []byte(`{"authentication":"personal-session","remoteHost":"personal-remote"}`)
 	if err = writeAtomic(settingsPath, settings); err != nil {
@@ -163,6 +179,9 @@ func TestLicensedWorkBuddySharesLedgerAndHonorsIndependentGrant(t *testing.T) {
 	}
 	if err = app.injectWorkBuddy(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if journal, err := readWorkBuddyJournal(app.workbuddyJournalPath()); err != nil || journal == nil || journal.Version != 3 || len(journal.Targets) != 2 || len(journal.Routes) != 2 {
+		t.Fatal("licensed overlay did not cover both editions and both models", err)
 	}
 	status := app.licenseStatus()
 	if status["workbuddyEnabled"] != true || status["workbuddyEffectiveActive"] != true {
@@ -287,5 +306,9 @@ func TestLicensedWorkBuddySharesLedgerAndHonorsIndependentGrant(t *testing.T) {
 	}
 	if data, err = os.ReadFile(settingsPath); err != nil || !bytes.Equal(data, settings) {
 		t.Fatal("personal auth/remote settings changed", err)
+	}
+	domesticAfter := arr(readWorkBuddyTestValue(t, domesticPath))
+	if len(domesticAfter) != 1 || workbuddyModelID(domesticAfter[0]) != "domestic-personal" {
+		t.Fatal("domestic WorkBuddy overlay was not restored after revocation")
 	}
 }

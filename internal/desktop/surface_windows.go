@@ -19,7 +19,7 @@ func (w *Window) visualBounds(id int) visualRect {
 	return visualRect{}
 }
 func (w *Window) visualTheme() dashboardColors {
-	c := dashboardTheme(w.dark)
+	c := windowsSolidTheme(w.dark)
 	if !w.highContrast {
 		return c
 	}
@@ -42,6 +42,36 @@ func (w *Window) visualTheme() dashboardColors {
 	c.OnShadow, c.DotShadow = visualColor{}, visualColor{}
 	return c
 }
+func windowsSolidTheme(dark bool) dashboardColors {
+	c := dashboardTheme(dark)
+	if !dark {
+		// The translucent reference surface lifted the light danger colour.
+		// Use the opaque Windows equivalent so row errors retain 4.5:1 contrast.
+		c.Danger = 0xb91c1c
+	}
+	// v3.1.1 painted these translucent layers over its already card-composited
+	// shell. Windows no longer uses blur or transparency, so preserve the same
+	// optical hierarchy by resolving each layer to its final opaque colour.
+	base := visualMix(c.Base, c.Card.RGB, c.Card.A)
+	panel := visualMix(base, c.Panel.RGB, c.Panel.A)
+	tile := visualMix(panel, c.Tile.RGB, c.Tile.A)
+	// Pin the one-level alpha/rounding differences to the reviewed Cocoa
+	// optical fills, which reproduce the v3.1.1 screenshots on both themes.
+	if dark {
+		panel, tile = 0x1f242b, 0x2f343d
+	} else {
+		panel, tile = 0xf5fdf7, 0xfefffe
+	}
+	c.Base = base
+	c.Card = visualColor{base, 1}
+	c.Panel = visualColor{panel, 1}
+	c.Button = visualColor{visualMix(base, c.Button.RGB, c.Button.A), 1}
+	c.ButtonHover = visualColor{visualMix(base, c.ButtonHover.RGB, c.ButtonHover.A), 1}
+	c.Code = visualColor{visualMix(base, c.Code.RGB, c.Code.A), 1}
+	c.Tile = visualColor{tile, 1}
+	return c
+}
+
 func (w *Window) hoverAmount(id int) float64 {
 	for _, c := range w.controls {
 		if c.id == id {
@@ -101,26 +131,16 @@ func (w *Window) rebuildSurface() {
 	if w.surface != nil {
 		return
 	}
-	if w.backdrop == nil || w.backdropDark != w.dark {
-		index := 0
-		if w.dark {
-			index = 1
-		}
-		if w.backgrounds[index] == nil {
-			w.backgrounds[index] = dashboardBackground(w.dark)
-		}
-		w.backdrop = w.backgrounds[index]
-		w.backdropDark = w.dark
-	}
 	scale := float64(w.dpi) / 96
 	img := image.NewNRGBA(image.Rect(0, 0, 400*w.dpi/96, dashboardHeight*w.dpi/96))
 	theme := w.visualTheme()
+	background := theme.Base
+	if w.highContrast {
+		background = w.palette.background
+	}
+	bg := visualNRGBA(background, 1)
 	for y := 0; y < img.Bounds().Dy(); y++ {
 		for x := 0; x < img.Bounds().Dx(); x++ {
-			bg := w.backdrop.NRGBAAt(min(399, int(float64(x)/scale)), min(dashboardHeight-1, int(float64(y)/scale)))
-			if w.highContrast {
-				bg = visualNRGBA(w.palette.background, 1)
-			}
 			img.SetNRGBA(x, y, bg)
 		}
 	}
@@ -145,16 +165,16 @@ func (w *Window) rebuildSurface() {
 	offset := float64(w.pageOffset())
 	switch w.view {
 	case "connected":
-		round(visualRect{40, 122 + offset, 320, 390}, 12, theme.Panel, theme.PanelBorder)
-		round(visualRect{57, 372 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
-		round(visualRect{57, 466 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
+		round(visualRect{40, 73 + offset, 320, 390}, 12, theme.Panel, theme.PanelBorder)
+		round(visualRect{57, 323 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
+		round(visualRect{57, 417 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
 		button(idDisconnect)
 		for i, name := range []string{"codex", "claude", "grok", "antigravity", "workbuddy"} {
 			id := []int{idCodex, idClaude, idGrok, idAntigravity, idWorkBuddy}[i]
 			openID := []int{idOpenCodex, idOpenClaude, idOpenGrok, idOpenAntigravity, idOpenWorkBuddy}[i]
 			icon := w.visualBounds(openID)
 			hover := w.hoverAmount(openID)
-			if proc("IsWindowEnabled", w.control(openID)) == 0 || !serviceSelected(w.status, name) {
+			if proc("IsWindowEnabled", w.control(openID)) == 0 || !serviceActive(w.status, name) {
 				hover = 0
 			}
 			edge := visualColor{visualMix(theme.TileBorder.RGB, theme.HoverBorder.RGB, hover), theme.TileBorder.A + (theme.HoverBorder.A-theme.TileBorder.A)*hover}
@@ -193,10 +213,10 @@ func (w *Window) rebuildSurface() {
 			})
 		}
 		if _, _, ok := w.usage(); ok {
-			round(visualRect{57, 437 + offset, 286, 5}, 3, visualColor{theme.Toggle, 1}, visualColor{})
+			round(visualRect{57, 388 + offset, 286, 5}, 3, visualColor{theme.Toggle, 1}, visualColor{})
 			width := w.usageFill() * 286
 			if width > 0 {
-				fill := visualRect{57, 437 + offset, width, 5}
+				fill := visualRect{57, 388 + offset, width, 5}
 				first, last := theme.Accent, theme.Secondary
 				if !anyServiceActive(w.status) {
 					first, last = 0x6e7681, theme.Muted
@@ -207,7 +227,7 @@ func (w *Window) rebuildSurface() {
 			}
 		}
 	case "idle", "token":
-		input := visualRect{60, 310.5 - float64(w.tokenErrorShift), 280, 39}
+		input := visualRect{60, 261.5 - float64(w.tokenErrorShift), 280, 39}
 		border := theme.CodeBorder
 		if proc("GetFocus") == w.control(idToken) {
 			border = theme.HoverBorder
@@ -221,7 +241,7 @@ func (w *Window) rebuildSurface() {
 		round(input, 10, theme.Code, border)
 		button(idLogin)
 		if w.tokenErrorHeight > 0 {
-			top := 359.5 - float64(w.tokenErrorShift)
+			top := 310.5 - float64(w.tokenErrorShift)
 			round(visualRect{60, top, 280, float64(w.tokenErrorHeight)}, 9, visualColor{theme.Danger, .08}, visualColor{theme.Danger, .3})
 			visualPaint(img, scale, visualRect{72, top + 11, 13, 13}, func(x, y float64) color.NRGBA {
 				cx, cy := 78.5, top+17.5
@@ -241,7 +261,7 @@ func (w *Window) rebuildSurface() {
 			round(w.visualBounds(id), 8, theme.Button, theme.PanelBorder)
 		}
 	}
-	if proc("SendMessageW", w.Handle, 0x129, 0, 0)&1 == 0 {
+	if w.keyboardFocus && proc("SendMessageW", w.Handle, 0x129, 0, 0)&1 == 0 {
 		for _, id := range []int{idCodex, idClaude, idGrok, idAntigravity, idWorkBuddy, idOpenCodex, idOpenClaude, idOpenGrok, idOpenAntigravity, idOpenWorkBuddy} {
 			if proc("GetFocus") != w.control(id) || proc("IsWindowEnabled", w.control(id)) == 0 {
 				continue
@@ -271,7 +291,7 @@ func (w *Window) toggleAmount(index int, on bool) float64 {
 	progress := dashboardEase(time.Since(transition.at).Seconds() / .3)
 	return transition.from + (target-transition.from)*progress
 }
-func (p painter) backdrop(x, y, width, height int) {
+func (p painter) backgroundSurface(x, y, width, height int) {
 	p.w.rebuildSurface()
 	startX, startY := x*p.w.dpi/96, y*p.w.dpi/96
 	pixelW, pixelH := width*p.w.dpi/96, height*p.w.dpi/96
@@ -319,15 +339,21 @@ func (w *Window) visualMoving() bool {
 func (w *Window) paintDynamicSurface(img *image.NRGBA, scale float64, theme dashboardColors, usage bool) {
 	pageOffset := float64(w.pageOffset())
 	if w.view == "connected" {
-		for i, name := range []string{"codex", "claude", "grok", "antigravity", "workbuddy"} {
+		for i := range dashboardBridges {
 			dot := visualRect{101, dashboardPanelTop(i, usage) + pageOffset + 25.5, 6, 6}
 			alpha := w.pageOpacity()
 			rgb := theme.DotGray
-			if serviceActive(w.status, name) {
+			_, kind := w.bridgeRowState(i)
+			if kind == "error" {
+				rgb = theme.Danger
+			} else if kind == "active" || kind == "opening" {
 				if !w.highContrast {
 					alpha *= dashboardPulse(w.phase)
 				}
 				rgb = theme.Dot
+				if kind == "opening" {
+					rgb = theme.Accent
+				}
 				shadow := theme.DotShadow
 				shadow.A *= alpha
 				visualShadow(img, scale, dot, 4, 8, 0, shadow)
@@ -353,20 +379,4 @@ func (w *Window) paintDynamicSurface(img *image.NRGBA, scale float64, theme dash
 		})
 	}
 
-	if !w.highContrast && w.view != "settings" && w.view != "quitting" {
-		host, canvas := dashboardFooter(w.view, usage)
-		on := anyServiceActive(w.status)
-		opacity := .9
-		if !on {
-			opacity = .32
-		}
-		for _, dot := range dashboardDither(w.dark, !on, w.phase) {
-			r := visualRect{canvas.X + float64(dot.X), canvas.Y + float64(dot.Y), 3, 3}
-			visualPaint(img, scale, r, func(x, y float64) color.NRGBA { return visualNRGBA(dot.RGB, dot.Alpha*opacity) })
-		}
-		visualPaint(img, scale, host, func(x, y float64) color.NRGBA {
-			v := dashboardFeather(theme, host, x, y)
-			return visualNRGBA(v.RGB, v.A)
-		})
-	}
 }

@@ -9,7 +9,7 @@ struct NativeColors {
 
     static var dark: Bool { NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
     static func rgba(_ value: UInt32, _ alpha: CGFloat) -> NSColor { rgb(value).withAlphaComponent(alpha) }
-    var card: NSColor { Self.dark ? Self.rgba(0x161b22,0.85) : Self.rgba(0xffffff,0.9) }
+    var card: NSColor { background }
     var buttonBorder: NSColor { Self.dark ? Self.rgba(0x30363d,0.8) : Self.rgba(0x2e8b57,0.25) }
     var hoverBorder: NSColor { Self.dark ? Self.rgba(0x58a6ff,0.3) : Self.rgba(0x22c55e,0.5) }
     var codeBorder: NSColor { Self.dark ? Self.rgba(0x30363d,0.6) : Self.rgba(0x2e8b57,0.15) }
@@ -32,8 +32,8 @@ struct NativeColors {
     static var current: NativeColors {
         let dark = Self.dark
         let c: [NSColor] = dark
-            ? [rgb(0x0a0c10),rgb(0xe6edf3),rgb(0x8b949e),rgba(0x21262d,0.85),rgba(0x30363d,0.5),rgba(0x21262d,0.8),rgba(0x30363d,0.8),rgba(0x0d1117,0.8),rgb(0x58a6ff),rgb(0xa371f7),rgb(0xf85149),rgb(0x21262d),rgb(0x1f6feb),rgba(0x3c424a,0.55),rgba(0x58a6ff,0.1)]
-            : [rgb(0xf0f4f0),rgb(0x1a2e1a),rgb(0x5a6e5a),rgba(0xf0fdf4,0.6),rgba(0x2e8b57,0.12),rgba(0xffffff,0.9),rgba(0xf0fdf4,0.9),rgba(0xf0fdf4,0.8),rgb(0x15803d),rgb(0x0891b2),rgb(0xdc2626),rgb(0xd1d5db),rgb(0x238636),rgba(0xffffff,0.9),rgba(0x22c55e,0.1)]
+            ? [rgb(0x14191f),rgb(0xe6edf3),rgb(0x8b949e),rgb(0x1f242b),rgba(0x30363d,0.5),rgb(0x1e232a),rgb(0x2a3037),rgb(0x0e1319),rgb(0x58a6ff),rgb(0xa371f7),rgb(0xf85149),rgb(0x21262d),rgb(0x1f6feb),rgb(0x2f343d),rgba(0x58a6ff,0.1)]
+            : [rgb(0xfefefe),rgb(0x1a2e1a),rgb(0x5a6e5a),rgb(0xf5fdf7),rgba(0x2e8b57,0.12),rgb(0xffffff),rgb(0xf1fdf5),rgb(0xf3fdf6),rgb(0x15803d),rgb(0x0891b2),rgb(0xb91c1c),rgb(0xd1d5db),rgb(0x238636),rgb(0xffffff),rgba(0x22c55e,0.1)]
         let high = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         return NativeColors(background: c[0], text: c[1], muted: high ? c[1] : c[2], panel: c[3],
                             border: high ? c[1] : c[4], button: c[5], hover: c[6], input: c[7],
@@ -41,43 +41,6 @@ struct NativeColors {
                             on: c[12], tile: c[13], badge: c[14],
                             connected: high ? c[1] : rgb(dark ? 0x3fb950 : 0x15803d),
                             disconnected: high ? c[1] : rgb(dark ? 0x9ca3af : 0x6b7280))
-    }
-}
-
-// CSS radial backgrounds and backdrop-filter are evaluated once per theme.
-// The runtime image is generated from the original CSS constants, not a screenshot.
-enum NativeBackground {
-    static var cache: [Bool:NSImage] = [:]
-    static func image(dark: Bool) -> NSImage {
-        if let image=cache[dark] {return image}
-        let w=400,h=668
-        let base: UInt32=dark ? 0x0a0c10 : 0xf0f4f0
-        let layers: [(Double,Double,Double,Double,UInt32)] = dark
-          ? [(0.5,0.8,0.5,0.12,0x8867ff),(0.8,0.2,0.5,0.12,0x3fb950),(0.2,0.5,0.6,0.15,0x58a6ff)]
-          : [(0.5,0.8,0.5,0.06,0x4ade80),(0.8,0.2,0.5,0.08,0x10b981),(0.2,0.5,0.6,0.10,0x22c55e)]
-        func channels(_ rgb: UInt32)->SIMD3<Double> {SIMD3(Double((rgb>>16)&255),Double((rgb>>8)&255),Double(rgb&255))}
-        var raw=[SIMD3<Double>](repeating:.zero,count:w*h)
-        for y in 0..<h {for x in 0..<w {
-            var color=channels(base)
-            for (cx,cy,stop,opacity,rgb) in layers {
-                let rx=max(cx,1-cx)*Double(w)*sqrt(2),ry=max(cy,1-cy)*Double(h)*sqrt(2)
-                let distance=hypot((Double(x)+0.5-cx*Double(w))/rx,(Double(y)+0.5-cy*Double(h))/ry)
-                let alpha=opacity*max(0,1-distance/stop)
-                color=color*(1-alpha)+channels(rgb)*alpha
-            }
-            raw[y*w+x]=color
-        }}
-        var kernel=(-60...60).map {exp(-Double($0*$0)/800)}
-        let sum=kernel.reduce(0,+);kernel=kernel.map{$0/sum}
-        var horizontal=[SIMD3<Double>](repeating:.zero,count:w*h)
-        for y in 0..<h {for x in 0..<w {var color=SIMD3<Double>.zero;for k in 0..<121 {color += raw[y*w+max(0,min(w-1,x+k-60))]*kernel[k]};horizontal[y*w+x]=color}}
-        let bitmap=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:w,pixelsHigh:h,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:w*4,bitsPerPixel:32)!
-        let pixels=bitmap.bitmapData!,card=channels(dark ? 0x161b22 : 0xffffff),alpha=dark ? 0.85 : 0.9
-        for y in 0..<h {for x in 0..<w {var color=SIMD3<Double>.zero;for k in 0..<121 {color += horizontal[max(0,min(h-1,y+k-60))*w+x]*kernel[k]};color=color*(1-alpha)+card*alpha
-            for c in 0..<3 {pixels[(y*w+x)*4+c]=UInt8(max(0,min(255,color[c].rounded())))};pixels[(y*w+x)*4+3]=255
-        }}
-        bitmap.setProperty(.colorSyncProfileData,withValue:NSColorSpace.sRGB.iccProfileData!)
-        let image=NSImage(size:NSSize(width:w,height:h));image.addRepresentation(bitmap);cache[dark]=image;return image
     }
 }
 
@@ -255,12 +218,12 @@ final class DecorationView: NSView {
         guard let owner else{return}
         let c=NativeColors.current
         if kind=="connected" {
-            rounded(NSRect(x:40,y:122,width:320,height:390),radius:12,fill:c.panel,border:c.border)
-            c.border.setFill();NSRect(x:57,y:372,width:286,height:1).fill();NSRect(x:57,y:466,width:286,height:1).fill()
+            rounded(NSRect(x:40,y:73,width:320,height:390),radius:12,fill:c.panel,border:c.border)
+            c.border.setFill();NSRect(x:57,y:323,width:286,height:1).fill();NSRect(x:57,y:417,width:286,height:1).fill()
             if let (used, total) = owner.usageValues {
-                rounded(NSRect(x:57,y:437,width:286,height:5),radius:3,fill:c.track,border:c.track)
+                rounded(NSRect(x:57,y:388,width:286,height:5),radius:3,fill:c.track,border:c.track)
                 if used > 0 {
-                    let track = NSBezierPath(roundedRect: NSRect(x:57,y:437,width:max(1,min(1,used/total)*286),height:5),
+                    let track = NSBezierPath(roundedRect: NSRect(x:57,y:388,width:max(1,min(1,used/total)*286),height:5),
                                              xRadius: 3, yRadius: 3)
                     NSGradient(starting: owner.anyActive ? c.accent:NativeColors.rgb(0x6e7681), ending: owner.anyActive ? c.secondary:c.muted)!.draw(in: track, angle: 0)
                 }
@@ -269,7 +232,7 @@ final class DecorationView: NSView {
             rounded(NSRect(x:32,y:230,width:336,height:168),radius:12,fill:c.input,border:c.codeBorder)
             withShadow(.clear,blur:0) {
                 let circle=NSBezierPath(ovalIn:NSRect(x:33,y:426,width:12,height:12));circle.lineWidth=2;c.spinnerBorder.setStroke();circle.stroke()
-                let start:CGFloat = -135+CGFloat(owner.dither.phase/0.7*360)
+                let start:CGFloat = -135+CGFloat(owner.ticker.phase/0.7*360)
                 let arc=NSBezierPath();arc.appendArc(withCenter:NSPoint(x:39,y:432),radius:6,startAngle:start,endAngle:start+90);arc.lineWidth=2;c.accent.setStroke();arc.stroke()
             }
         }
@@ -278,20 +241,21 @@ final class DecorationView: NSView {
 
 final class FlippedView: NSView {
     weak var owner: AppDelegate?
+    override var isOpaque: Bool {true}
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
         let c = NativeColors.current
-        NativeBackground.image(dark:NativeColors.dark).draw(in:bounds,from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:nil)
+        c.background.setFill();bounds.fill()
         guard let owner else { return }
         owner.drawArtwork("tokenx-wordmark",in:NSRect(x:32,y:20,width:148,height:44))
         switch owner.currentView {
         case "connected", "device": break
         case "token", "idle":
             let focus = (owner.controls["token"] as? NSTextField)?.currentEditor() != nil
-            rounded(NSRect(x:60,y:310.5-owner.tokenShift,width:280,height:39),radius:10,fill:c.input,border:owner.tokenInvalid ? c.danger.withAlphaComponent(0.3) : focus ? c.hoverBorder:c.codeBorder)
+            rounded(NSRect(x:60,y:261.5-owner.tokenShift,width:280,height:39),radius:10,fill:c.input,border:owner.tokenInvalid ? c.danger.withAlphaComponent(0.3) : focus ? c.hoverBorder:c.codeBorder)
             if owner.tokenErrorHeight>0 {
-                let y=359.5-owner.tokenShift
-                rounded(NSRect(x:60,y:y,width:280,height:owner.tokenErrorHeight),radius:9,fill:c.danger.withAlphaComponent(NativeColors.dark ? 0.08:0.06),border:c.danger.withAlphaComponent(0.3))
+                let y=owner.tokenErrorFrame.minY
+                rounded(owner.tokenErrorFrame,radius:9,fill:c.danger.withAlphaComponent(NativeColors.dark ? 0.08:0.06),border:c.danger.withAlphaComponent(0.3))
                 let circle=NSBezierPath(ovalIn:NSRect(x:72.6,y:y+11.6,width:11.8,height:11.8));circle.lineWidth=1.2;c.danger.setStroke();circle.stroke()
                 let line=NSBezierPath();line.move(to:NSPoint(x:78.5,y:y+14.7));line.line(to:NSPoint(x:78.5,y:y+18));line.lineWidth=1.2;line.lineCapStyle = .round;line.stroke()
                 c.danger.setFill();NSBezierPath(ovalIn:NSRect(x:77.7,y:y+19.5,width:1.6,height:1.6)).fill()
@@ -304,18 +268,15 @@ final class FlippedView: NSView {
     }
 }
 
-// AppKit draws the same Bayer field as the former web dashboard. A timer only
-// exists while this window is visible, a bridge is enabled and motion is allowed.
-final class DitherView: NSView {
+// Zero-size ticker powers the active status dots without a decorative footer.
+final class StatusTicker: NSView {
     var active = false
     var phase: Double = 0
     var timer: Timer?
-    var padding: CGFloat = 20
     var frozen = false
     var spinner = false
     var frameTick: (()->Void)?
     override var isFlipped: Bool { true }
-    private let bayer = [0,32,8,40,2,34,10,42,48,16,56,24,50,18,58,26,12,44,4,36,14,46,6,38,60,28,52,20,62,30,54,22,3,35,11,43,1,33,9,41,51,19,59,27,49,17,57,25,15,47,7,39,13,45,5,37,63,31,55,23,61,29,53,21]
     func sync() {
         let animate = (active || spinner) && !frozen && !isHidden && window?.isVisible == true && window?.isMiniaturized == false &&
             window?.occlusionState.contains(.visible) == true && !NSApp.isHidden &&
@@ -327,35 +288,9 @@ final class DitherView: NSView {
         } else if !animate { timer?.invalidate(); timer = nil }
         needsDisplay = true
     }
-    override func draw(_ dirtyRect: NSRect) {
-        let c = NativeColors.current
-        let width = bounds.width, height:CGFloat = 64
-        guard width > 0 && height > 0 else { return }
-        let head = (phase * 0.16).truncatingRemainder(dividingBy: 1.9) - 0.45
-        for x in stride(from: 1, to: Int(width), by: 4) {
-            let u = Double(x) / Double(width)
-            let hue=Double(Int(u*47))/47,k=hue<0.5 ? hue*2:(hue-0.5)*2
-            let first=(hue<0.5 ? c.muted:c.accent).usingColorSpace(.sRGB)!,last=(hue<0.5 ? c.accent:c.secondary).usingColorSpace(.sRGB)!
-            let mix=k*k*(3-2*k)
-            func component(_ a:CGFloat,_ b:CGFloat)->CGFloat {((a*(1-mix)+b*mix)*255).rounded()/255}
-            let color=NSColor(srgbRed:component(first.redComponent,last.redComponent),green:component(first.greenComponent,last.greenComponent),blue:component(first.blueComponent,last.blueComponent),alpha:1)
-            let crest = active ? exp(-pow((u-head)*3.4, 2)) * 0.55 : 0
-            for y in stride(from: 1, to: Int(height), by: 4) {
-                let v = Double(y) / Double(height)
-                let density = min(1, (0.10 + u*0.80) * (0.35 + 0.65*v) + crest)
-                guard density > (Double(bayer[((y/4)&7)*8+((x/4)&7)])+0.5)/64 else { continue }
-                let alpha=(Double(Int(density*12))/12*1000).rounded()/1000
-                color.withAlphaComponent(alpha*(active ? 0.9:0.32)).setFill()
-                NSRect(x:CGFloat(x),y:CGFloat(y)+padding,width:3,height:3).fill()
-            }
-        }
-        // CSS ::after is two alpha-over gradients on the complete host, including
-        // its top padding. It also paints between pixels and beneath the field.
-        let vertical=NSGradient(colors:[c.card,c.card.withAlphaComponent(0),c.card.withAlphaComponent(0),c.card],atLocations:[0,0.26,0.74,1],colorSpace:.sRGB)!
-        let horizontal=NSGradient(colors:[c.card,c.card.withAlphaComponent(0),c.card.withAlphaComponent(0),c.card],atLocations:[0,0.10,0.94,1],colorSpace:.sRGB)!
-        horizontal.draw(in:bounds,angle:0)
-        vertical.draw(in:bounds,angle:90)
-    }
+    // This zero-sized view is now only the shared animation ticker for the
+    // active-dot pulse and device spinner. It deliberately paints no pixels.
+    override func draw(_ dirtyRect: NSRect) {}
     deinit { timer?.invalidate() }
 }
 
@@ -384,9 +319,9 @@ final class NativeButton: NSButton {
     var transitionTimer: Timer?
     var keyboardFocus = false
     var failed = false
-    var animateEffects: Bool {owner?.dither.frozen != true && window?.isVisible == true && window?.isMiniaturized == false && !NSApp.isHidden && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion}
+    var animateEffects: Bool {owner?.ticker.frozen != true && window?.isVisible == true && window?.isMiniaturized == false && !NSApp.isHidden && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion}
     var bridgeButton: Bool {["claude","codex","grok","antigravity","workbuddy"].contains(key)}
-    var launchGlow:Bool { !key.hasSuffix("Launch") || owner?.serviceSelected(String(key.dropLast(6))) == true }
+    var launchGlow:Bool { !key.hasSuffix("Launch") || owner?.serviceActive(String(key.dropLast(6))) == true }
     func transitionFrame() {
         let now=CACurrentMediaTime()
         let hoverProgress=min(1,(now-hoverStart)/0.2)
@@ -421,7 +356,14 @@ final class NativeButton: NSButton {
     func stopTransitions() {transitionTimer?.invalidate();transitionTimer=nil;hoverAmount=hover ? 1:0;toggleAmount=toggleAmount == nil ? nil:toggleTarget}
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { isEnabled }
-    override func becomeFirstResponder() -> Bool { if NSApp.currentEvent?.type == .keyDown {keyboardFocus=true};needsDisplay = true;return super.becomeFirstResponder() }
+    func prepareForPointerActivation() {
+        if let controls=owner?.controls.values {
+            for case let button as NativeButton in controls {button.keyboardFocus=false;button.needsDisplay=true}
+        }
+        keyboardFocus=false;needsDisplay=true
+    }
+    func prepareForKeyboardActivation() {keyboardFocus=true;needsDisplay=true}
+    override func becomeFirstResponder() -> Bool { if NSApp.currentEvent?.type == .keyDown {prepareForKeyboardActivation()};needsDisplay = true;return super.becomeFirstResponder() }
     override func resignFirstResponder() -> Bool { needsDisplay = true; return super.resignFirstResponder() }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -454,14 +396,14 @@ final class NativeButton: NSButton {
         if bridgeButton && isEnabled {addCursorRect(NSRect(x:242,y:6,width:44,height:24),cursor:.pointingHand)}
     }
     override func mouseDown(with event:NSEvent) {
-        keyboardFocus=false;needsDisplay=true
+        prepareForPointerActivation()
         if bridgeButton && !NSRect(x:242,y:6,width:44,height:24).contains(convert(event.locationInWindow,from:nil)) {return}
         let presses=["connect","login","disconnect"].contains(key) && isEnabled
         if presses {pressFeedback(true)}
         super.mouseDown(with:event)
         if presses {pressFeedback(false)}
     }
-    override func keyDown(with event:NSEvent) {keyboardFocus=true;needsDisplay=true;super.keyDown(with:event)}
+    override func keyDown(with event:NSEvent) {prepareForKeyboardActivation();super.keyDown(with:event)}
     func pressFeedback(_ pressed:Bool) {
         wantsLayer=true
         let scale:CGFloat=pressed ? 0.97:1
@@ -480,14 +422,18 @@ final class NativeButton: NSButton {
             let allowed=owner?.serviceAllowed(key) == true,active=owner?.serviceActive(key) == true
             nativeText(title,in:NSRect(x:44,y:2,width:180,height:17),font:.systemFont(ofSize:13,weight:.medium),color:allowed ? fg:c.muted)
             let on = state == .on
-            let time=owner?.dither.frozen == true ? owner?.dither.phase ?? 0:CACurrentMediaTime()-pulseStarted
-            NSGraphicsContext.saveGraphicsState();NSGraphicsContext.current?.cgContext.setAlpha(active ? cssPulse(time):1)
+            let rowError=owner?.providerStatusIsError(key) == true
+            let opening=owner?.providerLaunchStatus[key] == .opening
+            let tint=rowError ? c.danger : opening ? c.accent:c.muted
+            let pulse=(active || opening) && !rowError
+            let time=owner?.ticker.frozen == true ? owner?.ticker.phase ?? 0:CACurrentMediaTime()-pulseStarted
+            NSGraphicsContext.saveGraphicsState();NSGraphicsContext.current?.cgContext.setAlpha(pulse ? cssPulse(time):1)
             NSGraphicsContext.current?.cgContext.beginTransparencyLayer(auxiliaryInfo:nil)
-            withShadow(active ? c.dotShadow:.clear,blur:8) {let dot=NSBezierPath(ovalIn:NSRect(x:44,y:25.5,width:6,height:6));(active ? c.dot:c.dotGray).setFill();dot.fill()}
+            withShadow(pulse ? c.dotShadow:.clear,blur:8) {let dot=NSBezierPath(ovalIn:NSRect(x:44,y:25.5,width:6,height:6));(rowError ? c.danger : opening ? c.accent : active ? c.dot:c.dotGray).setFill();dot.fill()}
             NSGraphicsContext.current?.cgContext.endTransparencyLayer()
             NSGraphicsContext.restoreGraphicsState()
-            nativeText(owner?.serviceState(key) ?? "Paused", in: NSRect(x:55,y:21,width:180,height:15),
-                       font: .systemFont(ofSize: 11), color: c.muted)
+            nativeText(owner?.providerStatusText(key) ?? "Paused", in: NSRect(x:55,y:21,width:180,height:15),
+                       font: .systemFont(ofSize: 11), color: tint)
             NSGraphicsContext.saveGraphicsState();NSGraphicsContext.current?.cgContext.setAlpha(allowed ? 1:0.45)
             NSGraphicsContext.current?.cgContext.beginTransparencyLayer(auxiliaryInfo:nil)
             let progress=toggleAmount ?? (on ? 1:0),track=c.track.blended(withFraction:progress,of:c.on)!,edge=c.toggleBorder.blended(withFraction:progress,of:c.on)!
@@ -582,6 +528,8 @@ final class NativeButton: NSButton {
     deinit {transitionTimer?.invalidate()}
 }
 
+enum ProviderLaunchStatus: Equatable {case opening, failed, restartRequired}
+
 enum BridgeStartupState: Equatable {case waiting, ready, failed}
 
 final class FlippedDialog:NSView {override var isFlipped:Bool {true}}
@@ -596,7 +544,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     var statusPlaceholder: NSMenuItem?
     var closeToTray = true
     var desktopTimer: Timer?
-    var dither = DitherView(frame:NSRect(x:32,y:572,width:336,height:80))
+    var ticker = StatusTicker(frame:.zero)
     var dialogKind:String?
     var dialog:NSPanel?
     var dialogContent:NSView?
@@ -633,7 +581,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     var terminating = false
     var startupHandled = false
     var notice = ""
-    var noticeRevision = UUID()
+    var providerLaunchStatus: [String: ProviderLaunchStatus] = [:]
+    var providerLaunchRevision: [String: UUID] = [:]
+    var providerToggleError: [String: String] = [:]
+    var providerAccessibilityState: [String: String] = [:]
+
     var copied = false
     var copiedReset: Timer?
     var artwork: [String: NSImage] = [:]
@@ -709,10 +661,94 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         // numeric bundle keys describe the same release; TokenXVersion also
         // identifies prereleases such as 3.0.0-beta.3.
         var options: [NSApplication.AboutPanelOptionKey: Any] = [.applicationVersion: version, .version: ""]
+        let project = "https://github.com/xjin6/tokenx"
+        var details = ["Native local AI bridge", "Developer: xjin6", "Project: " + project]
+        if let date = bundleInfo["TokenXBuildDate"] as? String ?? status["releaseDate"] as? String, !date.isEmpty { details.append("Released " + date) }
         if let core = core, !core.isEmpty, core != version {
-            options[.credits] = NSAttributedString(string: "Core " + core)
+            details.append("Core " + core)
         }
+        let credits = NSMutableAttributedString(string: details.joined(separator: "\n"))
+        let projectRange = (credits.string as NSString).range(of: project)
+        if projectRange.location != NSNotFound, let projectURL = URL(string: project) {
+            credits.addAttribute(.link, value: projectURL, range: projectRange)
+        }
+        options[.credits] = credits
         return options
+    }
+
+    func setProviderLaunchStatus(_ key:String,_ value:ProviderLaunchStatus?,clearAfter delay:TimeInterval?=nil) {
+        let revision=UUID();providerLaunchRevision[key]=revision
+        if let value {providerLaunchStatus[key]=value}else{providerLaunchStatus.removeValue(forKey:key)}
+        if value == nil {(controls[key+"Launch"] as? NativeButton)?.failed=false}
+        controls[key]?.needsDisplay=true;controls[key+"Launch"]?.needsDisplay=true
+        updateProviderAccessibility(key,announce:true)
+        guard let delay else{return}
+        DispatchQueue.main.asyncAfter(deadline:.now()+delay) {[weak self] in
+            guard let self,self.providerLaunchRevision[key]==revision else{return}
+            self.providerLaunchStatus.removeValue(forKey:key)
+            (self.controls[key+"Launch"] as? NativeButton)?.failed=false
+            self.controls[key]?.needsDisplay=true;self.controls[key+"Launch"]?.needsDisplay=true
+            self.updateProviderAccessibility(key,announce:true)
+        }
+    }
+    func providerName(_ key:String)->String {
+        ["claude":"Claude","codex":"Codex","grok":"Grok","antigravity":"Antigravity","workbuddy":"WorkBuddy"][key] ?? key
+    }
+    func toggleProvider(_ path:String)->String? {
+        ["/api/toggle-claude":"claude","/api/toggle-codex":"codex","/api/toggle-grok":"grok",
+         "/api/toggle-antigravity":"antigravity","/api/toggle-workbuddy":"workbuddy"][path]
+    }
+    func toggleFailureLabel(_ key:String,_ message:String)->String {
+        let value=message.lowercased()
+        if (value.contains("no verified") && value.contains("workbuddy")) || value.contains("unsupported installation") {return "Unsupported app"}
+        if value.contains("no_workbuddy_models") || value.contains("no available") && value.contains("model") {return "No models"}
+        if value.contains("config") || value.contains("models.json") || value.contains("profile") {return "Config failed"}
+        if value.contains("network") || value.contains("timeout") || value.contains("timed out") || value.contains("connection") || value.contains("eof") {return "Network failed"}
+        return status[key+"Enabled"] as? Bool == true ? "Pause failed":"Enable failed"
+    }
+    func setProviderToggleError(_ key:String,_ value:String?) {
+        if let value {providerToggleError[key]=value}else{providerToggleError.removeValue(forKey:key)}
+        controls[key]?.needsDisplay=true;controls[key+"Launch"]?.needsDisplay=true
+        updateProviderAccessibility(key,announce:true)
+    }
+    func providerStatusText(_ key:String)->String {
+        guard serviceAllowed(key) else{return "Unavailable"}
+        if let value=providerToggleError[key] {return value}
+        switch providerLaunchStatus[key] {
+        case .opening: return "Opening…"
+        case .failed: return "Open failed"
+        case .restartRequired: return "Restart required"
+        case nil:
+            return serviceState(key)
+        }
+    }
+    func providerStatusIsError(_ key:String)->Bool {
+        guard serviceAllowed(key) else{return false}
+        if providerToggleError[key] != nil {return true}
+        return providerLaunchStatus[key] == .failed || providerLaunchStatus[key] == .restartRequired
+    }
+    func postProviderAnnouncement(_ message:String,element:NSView) {
+        NSAccessibility.post(element:element,notification:.announcementRequested,userInfo:[
+            .announcement:message,
+            .priority:NSAccessibilityPriorityLevel.high.rawValue
+        ])
+    }
+    func updateProviderAccessibility(_ key:String,announce:Bool) {
+        guard let row=controls[key] as? NativeButton,let launcher=controls[key+"Launch"] as? NativeButton else{return}
+        let name=providerName(key),value=providerStatusText(key),previous=providerAccessibilityState[key]
+        providerAccessibilityState[key]=value
+        row.setAccessibilityLabel(name)
+        row.setAccessibilityValue(value)
+        row.setAccessibilityHelp("Toggle \(name). Current status: \(value).")
+        row.setAccessibilityRoleDescription("\(name) platform switch")
+        launcher.setAccessibilityLabel("Open \(name)")
+        launcher.setAccessibilityValue(value)
+        launcher.setAccessibilityHelp("Open \(name). Current status: \(value).")
+        launcher.setAccessibilityRoleDescription("\(name) launcher")
+        guard previous != value else{return}
+        NSAccessibility.post(element:row,notification:.valueChanged)
+        NSAccessibility.post(element:launcher,notification:.valueChanged)
+        if announce {postProviderAnnouncement("\(name): \(value)",element:row)}
     }
 
     @objc func showAbout() {
@@ -844,7 +880,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         button.toolTip = title
         if ["connect", "login", "disconnect"].contains(key) {
             let actionTitle = key == "disconnect" ? "Disconnect" :
-                key == "login" ? "Connect with access token" : "Connect with GitHub"
+                key == "login" ? "Connect with activation code" : "Connect"
             button.toolTip = actionTitle
             button.setAccessibilityHelp(actionTitle)
         }
@@ -890,29 +926,29 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             }
             artwork[name] = image
         }
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 668),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 550),
                           styleMask: [.titled, .closable, .miniaturizable],
                           backing: .buffered, defer: false)
         window.title = "TokenX"
+        window.isOpaque=true
+        window.backgroundColor=NativeColors.current.background
         window.delegate = self
         window.isReleasedWhenClosed = false
-        let content = FlippedView(frame: NSRect(x: 0, y: 0, width: 400, height: 668))
+        let content = FlippedView(frame: NSRect(x: 0, y: 0, width: 400, height: 550))
         content.owner = self
         window.contentView = content
         for kind in ["connected"] {
             let decoration=DecorationView();decoration.owner=self;decoration.kind=kind
-            add(decoration,key:kind+"Decoration",group:kind,y:0,height:668,x:0,width:400)
+            add(decoration,key:kind+"Decoration",group:kind,y:0,height:550,x:0,width:400)
         }
         window.center()
         button("Messages",key:"inbox",group:"all",y:29,action:#selector(openInbox),x:309,width:29,height:29)
         button("App updates",key:"update",group:"all",y:29,action:#selector(openUpdates),x:343,width:29,height:29)
-        label("Codex, Claude, Grok, Antigravity & WorkBuddy.\nOne account, shared usage.",key:"subtitle",group:"all",y:72,height:38,size:13)
-        (controls["subtitle"] as? NativeLabel)?.fixedLineHeight=18.85
-        label("Starting TokenX…",key:"startingTitle",group:"starting",y:290,height:20,size:14)
+        label("Starting TokenX…",key:"startingTitle",group:"starting",y:241,height:20,size:14)
         (controls["startingTitle"] as? NativeLabel)?.alignment = .center
-        label("Restoring your saved connection.",key:"startingDetail",group:"starting",y:318,height:18,size:12)
+        label("Restoring your saved connection.",key:"startingDetail",group:"starting",y:269,height:18,size:12)
         (controls["startingDetail"] as? NativeLabel)?.alignment = .center
-        label("Activation code",key:"tokenLabel",group:"idle",y:284.5,height:16,x:60,width:280,size:13)
+        label("Activation code",key:"tokenLabel",group:"idle",y:235.5,height:16,x:60,width:280,size:13)
         (controls["tokenLabel"] as? NativeLabel)?.alignment = .center
         (controls["tokenLabel"] as? NativeLabel)?.font = .systemFont(ofSize:13,weight:.semibold)
         let token = NSSecureTextField()
@@ -923,23 +959,23 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         token.focusRingType = .none
         token.font = NSFont(name:"Menlo-Regular",size:13) ?? .monospacedSystemFont(ofSize:13,weight:.regular)
         token.delegate = self
-        add(token,key:"token",group:"idle",y:321,height:19,x:74,width:252)
-        button("Connect",key:"login",group:"idle",y:524,action:#selector(login),x:60,width:280,height:44)
-        button("Disconnect",key:"disconnect",group:"connected",y:524,action:#selector(disconnect),x:60,width:280,height:44)
+        add(token,key:"token",group:"idle",y:272,height:19,x:74,width:252)
+        button("Connect",key:"login",group:"idle",y:475,action:#selector(login),x:60,width:280,height:44)
+        button("Disconnect",key:"disconnect",group:"connected",y:475,action:#selector(disconnect),x:60,width:280,height:44)
         for (index,name,action,launch) in [(0,"codex",#selector(toggleCodex),#selector(openCodex)),(1,"claude",#selector(toggleClaude),#selector(openClaude)),(2,"grok",#selector(toggleGrok),#selector(openGrok)),(3,"antigravity",#selector(toggleAntigravity),#selector(openAntigravity)),(4,"workbuddy",#selector(toggleWorkBuddy),#selector(openWorkBuddy))] {
-            checkbox(name == "workbuddy" ? "WorkBuddy" : name.capitalized,key:name,group:"connected",y:139+CGFloat(index)*46,height:36,action:action)
+            checkbox(name == "workbuddy" ? "WorkBuddy" : name.capitalized,key:name,group:"connected",y:90+CGFloat(index)*46,height:36,action:action)
             controls[name]?.frame.origin.x=57;controls[name]?.frame.size.width=286
-            button("Open \(name == "workbuddy" ? "WorkBuddy" : name.capitalized)",key:name+"Launch",group:"connected",y:141+CGFloat(index)*46,action:launch,x:57,width:32,height:32)
+            button("Open \(name == "workbuddy" ? "WorkBuddy" : name.capitalized)",key:name+"Launch",group:"connected",y:92+CGFloat(index)*46,action:launch,x:57,width:32,height:32)
         }
-        label("Today’s usage",key:"usageLabel",group:"connected",y:383,height:15,x:57,width:150,size:12)
-        label("Waiting for report",key:"usageSync",group:"connected",y:384,height:12,x:205,width:138,size:9)
+        label("Today’s usage",key:"usageLabel",group:"connected",y:334,height:15,x:57,width:150,size:12)
+        label("Waiting for report",key:"usageSync",group:"connected",y:335,height:12,x:205,width:138,size:9)
         (controls["usageSync"] as? NativeLabel)?.alignment = .right
-        label("—",key:"usageValue",group:"connected",y:404,height:27,x:57,width:286,size:21)
-        label("No report yet",key:"usageRemaining",group:"connected",y:449,height:15,x:57,width:150,size:10)
-        label("",key:"usageReset",group:"connected",y:449,height:15,x:194,width:149,size:10)
+        label("—",key:"usageValue",group:"connected",y:355,height:27,x:57,width:286,size:21)
+        label("No report yet",key:"usageRemaining",group:"connected",y:400,height:15,x:57,width:150,size:10)
+        label("",key:"usageReset",group:"connected",y:400,height:15,x:194,width:149,size:10)
         (controls["usageReset"] as? NativeLabel)?.alignment = .right
-        label("Expires on",key:"expiryLabel",group:"connected",y:482,height:16,x:57,width:70,size:10)
-        label("—",key:"expiry",group:"connected",y:481,height:17,x:131,width:212,size:11)
+        label("Expires on",key:"expiryLabel",group:"connected",y:433,height:16,x:57,width:70,size:10)
+        label("—",key:"expiry",group:"connected",y:432,height:17,x:131,width:212,size:11)
         (controls["expiry"] as? NativeLabel)?.alignment = .right
         label("Settings", key: "settingsTitle", group: "settings", y: 70, height: 32, width: 260, size: 18)
         button("Toggle light/dark mode",key:"theme",group:"settings",y:70,action:#selector(toggleTheme),x:336,width:32,height:32)
@@ -953,9 +989,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         (controls["done"] as? NSButton)?.keyEquivalent = "\u{1b}"
         button("Quit TokenX", key: "quit", group: "settings", y: 418, action: #selector(NSApplication.terminate(_:)), x: 144, width: 112, height: 24)
         (controls["quit"] as? NSButton)?.target = NSApp
-        dither.padding=16
-        window.contentView?.addSubview(dither)
-        dither.frameTick = { [weak self] in
+        window.contentView?.addSubview(ticker)
+        ticker.frameTick = { [weak self] in
             guard let self else{return};for name in ["claude","codex","grok","antigravity","workbuddy","deviceDecoration"] {self.controls[name]?.needsDisplay=true}
         }
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(syncAnimation), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
@@ -963,7 +998,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         window.makeFirstResponder(nil)
-        dither.sync()
+        ticker.sync()
         return true
     }
 
@@ -1078,6 +1113,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                     if self.dialogKind=="inbox" {self.closeDialog()}
                 }
                 self.status = value
+                if !connected {self.clearProviderFeedback()}
                 if firstReady || self.notice == self.lastRefreshFailure {self.notice=""}
                 self.lastStartupFailure=nil;self.lastRefreshFailure=nil
                 if firstReady {self.currentView=connected ? "connected":"idle"}
@@ -1103,7 +1139,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                         self.startupHandled = true
                         if ProcessInfo.processInfo.arguments.contains("--startup"), self.closeToTray {
                             self.window.orderOut(nil)
-                            self.dither.sync()
+                            self.ticker.sync()
                         }
                     }
                 }
@@ -1126,27 +1162,38 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
 
     func action(_ path: String, _ body: [String: Any] = [:]) {
         guard !busy, !terminating,startupState == .ready else { return }
+        let launchProvider=["/api/claude/open":"claude","/api/codex/open":"codex","/api/grok/open":"grok","/api/antigravity/open":"antigravity","/api/workbuddy/open":"workbuddy"][path]
+        if let launchProvider, !canLaunch(launchProvider) {return}
         busy = true
         activePath=path
         if path == "/api/token-login" {tokenInvalid=false}
-        let launchKey=["/api/claude/open":"claudeLaunch","/api/codex/open":"codexLaunch","/api/grok/open":"grokLaunch","/api/antigravity/open":"antigravityLaunch","/api/workbuddy/open":"workbuddyLaunch"][path]
+        let toggleProviderKey=toggleProvider(path)
+        if let provider=launchProvider ?? toggleProviderKey {
+            providerToggleError.removeValue(forKey:provider)
+            if toggleProviderKey != nil {
+                providerLaunchStatus.removeValue(forKey:provider)
+                (controls[provider+"Launch"] as? NativeButton)?.failed=false
+            }
+            controls[provider]?.needsDisplay=true;controls[provider+"Launch"]?.needsDisplay=true
+        }
+        let launchKey=launchProvider.map{$0+"Launch"}
         if let launchKey {(controls[launchKey] as? NativeButton)?.failed=false}
+        if let launchProvider {setProviderLaunchStatus(launchProvider,.opening)}
         stateRevision &+= 1
-        noticeRevision = UUID()
-        let revision = noticeRevision
         actionFocus = window.firstResponder
         if let field = controls.values.first(where: {
             ($0 as? NSTextField)?.currentEditor() === window.firstResponder
         }) { actionFocus = field }
-        notice = "Working..."
-        if let name=["/api/claude/open":"Claude","/api/codex/open":"Codex","/api/grok/open":"Grok","/api/antigravity/open":"Antigravity","/api/workbuddy/open":"WorkBuddy"][path] {notice="Opening \(name)…"}
+        notice = launchProvider == nil && toggleProviderKey == nil ? "Working...":""
         render()
         request(path, body: body) { [weak self] value, error in
             guard let self else { return }
             guard !self.terminating,!self.backendExited,self.startupState == .ready else{return}
             self.busy = false
             self.activePath=nil
-            self.notice = error.map {path=="/api/token-login" ? self.activationError($0):$0} ?? ""
+            self.notice = launchProvider == nil && toggleProviderKey == nil ? (error.map {path=="/api/token-login" ? self.activationError($0):$0} ?? "") : ""
+            if let launchProvider,error != nil {self.setProviderLaunchStatus(launchProvider,.failed,clearAfter:6)}
+            if let toggleProviderKey,let error {self.setProviderToggleError(toggleProviderKey,self.toggleFailureLabel(toggleProviderKey,error))}
             if let launchKey {(self.controls[launchKey] as? NativeButton)?.failed=error != nil}
             if path=="/api/token-login", error != nil {self.tokenInvalid=true;self.actionFocus=self.controls["token"]}
             if let value, error == nil {
@@ -1192,13 +1239,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                     for field in ["codexEnabled", "claudeEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"] {
                         if let enabled = value[field] as? Bool { self.status[field] = enabled }
                     }
+                    if let toggleProviderKey {self.setProviderToggleError(toggleProviderKey,nil)}
                     self.refresh()
                 case "/api/codex/open", "/api/claude/open", "/api/grok/open", "/api/antigravity/open", "/api/workbuddy/open":
-                    self.notice = (["/api/claude/open":"Claude","/api/codex/open":"Codex","/api/grok/open":"Grok","/api/antigravity/open":"Antigravity","/api/workbuddy/open":"WorkBuddy"][path] ?? "App") + (value["state"] as? String == "already_running" ? " is already running." : " opened.")
-                    DispatchQueue.main.asyncAfter(deadline:.now()+6) { [weak self] in
-                        guard let self, self.noticeRevision==revision else{return}; self.notice="";self.render()
-                    }
+                    if let launchProvider {self.setProviderLaunchStatus(launchProvider,nil)}
                 case "/api/disconnect":
+                    self.clearProviderFeedback()
                     self.currentView = "idle"
                     self.actionFocus = self.controls["token"]
                     self.status["connected"] = false
@@ -1209,10 +1255,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                 default: self.refresh()
                 }
                 if value["restartRequired"] as? Bool == true {
-                    self.notice = self.launchMessages["antigravity_restart_required"] ?? "Quit and reopen the TokenX Antigravity profile to refresh its models. Your personal Antigravity window is separate."
-                    DispatchQueue.main.asyncAfter(deadline:.now()+10) { [weak self] in
-                        guard let self, self.noticeRevision==revision else{return}; self.notice="";self.render()
-                    }
+                    if let provider=launchProvider ?? toggleProviderKey {self.setProviderLaunchStatus(provider,.restartRequired,clearAfter:10)}
                 }
             }
             self.render()
@@ -1247,6 +1290,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     }
     var tokenErrorHeight:CGFloat {["token","idle"].contains(currentView) && tokenInvalid && !notice.isEmpty ? 20+textHeight(notice,width:236,line:18):0}
     var tokenShift:CGFloat {tokenErrorHeight>0 ? (tokenErrorHeight+10)/2:0}
+    var tokenErrorFrame:NSRect {NSRect(x:60,y:310.5-tokenShift,width:280,height:tokenErrorHeight)}
 
     func drawArtwork(_ key: String, in rect: NSRect, tint: NSColor? = nil) {
         guard let image = artwork[key] else { return }
@@ -1273,6 +1317,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     func controlTextDidBeginEditing(_ notification: Notification) { window.contentView?.needsDisplay = true }
     func controlTextDidEndEditing(_ notification: Notification) { window.contentView?.needsDisplay = true }
 
+    func clearProviderFeedback() {
+        providerLaunchStatus.removeAll()
+        providerToggleError.removeAll()
+        providerLaunchRevision.removeAll()
+        providerAccessibilityState.removeAll()
+        for case let button as NativeButton in controls.values {button.failed=false}
+    }
+    func canLaunch(_ name:String)->Bool {
+        let field=name=="codex" ? "desktopLaunchSupported":name+"DesktopLaunchSupported"
+        return serviceActive(name) && status[field] as? Bool == true
+    }
     func serviceAllowed(_ name:String)->Bool {
         guard let services=status["services"] as? [String:Any] else{return name=="codex"}
         return services[name] as? Bool == true
@@ -1327,10 +1382,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         let appearance=status["appearance"] as? String ?? "dark"
         NSApp.appearance=appearance == "light" ? NSAppearance(named:.aqua):appearance == "system" ? nil:NSAppearance(named:.darkAqua)
         let colors=NativeColors.current
-        controls["tokenLabel"]?.frame.origin.y=284.5-tokenShift
-        controls["token"]?.frame.origin.y=321-tokenShift
-        controls["login"]?.frame.origin.y=524
-        dither.frame=NSRect(x:32,y:572,width:336,height:80);dither.padding=16
+        window.backgroundColor=colors.background
+        controls["tokenLabel"]?.frame.origin.y=235.5-tokenShift
+        controls["token"]?.frame.origin.y=272-tokenShift
+        controls["login"]?.frame.origin.y=475
         for (group,views) in groups {
             let visible=group=="all" || group==currentView || group=="idle" && currentView=="token"
             for view in views {
@@ -1351,12 +1406,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         for name in ["codex","claude","grok","antigravity","workbuddy"] {
             let toggle=controls[name] as? NativeButton
             toggle?.confirmState(serviceSelected(name),animated:!changedView)
-            toggle?.isEnabled = !busy && serviceAllowed(name)
-            toggle?.setAccessibilityLabel((name == "workbuddy" ? "WorkBuddy" : name.capitalized)+": "+serviceState(name))
+            toggle?.isEnabled = !busy && !terminating && startupState == .ready && serviceAllowed(name)
+            if !serviceAllowed(name) {
+                providerLaunchStatus.removeValue(forKey:name)
+                providerToggleError.removeValue(forKey:name)
+                providerLaunchRevision.removeValue(forKey:name)
+                (controls[name+"Launch"] as? NativeButton)?.failed=false
+            }
+            updateProviderAccessibility(name,announce:!changedView && currentView=="connected")
             let launch=controls[name+"Launch"] as? NativeButton
-            let field=name=="codex" ? "desktopLaunchSupported":name+"DesktopLaunchSupported"
-            launch?.isEnabled = !busy && status["connected"] as? Bool == true && serviceAllowed(name) &&
-              status[field] as? Bool == true && (!["grok","antigravity","workbuddy"].contains(name) || serviceSelected(name))
+            launch?.isEnabled = !busy && !terminating && startupState == .ready && canLaunch(name)
             launch?.alphaValue=serviceAllowed(name) ? (busy && activePath=="/api/\(name)/open" ? 0.65:1):0.49
             if launch?.isEnabled != true || !serviceSelected(name){launch?.setHover(false)}
         }
@@ -1389,13 +1448,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
 
         var message=notice
         if currentView=="connected" {
-            controls["notice"]?.frame=NSRect(x:32,y:72,width:336,height:38)
-            controls["subtitle"]?.isHidden = !message.isEmpty
+            message=""
         }else if ["idle","token"].contains(currentView) {
-            controls["notice"]?.frame=NSRect(x:92,y:369.5-tokenShift,width:236,height:max(0,tokenErrorHeight-20))
+            controls["notice"]?.frame=NSRect(x:92,y:tokenErrorFrame.minY+10,width:236,height:max(0,tokenErrorHeight-20))
             if !tokenInvalid {message=""}
+        }else if currentView=="settings" {
+            controls["notice"]?.frame=NSRect(x:32,y:320,width:336,height:36)
         }else {controls["notice"]?.frame=NSRect(x:32,y:335,width:336,height:60)}
-        if currentView=="settings" {controls["subtitle"]?.isHidden=true}
         setLabel("notice",message)
         (controls["notice"] as? NativeLabel)?.fixedLineHeight=["idle","token"].contains(currentView) ? 18:16
         (controls["notice"] as? NativeLabel)?.textColor=message.hasPrefix("Opening ") || message.hasSuffix(" opened.") ? colors.accent:colors.danger
@@ -1403,11 +1462,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         updateStatusMenu()
         window.defaultButtonCell = ["idle","token"].contains(currentView) ? (controls["login"] as? NSButton)?.cell as? NSButtonCell:nil
         window.contentView?.needsDisplay=true
-        dither.active=startupState == .ready && !terminating && anyActive
-        dither.isHidden=currentView=="settings"
-        dither.sync()
+        ticker.active=startupState == .ready && !terminating && anyActive
+        ticker.isHidden=currentView != "connected"
+        ticker.sync()
         if dialogKind=="update" {renderDialog()}
-        if changedView && currentView=="connected" && !dither.frozen && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        if changedView && currentView=="connected" && !ticker.frozen && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             for view in groups["connected"] ?? [] {
                 view.wantsLayer=true
                 let animation=CABasicAnimation(keyPath:"opacity");animation.fromValue=0;animation.toValue=1;animation.duration=0.4
@@ -1622,7 +1681,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        dither.sync()
+        ticker.sync()
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if !closeToTray { return true }
@@ -1631,7 +1690,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         return false
     }
     @objc func syncAnimation() {
-        dither.sync()
+        ticker.sync()
         if !window.isVisible || window.isMiniaturized || !window.occlusionState.contains(.visible) || NSApp.isHidden || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             for view in controls.values {
                 (view as? NativeButton)?.stopTransitions()
@@ -1655,7 +1714,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         terminating = true
         stopStartupTimers()
         desktopTimer?.invalidate()
-        dither.timer?.invalidate(); dither.timer = nil
+        ticker.timer?.invalidate(); ticker.timer = nil
         guard serverProcess?.isRunning == true else {return .terminateNow}
         notice = "Restoring client configurations..."
         render()
@@ -1668,7 +1727,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         stopStartupTimers()
         desktopTimer?.invalidate()
         copiedReset?.invalidate();copiedReset=nil
-        dither.timer?.invalidate(); dither.timer = nil
+        ticker.timer?.invalidate(); ticker.timer = nil
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         serverInput?.fileHandleForWriting.closeFile()
         localSession.invalidateAndCancel()

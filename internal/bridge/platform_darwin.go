@@ -43,10 +43,12 @@ func osCommand(name string, args ...string) ([]byte, error) {
 	defer cancel()
 	return exec.CommandContext(ctx, name, args...).Output()
 }
-func systemProxy() (*url.URL, error) {
-	out, err := osCommand("/usr/sbin/scutil", "--proxy")
+func systemProxy(ctx context.Context, _ string) (*url.URL, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--proxy").Output()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	fields := map[string]string{}
 	for _, line := range strings.Split(string(out), "\n") {
@@ -61,10 +63,11 @@ func systemProxy() (*url.URL, error) {
 			if kind == "SOCKS" {
 				scheme = "socks5"
 			}
-			return url.Parse(scheme + "://" + fields[kind+"Proxy"] + ":" + fields[kind+"Port"])
+			proxy, err := parseProxyURL(fields[kind+"Proxy"]+":"+fields[kind+"Port"], scheme)
+			return proxy, true, err
 		}
 	}
-	return nil, nil
+	return nil, false, nil
 }
 func readUserEnvironment(key string) (*string, error) {
 	out, err := osCommand("/bin/launchctl", "getenv", key)

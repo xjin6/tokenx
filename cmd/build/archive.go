@@ -45,7 +45,7 @@ func archiveMac(app, destination string) error {
 		// Windows file modes cannot express executable bits. The bundle's
 		// executable directories have a fixed contract on both build hosts.
 		mode := os.FileMode(0644)
-		if info.IsDir() || strings.Contains(header.Name, "/MacOS/") || strings.Contains(header.Name, "/Resources/bin/") {
+		if info.IsDir() || header.Name == "TokenX.app/Contents/Helpers/tokenx-pdf" || strings.Contains(header.Name, "/MacOS/") || strings.Contains(header.Name, "/Resources/bin/") {
 			mode = 0755
 		}
 		if info.IsDir() {

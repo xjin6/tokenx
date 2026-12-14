@@ -10,9 +10,92 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestProxyAddressParsingAndEnvironmentPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		name, value, fallback, expected string
+	}{
+		{"host-port", "127.0.0.1:7890", "http", "http://127.0.0.1:7890"},
+		{"http-prefix", "http://proxy.example:8080", "http", "http://proxy.example:8080"},
+		{"https-prefix", "https://proxy.example:443", "http", "https://proxy.example:443"},
+		{"socks-prefix", "socks5://u:p@proxy.example:1080", "http", "socks5://u:p@proxy.example:1080"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proxy, err := parseProxyURL(tc.value, tc.fallback)
+			if err != nil || proxy.String() != tc.expected {
+				t.Fatalf("proxy %q: %v, %v", tc.value, proxy, err)
+			}
+		})
+	}
+	for _, value := range []string{"http://", "file://proxy.example", "://invalid"} {
+		if proxy, err := parseProxyURL(value, "http"); err == nil || proxy != nil {
+			t.Fatalf("accepted invalid proxy %q: %v", value, proxy)
+		}
+	}
+	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("HTTPS_PROXY", "socks5h://127.0.0.1:1080")
+	proxy, resolved, err := ResolveProxy(t.Context(), "example.com:443")
+	if err != nil || !resolved || proxy.String() != "socks5h://127.0.0.1:1080" {
+		t.Fatal(proxy, err)
+	}
+	if directTLSTimeout < 5*time.Second {
+		t.Fatal("direct TLS budget regressed below the weak-network baseline")
+	}
+	for _, tc := range []struct {
+		value, expected string
+	}{
+		{"proxy.example:8080", "http://proxy.example:8080"},
+		{"http://proxy.example:8080", "http://proxy.example:8080"},
+		{"https://proxy.example:443", "https://proxy.example:443"},
+		{"http=plain.example:80;https=secure.example:443", "http://secure.example:443"},
+		{"SOCKS=socks.example:1080", "socks5://socks.example:1080"},
+		{"proxy-one.example:80; proxy-two.example:81", "http://proxy-one.example:80"},
+	} {
+		proxy, err := parseWindowsProxyServer(tc.value)
+		if err != nil || proxy == nil || proxy.String() != tc.expected {
+			t.Fatalf("Windows proxy %q: %#v, %v", tc.value, proxy, err)
+		}
+	}
+	if proxy, err := parseWindowsProxyServer("http=;https="); err != nil || proxy != nil {
+		t.Fatal(proxy, err)
+	}
+}
+
+func TestWindowsProxyBypassMatchesActualTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name, address, bypass string
+		want                  bool
+	}{
+		{"exact-host", "github.com:443", "github.com", true},
+		{"exact-host-port", "github.com:443", "github.com:443", true},
+		{"port-mismatch", "github.com:443", "github.com:8443", false},
+		{"case-and-trailing-dot", "GitHub.COM.:443", "github.com", true},
+		{"subdomain-wildcard", "api.github.com:443", "*.github.com", true},
+		{"root-is-not-subdomain", "github.com:443", "*.github.com", false},
+		{"middle-wildcard", "api.edge.example.com:443", "api.*.example.com", true},
+		{"leading-dot", "api.example.com:443", ".example.com", true},
+		{"url-entry", "github.com:443", "https://github.com", true},
+		{"local-name", "intranet:443", "<local>", true},
+		{"local-does-not-match-domain", "intranet.example:443", "<local>", false},
+		{"local-does-not-match-ip", "127.0.0.1:443", "<local>", false},
+		{"ipv6", "[::1]:443", "[::1]", true},
+		{"list", "github.com:443", "localhost; *.example.com, github.com", true},
+		{"unmatched", "github.com:443", "localhost;*.example.com", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := windowsProxyBypasses(tc.address, tc.bypass); got != tc.want {
+				t.Fatalf("bypass %q for %q: got %t want %t", tc.bypass, tc.address, got, tc.want)
+			}
+		})
+	}
+}
 
 func TestTLSNeverTrustsAnUnverifiedCertificate(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("untrusted TLS request reached the server") }))
@@ -153,5 +236,61 @@ func TestUpstreamDoesNotFollowRedirectOrReplayBody(t *testing.T) {
 	r.Body.Close()
 	if calls != 1 || r.StatusCode != http.StatusTemporaryRedirect {
 		t.Fatal("upstream request silently redirected", calls, r.StatusCode)
+	}
+}
+
+func TestProxyPolicyPreservesExplicitDirectAndUnconfiguredRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		name, server, bypass  string
+		auto, resolved, named bool
+	}{
+		{"unconfigured", "", "", false, false, false},
+		{"PAC direct", "", "", true, true, false},
+		{"user or machine bypass", "proxy.example:80", "*.example.com", false, true, false},
+		{"static proxy", "https=proxy.example:80", "other.example.com", false, true, true},
+		{"PAC already evaluated bypass", "proxy.example:80", "*.example.com", true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, resolved, err := windowsProxyRule("api.example.com:443", tc.server, tc.bypass, tc.auto)
+			if err != nil || resolved != tc.resolved || (p != nil) != tc.named {
+				t.Fatalf("policy resolved=%v named=%v, err=%v", resolved, p != nil, err)
+			}
+		})
+	}
+}
+
+func TestDirectProxyDecisionSkipsCachedProxyAndDoesNotProbeOnTLSFailure(t *testing.T) {
+	var attempts atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer proxy.Close()
+	cached, _ := url.Parse(proxy.URL)
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("untrusted TLS response was accepted")
+	}))
+	defer target.Close()
+	route := upstreamRoute{local: cached, at: time.Now()}
+	conn, err := route.dialResolvedTLS(t.Context(), target.Listener.Addr().String(), nil, true)
+	if conn != nil {
+		conn.Close()
+	}
+	var certErr x509.UnknownAuthorityError
+	if !errors.As(err, &certErr) || attempts.Load() != 0 || route.local != cached {
+		t.Fatalf("explicit DIRECT was not respected, attempts=%d err=%v", attempts.Load(), err)
+	}
+}
+
+func TestProxyDiscoveryCancellationAndCredentialRedaction(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "https://user:private-credential@invalid:bad-port")
+	_, _, err := ResolveProxy(t.Context(), "api.example.com:443")
+	if err == nil || strings.Contains(err.Error(), "private-credential") {
+		t.Fatal("invalid proxy was accepted or credentials were exposed")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := ResolveProxy(ctx, "api.example.com:443"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled proxy resolution: %v", err)
 	}
 }

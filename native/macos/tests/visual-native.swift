@@ -9,7 +9,7 @@ final class VisualNative:AppDelegate {
     override func applicationDidFinishLaunching(_ notification:Notification) {
         NSApp.setActivationPolicy(.accessory);setUpMainMenu();setUpStatusItem()
         guard createWindow() else{exit(1)}
-        startupState = .ready;dither.frozen=true;nextFixture()
+        startupState = .ready;ticker.frozen=true;nextFixture()
     }
     func nextFixture(){
         guard index<fixtures.count else{NSApp.terminate(nil);return}
@@ -20,15 +20,15 @@ final class VisualNative:AppDelegate {
         let quota:[String:Any]=fixture=="credit" ? ["mode":"credits","usedCredits":1234.56,"creditLimit":5000,"remainingCredits":3765.44,"lastSyncedAgoSeconds":4]:["mode":"time"]
         status["quota"]=quota
         if fixture=="token-error" {tokenInvalid=true;notice=activationError("invalid_code");(controls["token"] as? NSSecureTextField)?.stringValue="example"}
-        render();window.makeFirstResponder(nil);dither.phase=1.25;dither.timer?.invalidate();dither.timer=nil
+        render();window.makeFirstResponder(nil);ticker.phase=1.25;ticker.timer?.invalidate();ticker.timer=nil
         assert(controls["login"]!.frame == controls["disconnect"]!.frame)
-        assert(controls["connectedDecoration"]!.frame.height==668)
-        assert(controls["codex"]!.frame.origin==NSPoint(x:57,y:139))
-        assert(controls["claude"]!.frame.origin==NSPoint(x:57,y:185))
-        assert(controls["grok"]!.frame.origin==NSPoint(x:57,y:231))
-        assert(controls["antigravity"]!.frame.origin==NSPoint(x:57,y:277))
-        assert(controls["workbuddy"]!.frame.origin==NSPoint(x:57,y:323))
-        assert(dither.frame==NSRect(x:32,y:572,width:336,height:80))
+        assert(controls["connectedDecoration"]!.frame.height==550)
+        assert(controls["codex"]!.frame.origin==NSPoint(x:57,y:90))
+        assert(controls["claude"]!.frame.origin==NSPoint(x:57,y:136))
+        assert(controls["grok"]!.frame.origin==NSPoint(x:57,y:182))
+        assert(controls["antigravity"]!.frame.origin==NSPoint(x:57,y:228))
+        assert(controls["workbuddy"]!.frame.origin==NSPoint(x:57,y:274))
+        assert(ticker.frame == .zero && window.contentView!.bounds.maxY-controls["disconnect"]!.frame.maxY == 31)
         if fixture=="unavailable" {assert((controls["claude"] as? NSButton)?.isEnabled==false);assert(serviceState("claude")=="Unavailable")}
         if fixture=="paused" {assert(!anyActive);assert(statusPlaceholder?.isHidden==false)}
         DispatchQueue.main.asyncAfter(deadline:.now()+0.2){

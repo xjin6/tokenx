@@ -1,10 +1,10 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -31,8 +31,8 @@ func readDesktopObject(path string) (object, error) {
 	if err != nil || data == nil {
 		return nil, err
 	}
-	var v object
-	if json.Unmarshal([]byte(strings.TrimPrefix(string(data), "\ufeff")), &v) != nil || v == nil {
+	v, err := decodeObject(bytes.TrimPrefix(data, []byte("\ufeff")))
+	if err != nil {
 		return nil, fmt.Errorf("Expected a JSON object in %s", filepath.Base(path))
 	}
 	return v, nil
@@ -130,6 +130,10 @@ func (a *App) localGatewayKey(name string, strict bool) (string, error) {
 	if err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
+	return readLocalGatewayKey(path, strict)
+}
+
+func readLocalGatewayKey(path string, strict bool) (string, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return "", err
@@ -239,6 +243,33 @@ func claudeDesktopModels(routes []claudeRoute) []any {
 	}
 	return out
 }
+
+// A v2 profile can still point to an old dynamic loopback port. Its journal
+// proves the exact original local route and key, including interrupted writes.
+// A different loopback server is just as foreign as a remote gateway.
+func ownedClaudeDesktopRoute(profile, state object) bool {
+	base, ok := strings.CutSuffix(str(profile["inferenceGatewayBaseUrl"]), "/claude-desktop")
+	key := str(profile["inferenceGatewayApiKey"])
+	if !ok || profile["inferenceProvider"] != "gateway" {
+		return false
+	}
+	if origin, err := tokenXClaudeOrigin(base, key); err != nil || origin != base {
+		return false
+	}
+	for _, name := range []string{"expected", "previousExpected"} {
+		expected := obj(state[name])
+		if expected["inferenceGatewayBaseUrl"] == profile["inferenceGatewayBaseUrl"] &&
+			expected["inferenceProvider"] == "gateway" && expected["inferenceGatewayApiKey"] == key {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) claudeDesktopRedirected(profile object) bool {
+	return profile != nil && (profile["inferenceProvider"] != "gateway" || profile["inferenceGatewayBaseUrl"] != fmt.Sprintf("http://127.0.0.1:%d/claude-desktop", a.options.Ports.Claude))
+}
+
 func (a *App) restoreClaudeDesktop() error {
 	claudeDesktopMu.Lock()
 	defer claudeDesktopMu.Unlock()
@@ -269,6 +300,27 @@ func (a *App) restoreClaudeDesktopLocked() error {
 	profile, err := readDesktopObject(target.Profile)
 	if err != nil {
 		return err
+	}
+	var localKey string
+	if profile != nil {
+		localKey, err = readLocalGatewayKey(a.path("claude-gateway-key"), false)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if state["phase"] == "active" && a.claudeDesktopRedirected(profile) && !ownedClaudeDesktopRoute(profile, state) {
+		// The user repurposed this profile at the same ID. Leave it registered
+		// and selected as they left it. A loopback key still present in the
+		// redirected profile belongs exclusively to the previous destination.
+		liveKey := str(profile["inferenceGatewayApiKey"])
+		if liveKey != "" && (liveKey == localKey || liveKey == str(nested(state, "expected", "inferenceGatewayApiKey")) || liveKey == str(nested(state, "previousExpected", "inferenceGatewayApiKey"))) {
+			next := copyObject(profile)
+			delete(next, "inferenceGatewayApiKey")
+			if err = writeDesktopChange(target.Profile, profile, next, false); err != nil {
+				return err
+			}
+		}
+		return removeOptional(journal)
 	}
 	if state["phase"] != "restoring" {
 		next := copyObject(state)
@@ -488,26 +540,24 @@ func (a *App) applyClaudeDesktopLocked(routes []claudeRoute, refresh bool) error
 		return err
 	}
 	selected := meta["appliedId"] == claudeProfileID && configs[0]["deploymentMode"] == "3p" && configs[1]["deploymentMode"] == "3p"
-	if refresh && !selected {
+	if state["phase"] == "active" && !selected {
+		// The journal belongs to an already enabled bridge. A restart is not
+		// a fresh opt-in to replace the user's newly selected profile.
 		return nil
-	}
-	if !refresh && state["phase"] == "active" && !selected {
-		if err = a.restoreClaudeDesktopLocked(); err != nil {
-			return err
-		}
-		return a.applyClaudeDesktopLocked(routes, false)
 	}
 	profile, err := readDesktopObject(target.Profile)
 	if err != nil {
 		return err
 	}
 	nextProfile := copyObject(profile)
-	if refresh && profile != nil && (profile["inferenceProvider"] != "gateway" || profile["inferenceGatewayBaseUrl"] != fmt.Sprintf("http://127.0.0.1:%d/claude-desktop", a.options.Ports.Claude)) {
+	migratePort := state["phase"] == "active" && a.claudeDesktopRedirected(profile) && !refresh && ownedClaudeDesktopRoute(profile, state)
+	if state["phase"] == "active" && a.claudeDesktopRedirected(profile) && !migratePort {
 		// Changing the selected profile's destination is also a manual switch.
 		// Never write Copilot rows over the new gateway's model list.
 		return nil
 	}
-	if !refresh || profile == nil {
+	initialSetup := state["phase"] != "active" || profile == nil || migratePort
+	if initialSetup {
 		key, e := a.claudeGatewayKey()
 		if e != nil {
 			return e
@@ -517,6 +567,23 @@ func (a *App) applyClaudeDesktopLocked(routes []claudeRoute, refresh bool) error
 		nextProfile["inferenceGatewayBaseUrl"] = fmt.Sprintf("http://127.0.0.1:%d/claude-desktop", a.options.Ports.Claude)
 		nextProfile["inferenceGatewayApiKey"] = key
 		nextProfile["modelDiscoveryEnabled"] = true
+	} else if !refresh {
+		// The licensed CLI shares this key and may already have regenerated it
+		// during startup. Restore a stale owned key without claiming a user edit.
+		key, e := readLocalGatewayKey(a.path("claude-gateway-key"), false)
+		missing := errors.Is(e, os.ErrNotExist)
+		if e != nil && !missing {
+			return e
+		}
+		if ownedClaudeDesktopRoute(profile, state) || (missing && state["expected"] == nil) {
+			if missing {
+				key, e = a.claudeGatewayKey()
+				if e != nil {
+					return e
+				}
+			}
+			nextProfile["inferenceGatewayApiKey"] = key
+		}
 	}
 	// Keep only the last picker projection (never credentials or routing
 	// records) for an offline restart. A successful empty catalog supersedes
@@ -563,7 +630,7 @@ func (a *App) applyClaudeDesktopLocked(routes []claudeRoute, refresh bool) error
 			log.Printf("Claude Desktop picker cache unavailable: %v", e)
 		}
 	}
-	if refresh {
+	if !initialSetup {
 		if reflect.DeepEqual(profile, nextProfile) {
 			return nil
 		}
@@ -572,7 +639,11 @@ func (a *App) applyClaudeDesktopLocked(routes []claudeRoute, refresh bool) error
 			previous = a.inferredClaudeProfileExpected(profile)
 		}
 		state = copyObject(state)
-		state["expected"] = restoredKeys(previous, []string{"inferenceModels"}, picked(nextProfile, []string{"inferenceModels"}))
+		changed := []string{"inferenceModels"}
+		if !reflect.DeepEqual(nextProfile["inferenceGatewayApiKey"], profile["inferenceGatewayApiKey"]) {
+			changed = append(changed, "inferenceGatewayApiKey")
+		}
+		state["expected"] = restoredKeys(previous, changed, picked(nextProfile, changed))
 		state["previousExpected"] = previous
 		if err = writeDesktopObject(journal, state); err != nil {
 			return err

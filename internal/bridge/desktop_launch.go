@@ -36,6 +36,7 @@ type desktopLauncher struct {
 	pending                          map[string]*launchOperation
 	confirmed                        *grokInstance
 	Prepare                          func(context.Context) (string, string, error)
+	PrepareGrokBuild                 func(context.Context) (string, string, string, error)
 	Ready                            func() bool
 	NativeAccount                    func() (bool, error)
 }
@@ -98,7 +99,24 @@ func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
 	if !contains([]string{"codex", "claude", "grok", "antigravity", "workbuddy"}, name) {
 		return nil, errors.New("invalid_request")
 	}
-	value, _ := appLaunchers.LoadOrStore(a, &desktopLauncher{Platform: runtime.GOOS, Home: a.options.Home, CodexHome: a.options.CodexHome, AntigravityHome: a.antigravityProfileHome(), AntigravityData: a.antigravityElectronData(), Run: boundedLaunch, Start: startDesktop, Exists: desktopExists, Wait: waitLaunch, pending: map[string]*launchOperation{}, Prepare: a.PrepareGrokProfile, NativeAccount: a.nativeAuthPreference, Ready: func() bool { s := a.snapshot(); return s.Token != "" && s.Grok }})
+	state := a.snapshot()
+	enabled := map[string]bool{
+		"codex":       state.Codex,
+		"claude":      state.Claude,
+		"grok":        state.Grok,
+		"antigravity": state.Antigravity,
+		"workbuddy":   state.WorkBuddy,
+	}
+	ready := func() bool {
+		return ctx.Err() == nil && state.Token != "" && enabled[name] &&
+			(a.license == nil || a.license.CanLaunch(name, state.Token))
+	}
+	if !ready() {
+		return nil, errors.New("bridge_not_ready")
+	}
+	value, _ := appLaunchers.LoadOrStore(a, &desktopLauncher{Platform: runtime.GOOS, Home: a.options.Home, CodexHome: a.options.CodexHome, AntigravityHome: a.antigravityProfileHome(), AntigravityData: a.antigravityElectronData(), Run: boundedLaunch, Start: startDesktop, Exists: desktopExists, Wait: waitLaunch, pending: map[string]*launchOperation{}, Prepare: a.PrepareGrokProfile, PrepareGrokBuild: a.PrepareGrokBuildProfile, NativeAccount: a.nativeAuthPreference, Ready: func() bool {
+		return a.grokLaunchReady(a.snapshot())
+	}})
 	launcher := value.(*desktopLauncher)
 	if name == "grok" {
 		bound, cancel, stale := a.bindSession(ctx, "grok")
@@ -132,6 +150,9 @@ func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
 		if err != nil {
 			return nil, errors.New("antigravity_config_unavailable")
 		}
+		if !ready() {
+			return nil, errors.New("bridge_not_ready")
+		}
 		result, err := launcher.open(ctx, name)
 		if err == nil && result["state"] == "already_running" && !bytes.Equal(before, after) {
 			result["restartRequired"] = true
@@ -150,7 +171,9 @@ func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
 			}
 			return nil, errors.New("workbuddy_config_unavailable")
 		}
-		return launcher.open(ctx, name)
+	}
+	if !ready() {
+		return nil, errors.New("bridge_not_ready")
 	}
 	return launcher.open(ctx, name)
 }
@@ -280,10 +303,12 @@ func (l *desktopLauncher) openWorkBuddy(ctx context.Context) (object, error) {
 		return nil, errors.New("unsupported_platform")
 	}
 	type candidate struct{ app, bundle string }
-	var selected candidate
+	installed := []candidate{}
 	for _, item := range []candidate{
 		{"/Applications/WorkBuddy AI.app", "com.workbuddy.workbuddy-ai"},
 		{pathpkg.Join(l.Home, "Applications", "WorkBuddy AI.app"), "com.workbuddy.workbuddy-ai"},
+		{"/Applications/WorkBuddy.app", "com.tencent.workbuddy.mac"},
+		{pathpkg.Join(l.Home, "Applications", "WorkBuddy.app"), "com.tencent.workbuddy.mac"},
 	} {
 		if !l.Exists(pathpkg.Join(item.app, "Contents", "Info.plist")) {
 			continue
@@ -291,16 +316,24 @@ func (l *desktopLauncher) openWorkBuddy(ctx context.Context) (object, error) {
 		info, err := l.readPlist(ctx, item.app)
 		name := str(info["CFBundleExecutable"])
 		if err == nil && info["CFBundleIdentifier"] == item.bundle && name != "" && pathpkg.Base(name) == name && l.Exists(pathpkg.Join(item.app, "Contents", "MacOS", name)) {
-			selected = item
-			break
+			installed = append(installed, item)
 		}
 	}
-	if selected.app == "" {
+	if len(installed) == 0 {
 		return nil, errors.New("desktop_not_found")
 	}
-	before, err := l.macInstances(ctx, selected.bundle)
-	if err != nil {
-		return nil, err
+	// Prefer an already-running exact edition. If neither (or both) is active,
+	// keep the established international-first candidate order.
+	selected, before := installed[0], []string{}
+	for _, item := range installed {
+		instances, err := l.macInstances(ctx, item.bundle)
+		if err != nil {
+			return nil, err
+		}
+		if len(instances) > 0 {
+			selected, before = item, instances
+			break
+		}
 	}
 	text, err := l.run(ctx, "/usr/bin/open", "-b", selected.bundle)
 	if err != nil {
@@ -678,6 +711,9 @@ function run(args) {
 }`
 
 func (l *desktopLauncher) openGrok(ctx context.Context) (object, error) {
+	if l.Platform == "windows" {
+		return l.openWindowsGrokBuild(ctx)
+	}
 	if l.Platform != "darwin" {
 		return nil, errors.New("unsupported_platform")
 	}
@@ -698,7 +734,7 @@ func (l *desktopLauncher) openGrok(ctx context.Context) (object, error) {
 		}
 	}
 	if app == "" {
-		return nil, errors.New("desktop_not_found")
+		return l.openMacGrokBuild(ctx)
 	}
 	focus := func(instance *grokInstance, state string) (object, error) {
 		if !ready() {
