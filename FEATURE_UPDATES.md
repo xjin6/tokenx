@@ -1,8 +1,12 @@
 # TokenX 功能更新
 
-## 2026-12-17 · 3.2.5 客户端对齐与 Windows 修复（本地源码）
+## 2026-12-17 · 3.2.5 客户端对齐与 Windows 修复
 
-对照 Kobashi 3.1.3 `51af0bf` 至 3.2.5 `bcb7bf8`，采用 3.2.3 回退后保留的 Codex 配置写入和恢复方式。TokenX 延续激活码、设备身份、协议 4、五项服务权限、共享时长和 Credit、消息与签名更新。本轮未打包、发布或修改线上服务。
+对照 Kobashi 3.1.3 `51af0bf` 至 3.2.5 `bcb7bf8`，采用 3.2.3 回退后保留的 Codex 配置写入和恢复方式。TokenX 延续激活码、设备身份、协议 4、五项服务权限、共享时长和 Credit、消息与签名更新。
+
+[GitHub 正式版](https://github.com/xjin6/tokenx/releases/tag/v3.2.5) 来自 `1ba83e8`。Mac 的 Apple Silicon 包、通用包和 Windows x64 安装包使用同一份 287 文件源码快照。Windows ZIP 只包含与独立版完全一致的 EXE。已回下载全部四个文件并核对 SHA-256。
+
+腾讯部署 `dpsp7m1vg4if` 保留旧下载和授权转发。已从正式域名完整下载 [Mac 通用包](https://auth.tokenx.dns.army/downloads/TokenX-3.2.5-mac.zip) 和 [Windows EXE](https://auth.tokenx.dns.army/downloads/TokenX-3.2.5-windows.exe)，核实与本地成品一致后发布签名更新清单。用线上清单检查，2.5.0、3.1.1、3.1.3 可发现更新，3.2.5 显示已是最新版本。后台页面与脚本哈希保持不变。
 
 - **五项服务与模型目录**。各服务可独立准备、取消、重试和恢复。同一账号合并并发的模型目录刷新，逐项核验权限。短暂续期故障保留已有目录，同一来源续期不会重新启动正常服务。新模型只使用匹配自身标识的原生模板，避免继承旧模型的指令和能力。更新 Windows Store 与独立 Codex CLI 的版本识别。
 - **应用兼容性**。WorkBuddy 国内版和国际版可分别升级，按安装身份、实际运行版本与模型文件结构判断兼容性，保护用户修改和中断恢复。同步 Claude Code/Desktop、Grok Build、Antigravity 与 Gemini CLI 的配置、搜索和协议更新，处理分段工具名、流末尾用量及请求内重复 PDF。Claude CLI 写入前复核外部修改。
@@ -10,7 +14,7 @@
 - **图 2 和图 3，设备验证暂停**。区分设备存储忙、锁定、拒绝访问、会话无法解密和辅助程序不可用。Windows 辅助程序改用无控制台的 UTF-8 管道，丢失的缓存可从校验过的内嵌副本恢复。暂时失败按原设备身份和原上报批次重试，读取失败不会重建设备。截图无法确定具体的系统错误。
 - **图 4，HTTP 408**。上游明确报告读取请求体超时时，Codex Responses 可在重新校验权限后尝试一次更小的无损 gzip 请求，与 413 共用压缩重试次数。普通超时、中断流、暂停和撤权不触发重发。隔离测试验证恢复成功只计一次，失败不计费。详见[请求体恢复说明](docs/features/payload-size-recovery.md)。
 - **Windows 10 界面**。两秒轮询只比较可见状态。时间戳变化不触发整窗刷新，用量、进度条和状态点按区域更新。修正 Codex 与 Claude 开关的动画索引，减少背景擦除和弹窗控件重建。
-- **构建与验证**。默认成品目录为 `dist/<version>/`，保留现有更新器使用的独立 EXE，新增 Windows ZIP 和跨平台源码一致性检查。Go 竞态检测 1,225 个测试及子测试通过、4 项跳过。Node 兼容测试 929 项通过、17 项跳过，双平台构建校验测试 2 项通过，Cocoa 81 项检查通过。macOS 和 Windows x64 的 Go 静态检查、Windows x64 交叉编译通过。Windows C# 组件仍需在 Windows 构建，Win10 绘制、TPM、DPAPI 和 WinRT 尚未实机验收。详见[原生客户端说明](docs/features/native-client.md)。
+- **构建与验证**。默认成品目录为 `dist/<version>/`。本机 Go 竞态检测 1,225 个测试及子测试通过、4 项跳过。Node 兼容测试 929 项通过、17 项跳过，双平台构建校验测试 2 项通过，Cocoa 81 项检查通过。[Windows 原生构建](https://github.com/xjin6/tokenx/actions/runs/49845024831/job/153588544089) 已重新编译 C# 组件，通过核心测试、WinRT PDF 处理和 EXE 自检。Mac 通用包在 Apple Silicon 上运行过，Intel 只检查架构。仍需在反馈闪动的 Win10 电脑上观察实际显示及设备验证。详见[原生客户端说明](docs/features/native-client.md)。
 
 ## 2026-12-14 · 3.1.3 源码对齐，未发布
 

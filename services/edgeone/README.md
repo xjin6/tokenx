@@ -1,5 +1,7 @@
 # TokenX 免费访问入口
 
+2026-12-17 已发布 [3.2.5](https://github.com/xjin6/tokenx/releases/tag/v3.2.5)，腾讯部署 `dpsp7m1vg4if`。本次只新增 Mac 通用包、Windows x64 EXE 及其下载清单。两个公网文件均与 GitHub 发布文件完全一致，签名更新清单已生效。保留 2.4.4、2.5.0 和 3.1.1 的下载地址。授权转发与管理后台代码未改动。
+
 2026-12-09：3.1.1 已发布，CLI 部署 `dpg8usbqa5jq`。新增原生 Mac Universal 与 Windows x64 下载；两者实际下载哈希及签名更新清单均已验证。2.4.4、2.5.0 文件继续保留。WorkBuddy 权限与 Admin 由现有 Worker 提供，腾讯仍使用原有受限转发逻辑。详见 [3.1.1 发布记录](../../docs/releases/native-3.1.1.md)。
 
 

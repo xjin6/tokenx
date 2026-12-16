@@ -82,5 +82,25 @@
         "size": 10359808
       }
     ]
+  },
+  "TokenX-3.2.5-mac.zip": {
+    "size": 9524155,
+    "sha256": "43c22565782852b0f96f64cd9729c004a995c69db669eef925bf740a9259f411",
+    "parts": [
+      {
+        "path": "/releases/3.2.5/mac/43c22565782852b0f96f-part-001.bin",
+        "size": 9524155
+      }
+    ]
+  },
+  "TokenX-3.2.5-windows.exe": {
+    "size": 10980352,
+    "sha256": "b3a7bf4cc3e1efa0dec8fd7dd6a0183afde453deda69b2ab9ec5b9f37009c10b",
+    "parts": [
+      {
+        "path": "/releases/3.2.5/windows/b3a7bf4cc3e1efa0dec8-part-001.bin",
+        "size": 10980352
+      }
+    ]
   }
 }

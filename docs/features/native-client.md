@@ -1,6 +1,6 @@
 # Native TokenX client
 
-## December 17, 2026 — 3.2.5 source, not released
+## December 17, 2026 — [TokenX 3.2.5](https://github.com/xjin6/tokenx/releases/tag/v3.2.5)
 
 TokenX incorporates the final Kobashi 3.2.5 behavior at `bcb7bf8`, including the
 Codex settings rollback in 3.2.3. The license service continues to use protocol 4.
@@ -36,12 +36,14 @@ reports local timing distributions without recording prompts or credentials.
 Local build output defaults to `dist/<version>/`. The Windows ZIP contains
 one `TokenX.exe`, also retained separately for the existing updater. The
 Windows-native job compiles the C# component and exercises DPAPI and WinRT.
-This Mac cannot validate a Windows 10 desktop, its TPM or its system policy.
+The published Windows build passed the native Windows runner's checks,
+including WinRT PDF processing. The affected Windows 10 display, its TPM
+and local system policy still need testing on that hardware.
 
 ## December 14, 2026 — 3.1.3 baseline
 
 The 3.1.3 working copy included the 3.1.2 and 3.1.3 changes from Kobashi through
-`51af0bf`. The last published TokenX release remains [3.1.1](../releases/native-3.1.1.md).
+`51af0bf`. At that time the published release was [3.1.1](../releases/native-3.1.1.md).
 The five service permissions and protocol 4 are unchanged. Updating this source
 does not install a client, change account permissions or publish a feed.
 
