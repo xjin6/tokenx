@@ -8,38 +8,7 @@ import {
   LogoWordmark,
 } from "./components/LogoMark";
 
-const RELEASE_ORIGIN = "https://auth.tokenx.dns.army/downloads/";
-
-const FALLBACK_DATA = {
-  version: "3.1.1",
-  releasedAt: "2026-12-09",
-  downloads: {
-    mac: {
-      filename: "TokenX-3.1.1-mac.zip",
-      url: RELEASE_ORIGIN + "TokenX-3.1.1-mac.zip",
-      sizeBytes: 8906051,
-    },
-    windows: {
-      filename: "TokenX-3.1.1-windows.exe",
-      url: RELEASE_ORIGIN + "TokenX-3.1.1-windows.exe",
-      sizeBytes: 10359808,
-    },
-  },
-  updates: [
-    {
-      title: "WorkBuddy joins TokenX",
-      description: "A fifth independent service with its own local gateway and permission, without touching personal sign-in, conversations, MCP, Remote Host, or workspaces.",
-    },
-    {
-      title: "Five native services",
-      description: "Launch and control Codex, Claude, Grok, Antigravity, and WorkBuddy from the same native Mac or Windows panel.",
-    },
-    {
-      title: "Long image chats recover",
-      description: "Codex can compact oversized temporary image payloads while preserving text, tool relationships, reasoning, and the original local chat.",
-    },
-  ],
-};
+const FALLBACK_DATA = __TOKENX_RELEASE__;
 
 const SERVICES = [
   {
@@ -92,7 +61,8 @@ function useSiteData() {
       .then((next) => {
         if (
           active &&
-          next?.version &&
+          typeof next?.version === "string" &&
+          next.version.localeCompare(FALLBACK_DATA.version, "en", { numeric: true }) >= 0 &&
           next?.downloads?.mac?.url &&
           next?.downloads?.windows?.url
         ) {
@@ -100,7 +70,7 @@ function useSiteData() {
         }
       })
       .catch(() => {
-        // The static fallback keeps a double-clicked preview fully useful.
+        // Keep the release bundled with this page if the network is unavailable.
       });
 
     return () => {
@@ -287,13 +257,13 @@ function UpdatesSection({ data }) {
           <span>v</span>
           {data.version}
         </div>
-        <p>{data.releasedAt || "2026.11.28"}</p>
+        <p>{data.releasedAt}</p>
       </div>
 
       <div className="release-content">
         <div className="release-heading reveal">
-          <h2 id="updates-title">Faster.<br />Now with vision.</h2>
-          <p>Version {data.version} brings verified Codex Fast routing, image capabilities, and stronger source isolation together in one stable release.</p>
+          <h2 id="updates-title">What’s new<br />in TokenX</h2>
+          <p>{data.summary}</p>
         </div>
 
         <div className="release-list">

@@ -1,30 +1,31 @@
 {
-  "version": "3.1.1",
-  "releasedAt": "2026-12-09",
+  "version": "3.2.5",
+  "releasedAt": "2026-12-17",
+  "summary": "TokenX now refreshes the Windows panel more smoothly, retries stalled Codex uploads and lets each service recover independently.",
   "downloads": {
     "mac": {
-      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.1.1-mac.zip",
-      "filename": "TokenX-3.1.1-mac.zip",
-      "sizeBytes": 8906051
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.2.5-mac.zip",
+      "filename": "TokenX-3.2.5-mac.zip",
+      "sizeBytes": 9524155
     },
     "windows": {
-      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.1.1-windows.exe",
-      "filename": "TokenX-3.1.1-windows.exe",
-      "sizeBytes": 10359808
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.2.5-windows.exe",
+      "filename": "TokenX-3.2.5-windows.exe",
+      "sizeBytes": 10980352
     }
   },
   "updates": [
     {
-      "title": "WorkBuddy joins TokenX",
-      "description": "A fifth independent service with its own local gateway and permission, without touching personal sign-in, conversations, MCP, Remote Host, or workspaces."
+      "title": "Smoother Windows refreshes",
+      "description": "Usage and status changes redraw only the areas that changed. TokenX retries device verification when secure storage is temporarily busy."
     },
     {
-      "title": "Five native services",
-      "description": "Launch and control Codex, Claude, Grok, Antigravity, and WorkBuddy from the same native Mac or Windows panel."
+      "title": "A second chance for large uploads",
+      "description": "If a Codex upload times out while the server reads it, TokenX can compress the request and retry once. Your original chat stays intact."
     },
     {
-      "title": "Long image chats recover",
-      "description": "Codex can compact oversized temporary image payloads while preserving text, tool relationships, reasoning, and the original local chat."
+      "title": "Independent service recovery",
+      "description": "Start or retry Codex, Claude, Grok, Antigravity or WorkBuddy while the others keep running. Both WorkBuddy editions can now update independently."
     }
   ]
 }

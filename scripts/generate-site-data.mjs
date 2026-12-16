@@ -55,10 +55,9 @@ function sourceRoot() {
   const candidates = [
     flagValue,
     process.env.TOKENX_SOURCE_DIR,
-    resolve(siteRoot, "../product"),
-    mainWorktree()
+    resolve(siteRoot, "../product")
   ].filter(Boolean);
-  const found = candidates.find(isProductRoot);
+  const found = candidates.find(isProductRoot) || mainWorktree();
   if (!found) {
     throw new Error(
       "TokenX main checkout not found. Set TOKENX_SOURCE_DIR or pass --source <path>."
@@ -83,8 +82,30 @@ function compareSemver(a, b) {
 }
 
 const englishReleaseCopy = {
+  "3.2.5": {
+    releasedAt: "2026-12-17",
+    summary: "TokenX now refreshes the Windows panel more smoothly, retries stalled Codex uploads and lets each service recover independently.",
+    updates: [
+      {
+        title: "Smoother Windows refreshes",
+        description:
+          "Usage and status changes redraw only the areas that changed. TokenX retries device verification when secure storage is temporarily busy."
+      },
+      {
+        title: "A second chance for large uploads",
+        description:
+          "If a Codex upload times out while the server reads it, TokenX can compress the request and retry once. Your original chat stays intact."
+      },
+      {
+        title: "Independent service recovery",
+        description:
+          "Start or retry Codex, Claude, Grok, Antigravity or WorkBuddy while the others keep running. Both WorkBuddy editions can now update independently."
+      }
+    ]
+  },
   "3.1.1": {
     releasedAt: "2026-12-09",
+    summary: "WorkBuddy joins the desktop panel alongside Codex, Claude, Grok and Antigravity. Long Codex conversations can recover from oversized image uploads.",
     updates: [
       {
         title: "WorkBuddy joins TokenX",
@@ -105,6 +126,7 @@ const englishReleaseCopy = {
   },
   "2.5.0": {
     releasedAt: "2026-11-28",
+    summary: "Use Codex Fast, generate and edit images, and track shared AI Credit usage across your services.",
     updates: [
       {
         title: "Codex Fast",
@@ -200,6 +222,7 @@ if (!copy) {
 const data = {
   version,
   releasedAt: copy.releasedAt,
+  summary: copy.summary,
   downloads: {
     mac: {
       url:

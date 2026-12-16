@@ -4,6 +4,7 @@ import {existsSync, readFileSync} from "node:fs";
 import {dirname, resolve} from "node:path";
 import test from "node:test";
 import {fileURLToPath} from "node:url";
+import config from "../vite.config.js";
 
 const siteRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -128,6 +129,16 @@ test("generated website data follows the latest complete public release", () => 
       "website brand asset must exactly match the product source: " + asset,
     );
   }
+});
+
+test("first paint and offline downloads use the generated release", () => {
+  const data = JSON.parse(read("public/site-data.json"));
+  assert.deepEqual(JSON.parse(config.define.__TOKENX_RELEASE__), data);
+  assert.ok(data.summary?.trim());
+  assert.equal(data.updates.length, 3);
+  const app = read("src/App.jsx");
+  assert.match(app, /const FALLBACK_DATA = __TOKENX_RELEASE__/);
+  assert.doesNotMatch(app, /TokenX-\d+\.\d+\.\d+-(?:mac|windows)/);
 });
 
 test("homepage contains the product, update, and dual-platform download experience", () => {
