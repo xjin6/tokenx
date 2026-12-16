@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"image"
 	"net/http"
-	"reflect"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -29,6 +28,7 @@ var active *Window
 
 const eventMessage = 0x8001
 const trayMessage = 0x8002
+const launchNoticeTimer = 4
 const (
 	idConnect = 101 + iota
 	idTokenView
@@ -63,6 +63,7 @@ const (
 	idOpenAntigravity
 	idWorkBuddy
 	idOpenWorkBuddy
+	idRestoreFirst // one retry action per provider on the activation view
 )
 
 const (
@@ -134,13 +135,19 @@ type Window struct {
 	keyboardFocus                                                                              bool
 	aboutVersion, aboutReleaseDate                                                             string
 	toggleErrors                                                                               map[int]string
-	launchRestartID                                                                            int
 	dialog                                                                                     *nativeDialog
 	communicationsSerial                                                                       uint64
 	copiedUntil                                                                                time.Time
 	usageFrom, usageTarget                                                                     float64
 	usageAt                                                                                    time.Time
-	launchErrorID                                                                              int
+	launches                                                                                   launchNotices
+	providerTips                                                                               [5]rowTooltip
+	providerActions                                                                            [5]providerAction
+	disconnectFailed                                                                           bool
+	activePath                                                                                 string
+	transitioning                                                                              bool
+	pulsePending                                                                               bool
+	layoutOffset                                                                               int
 	pendingLaunchID                                                                            int
 	staticSurface                                                                              *image.NRGBA
 	tokenErrorShift, tokenErrorHeight                                                          int
@@ -176,7 +183,6 @@ type Window struct {
 	taskbar                                                                                    uint32
 	animation                                                                                  bool
 	phase                                                                                      float64
-	noticeUntil                                                                                time.Time
 	stateRevision                                                                              uint64
 	tokenInvalid                                                                               bool
 	surface                                                                                    *image.NRGBA
@@ -310,6 +316,12 @@ func (w *Window) build() error {
 			return err
 		}
 	}
+	for i, row := range dashboardBridges {
+		title := strings.ReplaceAll(launchMessages["provider_restore_action"], "{app}", row.name)
+		if err := w.add("BUTTON", title, "restore", idRestoreFirst+i, 32, 60+i*24, 336, 22, 0x10000); err != nil {
+			return err
+		}
+	}
 	w.fonts()
 	proc("SendMessageW", w.control(idToken), 0xc5, 8192, 0)
 	proc("SendMessageW", w.control(idToken), 0xd3, 3, 0) // EM_SETMARGINS: CSS padding is outside this native text field.
@@ -408,12 +420,37 @@ func (w *Window) request(path string, value map[string]any) (map[string]any, err
 		return nil, err
 	}
 	if response.StatusCode != 200 {
-		return nil, errors.New(launchError(path, fmt.Sprint(out["error"])))
+		err := errors.New(launchError(path, fmt.Sprint(out["error"])))
+		if method == "GET" {
+			return nil, err
+		}
+		return out, err
 	}
 	return out, nil
 }
+func (w *Window) pendingRecovery() int {
+	if w.view == "idle" || w.view == "token" {
+		for i, row := range dashboardBridges {
+			if provider(w.status, row.field).phase == "pending_restore" {
+				return idRestoreFirst + i
+			}
+		}
+	}
+	return 0
+}
+
 func (w *Window) post(path string, value map[string]any) {
 	if w.busy || w.view == "quitting" {
+		return
+	}
+	if path == "/api/token-login" && w.pendingRecovery() != 0 {
+		return
+	}
+	if path == "/api/disconnect" {
+		w.disconnectFailed = false
+	}
+	if index := bridgeToggleIndex(path); index >= 0 {
+		w.postProvider(index)
 		return
 	}
 	if path == "/api/appearance" {
@@ -436,27 +473,22 @@ func (w *Window) post(path string, value map[string]any) {
 	w.busy = true
 	w.stateRevision++
 	w.notice = "Working..."
-	if index := bridgeToggleIndex(path); index >= 0 {
-		row := dashboardBridges[index]
-		delete(w.toggleErrors, row.openID)
-		if w.launchErrorID == row.openID {
-			w.launchErrorID = 0
-		}
-		if w.launchRestartID == row.openID {
-			w.launchRestartID = 0
-		}
-	}
 	if name := launchName(path); name != "" {
-		w.launchErrorID = 0
-		w.launchRestartID = 0
-		w.pendingLaunchID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity, "/api/workbuddy/open": idOpenWorkBuddy}[path]
-		delete(w.toggleErrors, w.pendingLaunchID)
+		for _, row := range dashboardBridges {
+			if row.name == name {
+				w.pendingLaunchID = row.openID
+				delete(w.launches, row.openID)
+				delete(w.toggleErrors, row.openID)
+			}
+		}
 		w.notice = ""
 	}
+	w.activePath = path
+	revision := w.stateRevision
 	w.render()
 	go func() {
 		out, err := w.request(path, value)
-		w.events <- event{path: path, value: out, err: err}
+		w.events <- event{path: path, value: out, err: err, revision: revision}
 		proc("PostMessageW", w.Handle, eventMessage, 0, 0)
 	}()
 }
@@ -504,12 +536,7 @@ func (w *Window) render() {
 		on := serviceSelected(w.status, name)
 		if !serviceAllowed(w.status, name) {
 			delete(w.toggleErrors, row.openID)
-			if w.launchErrorID == row.openID {
-				w.launchErrorID = 0
-			}
-			if w.launchRestartID == row.openID {
-				w.launchRestartID = 0
-			}
+			delete(w.launches, row.openID)
 		}
 		if w.visualInitialized && on != w.lastToggle[i] {
 			from := w.toggleAmount(i, w.lastToggle[i])
@@ -521,8 +548,13 @@ func (w *Window) render() {
 	w.surface = nil
 	w.staticSurface = nil
 	w.layout()
+	pending := w.pendingRecovery() != 0
 	for _, c := range w.controls {
 		show := c.view == "all" || c.view == w.view || (c.view == "sign-in" && (w.view == "idle" || w.view == "token"))
+		if c.view == "restore" {
+			row := dashboardBridges[c.id-idRestoreFirst]
+			show = pending && provider(w.status, row.field).phase == "pending_restore"
+		}
 		if c.id == 8 {
 			_, _, show = w.usage()
 			show = show && w.view == "connected"
@@ -530,7 +562,7 @@ func (w *Window) render() {
 		if c.id == 12 {
 			// An empty STATIC still paints its background. On the connected
 			// page status belongs to the affected provider row, never a header.
-			show = w.view != "connected" && w.view != "starting" && (w.notice != "" || text(w.status["error"]) != "" || w.view == "bridge-error" || w.view == "settings" || w.view == "device")
+			show = w.view == "connected" && w.disconnectFailed || w.view != "connected" && w.view != "starting" && (pending || w.notice != "" || text(w.status["error"]) != "" || w.view == "bridge-error" || w.view == "settings" || w.view == "device")
 		}
 		visible := uintptr(0)
 		if show {
@@ -547,16 +579,11 @@ func (w *Window) render() {
 			if w.view == "starting" {
 				enabled = 0
 			}
-			if c.id == idLogin && w.tokenValue() == "" {
+			if c.id == idLogin && w.tokenValue() == "" || pending && (c.id == idLogin || c.id == idToken) {
 				enabled = 0
 			}
-			for service, id := range map[string]int{"codex": idCodex, "claude": idClaude, "grok": idGrok, "antigravity": idAntigravity, "workbuddy": idWorkBuddy} {
-				if c.id == id && !serviceAllowed(w.status, service) {
-					enabled = 0
-				}
-			}
-			for _, launch := range dashboardBridges {
-				if c.id == launch.openID && !w.bridgeLauncherEnabled(c.id) {
+			for i, row := range dashboardBridges {
+				if (c.id == row.toggleID || c.id == idRestoreFirst+i) && !w.canToggle(i) || c.id == row.openID && !w.bridgeLauncherEnabled(c.id) {
 					enabled = 0
 				}
 			}
@@ -583,22 +610,22 @@ func (w *Window) render() {
 	w.setText(6, w.code)
 	copyLabel, _ := copyButtonFeedback(w.copiedUntil, time.Now())
 	w.setText(idCopy, copyLabel)
-	if w.busy && (w.view == "token" || w.view == "idle") {
+	if w.activePath == "/api/token-login" {
 		w.setText(idLogin, "Verifying…")
 	} else {
 		w.setText(idLogin, "Connect")
 	}
-	display := tokenxUsage(w.status)
-	w.setText(idUsageTitle, display.Title)
-	w.setText(idUsageSync, display.Sync)
-	w.setText(idUsageAmount, display.Used+" "+display.Limit)
-	w.setText(idUsageRemaining, display.Remaining)
-	w.setText(idUsageReset, display.Reset)
-	w.setText(idExpiry, display.Expiry)
+	w.renderUsage(tokenxUsage(w.status))
 	if w.verification != "" {
 		w.setText(idBrowser, w.verification)
 	}
 	notice := w.notice
+	if w.view == "connected" && w.disconnectFailed {
+		notice = launchMessages["disconnect_failed"]
+	}
+	if pending && notice == "" {
+		notice = launchMessages["provider_restore_hint"]
+	}
 	if notice == "" && w.view == "starting" {
 		notice = "Starting TokenX…"
 	}
@@ -616,10 +643,34 @@ func (w *Window) render() {
 	w.setText(12, notice)
 	w.applyTheme()
 	w.syncAnimation()
-	proc("RedrawWindow", w.Handle, 0, 0, 0x85)
+	w.redrawDashboard()
+}
+func (w *Window) renderUsage(display usageDisplay) {
+	w.setText(idUsageTitle, display.Title)
+	w.setText(idUsageSync, display.Sync)
+	w.setText(idUsageAmount, display.Used+" "+display.Limit)
+	w.setText(idUsageRemaining, display.Remaining)
+	w.setText(idUsageReset, display.Reset)
+	w.setText(idExpiry, display.Expiry)
 }
 func text(v any) string           { s, _ := v.(string); return s }
 func object(v any) map[string]any { m, _ := v.(map[string]any); return m }
+
+// Schedule the nearest row deadline independently of status polling. User
+// actions can replace a notice without changing another row's expiry time.
+func (w *Window) scheduleLaunchNotices() {
+	proc("KillTimer", w.Handle, launchNoticeTimer)
+	var next time.Time
+	for _, n := range w.launches {
+		if next.IsZero() || n.until.Before(next) {
+			next = n.until
+		}
+	}
+	if !next.IsZero() {
+		proc("SetTimer", w.Handle, launchNoticeTimer, uintptr(max(1, time.Until(next).Milliseconds())), 0)
+	}
+}
+
 func (w *Window) accept(e event) {
 	if strings.HasPrefix(e.path, "/api/inbox") || strings.HasPrefix(e.path, "/api/update/") {
 		w.acceptCommunication(e)
@@ -634,50 +685,45 @@ func (w *Window) accept(e event) {
 		}
 		return
 	}
+	if i := bridgeToggleIndex(e.path); i >= 0 {
+		w.acceptProvider(i, e)
+		return
+	}
 	if e.path == "refresh" {
 		if e.revision != w.stateRevision {
 			return
 		}
-		if e.err == nil && reflect.DeepEqual(w.status, e.value) && reflect.DeepEqual(w.settings, e.settings) {
-			return
-		}
-		if e.value != nil {
-			if e.value["connected"] != true || text(object(e.value["inbox"])["licenseId"]) != text(object(w.status["inbox"])["licenseId"]) {
-				w.closeCommunications()
-				w.toggleErrors = nil
-				w.launchErrorID = 0
-				w.launchRestartID = 0
-			}
-			w.status = e.value
-			w.captureAboutMetadata(e.value)
-			w.view = dashboardViewForStatus(w.view, w.status)
-		}
-		if e.settings != nil {
-			w.settings = e.settings
-		}
-		if e.err != nil {
-			w.notice = e.err.Error()
-		}
-		w.render()
-		w.renderCommunications()
+		w.acceptRefresh(e)
 		return
 	}
-	w.busy = false
+	w.busy, w.activePath = false, ""
+	launchID := w.pendingLaunchID
 	w.pendingLaunchID = 0
+	w.applyProviderReply(e.value)
+	if w.launches == nil {
+		w.launches = launchNotices{}
+	}
 	w.notice = ""
 	if e.err != nil {
 		w.notice = e.err.Error()
-		if launchName(e.path) != "" {
-			w.notice = ""
-			w.launchErrorID = map[string]int{"/api/claude/open": idOpenClaude, "/api/codex/open": idOpenCodex, "/api/grok/open": idOpenGrok, "/api/antigravity/open": idOpenAntigravity, "/api/workbuddy/open": idOpenWorkBuddy}[e.path]
-			w.noticeUntil = time.Now().Add(6 * time.Second)
-		}
-		if index := bridgeToggleIndex(e.path); index >= 0 {
-			row := dashboardBridges[index]
-			if w.toggleErrors == nil {
-				w.toggleErrors = map[int]string{}
+		if launchID != 0 {
+			notice := launchNotice{label: "Open failed", until: time.Now().Add(6 * time.Second)}
+			code := text(e.value["error"])
+			if launchID == idOpenGrok && code == "grok_build_unreviewed" {
+				notice.label, notice.detail = launchMessages["provider_unsupported_version"], launchMessages[code]
+			} else if launchID == idOpenWorkBuddy {
+				switch code {
+				case "workbuddy_install_pending", "workbuddy_not_installed", "workbuddy_custom_models_unavailable", "workbuddy_model_format":
+					notice.label = launchMessages["provider_"+strings.TrimPrefix(code, "workbuddy_")]
+					notice.detail = launchMessages["provider_detail_"+code]
+				}
 			}
-			w.toggleErrors[row.openID] = bridgeToggleFailureLabel(w.status[row.field] == true, e.err.Error())
+			w.launches[launchID] = notice
+			w.scheduleLaunchNotices()
+			w.notice = ""
+		}
+		if e.path == "/api/disconnect" {
+			w.disconnectFailed = true
 			w.notice = ""
 		}
 		if e.path == "/api/token-login" {
@@ -720,6 +766,7 @@ func (w *Window) accept(e event) {
 			w.tokenInvalid = false
 			w.device = ""
 			w.view = "connected"
+			w.status["connected"] = true
 			w.setText(idToken, "")
 			w.refresh()
 			w.focus = w.control(idClaude)
@@ -743,9 +790,12 @@ func (w *Window) accept(e event) {
 		w.settings = e.value
 		w.notice = "Settings saved."
 	case "/api/disconnect":
-		w.launchErrorID = 0
-		w.launchRestartID = 0
-		w.noticeUntil = time.Time{}
+		w.launches = nil
+		w.providerActions = [5]providerAction{}
+		w.tokenInvalid = false
+		w.setText(idToken, "")
+		delete(w.status, "usage")
+		delete(w.status, "quota")
 		w.toggleErrors = nil
 		w.view = "idle"
 		w.focus = w.control(idToken)
@@ -756,26 +806,15 @@ func (w *Window) accept(e event) {
 		}
 		w.status["connected"] = false
 		w.refresh()
-	case "/api/codex/open", "/api/claude/open", "/api/grok/open", "/api/antigravity/open", "/api/workbuddy/open":
-		w.notice = ""
-	case "/api/toggle-codex", "/api/toggle-claude", "/api/toggle-grok", "/api/toggle-antigravity", "/api/toggle-workbuddy":
-		for _, field := range []string{"codexEnabled", "claudeEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"} {
-			if enabled, ok := e.value[field].(bool); ok {
-				w.status[field] = enabled
-			}
-		}
-		w.refresh()
 	default:
 		w.refresh()
 	}
-	if e.value["restartRequired"] == true {
-		w.notice = ""
-		w.launchErrorID = 0
-		w.launchRestartID = idOpenAntigravity
-		if index := bridgeToggleIndex(e.path); index >= 0 {
-			w.launchRestartID = dashboardBridges[index].openID
+	if e.value["restartRequired"] == true && object(e.value["providers"]) == nil {
+		if launchID == 0 {
+			launchID = idOpenAntigravity
 		}
-		w.noticeUntil = time.Now().Add(10 * time.Second)
+		w.launches[launchID] = launchNotice{label: launchMessages["provider_needs_restart"], until: time.Now().Add(10 * time.Second)}
+		w.scheduleLaunchNotices()
 	}
 	w.render()
 	w.restoreFocus()
@@ -784,6 +823,9 @@ func (w *Window) accept(e event) {
 	}
 }
 func (w *Window) restoreFocus() {
+	if id := w.pendingRecovery(); id != 0 {
+		w.focus = w.control(id)
+	}
 	focus := w.focus
 	w.focus = 0
 	if focus != 0 && proc("IsWindowVisible", focus) != 0 && proc("IsWindowEnabled", focus) != 0 {
@@ -791,6 +833,12 @@ func (w *Window) restoreFocus() {
 	}
 }
 func (w *Window) command(id int) {
+	if i := id - idRestoreFirst; i >= 0 && i < len(dashboardBridges) {
+		if (w.view == "idle" || w.view == "token") && provider(w.status, dashboardBridges[i].field).phase == "pending_restore" {
+			w.command(dashboardBridges[i].toggleID)
+		}
+		return
+	}
 	switch id {
 	case 10:
 		proc("SendMessageW", w.control(idStartup), 0xf5, 0, 0)
@@ -1015,7 +1063,7 @@ func (w *Window) applyTheme() {
 		}
 		syscall.NewLazyDLL("uxtheme.dll").NewProc("SetWindowTheme").Call(c.handle, uintptr(unsafe.Pointer(wide(theme))), 0)
 	}
-	proc("RedrawWindow", w.Handle, 0, 0, 0x85)
+	w.redrawDashboard()
 }
 func systemDark() bool {
 	adv := syscall.NewLazyDLL("advapi32.dll")
@@ -1077,6 +1125,13 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		}
 		return 0
 	case 0x113:
+		if wp == launchNoticeTimer {
+			if w.launches.expire(time.Now()) && w.view != "quitting" {
+				w.render()
+			}
+			w.scheduleLaunchNotices()
+			return 0
+		}
 		if wp == 3 {
 			proc("KillTimer", hwnd, 3)
 			w.copiedUntil = time.Time{}
@@ -1084,37 +1139,15 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			return 0
 		}
 		if wp == 2 {
-			wasAnimating := w.animation
-			w.syncAnimation()
-			if wasAnimating {
-				w.phase += 0.05
-				w.surface = nil
-				if w.visualMoving() || !w.animation {
-					w.layout()
-					proc("RedrawWindow", hwnd, 0, 0, 0x85)
-				} else {
-					_, _, usage := w.usage()
-					if w.view == "connected" {
-						for i := range dashboardBridges {
-							y := int(dashboardPanelTop(i, usage))
-							r := rect{int32(96 * w.dpi / 96), int32((y + 20) * w.dpi / 96), int32(114 * w.dpi / 96), int32((y + 36) * w.dpi / 96)}
-							proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&r)), 0)
-						}
-					} else if w.view == "device" {
-						r := rect{int32(32 * w.dpi / 96), int32(424 * w.dpi / 96), int32(47 * w.dpi / 96), int32(441 * w.dpi / 96)}
-						proc("InvalidateRect", hwnd, uintptr(unsafe.Pointer(&r)), 0)
-					}
+			if w.animation {
+				if !w.visualMoving() && (w.view != "connected" || w.highContrast || !anyServiceActive(w.status)) {
+					w.syncAnimation()
 				}
+				w.advanceAnimation()
 			}
 			return 0
 		}
 		if w.view != "quitting" {
-			if !w.noticeUntil.IsZero() && time.Now().After(w.noticeUntil) {
-				w.launchErrorID = 0
-				w.launchRestartID = 0
-				w.noticeUntil = time.Time{}
-				w.render()
-			}
 			w.refresh()
 			if w.device != "" && !w.busy && time.Now().After(w.nextPoll) {
 				if time.Now().After(w.deviceExpiry) {
@@ -1208,6 +1241,10 @@ func windowProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		proc("KillTimer", hwnd, 1)
 		proc("KillTimer", hwnd, 2)
 		proc("KillTimer", hwnd, 3)
+		proc("KillTimer", hwnd, launchNoticeTimer)
+		for i := range w.providerTips {
+			w.setProviderTooltip(i, "")
+		}
 		w.removeTray()
 		for _, f := range []uintptr{w.font, w.heading, w.small, w.tiny, w.bold, w.codeFont, w.inputFont, w.symbolFont, w.badgeFont, w.valueFont, w.footerFont, w.smallBold, w.tinyBold} {
 			if f != 0 {
@@ -1249,7 +1286,7 @@ func Run(app *bridge.App, hidden bool) error {
 	}
 	w.fonts()
 	w.updateIcons()
-	class := windowClass{Procedure: syscall.NewCallback(windowProc), Icon: w.icon, SmallIcon: w.smallIcon, Cursor: proc("LoadCursorW", 0, 32512), Background: 6, Name: wide("TokenXNativeWindow")}
+	class := windowClass{Procedure: syscall.NewCallback(windowProc), Icon: w.icon, SmallIcon: w.smallIcon, Cursor: proc("LoadCursorW", 0, 32512), Name: wide("TokenXNativeWindow")}
 	class.Size = uint32(unsafe.Sizeof(class))
 	if atom, _, err := user.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&class))); atom == 0 {
 		return err

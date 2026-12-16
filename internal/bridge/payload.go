@@ -138,6 +138,7 @@ func payloadTooLargeResponse(p PayloadInfo) object {
 
 type payloadContextKey struct{}
 type payloadRecovery struct {
+	epoch                  context.Context
 	mu                     sync.Mutex
 	requestID              string
 	receivedBytes          int64
@@ -293,6 +294,52 @@ func compressionRejection(status int, raw []byte) bool {
 	}
 	return false
 }
+
+// A generic 408 can mean a timeout after inference started. Only the explicit
+// upload failure is safe to retry. Never match text echoed inside a response,
+// a nested authorization error, a model timeout or an SSE event.
+func requestBodyTimeout(response *http.Response, data []byte) bool {
+	if response.StatusCode != http.StatusRequestTimeout ||
+		strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream") ||
+		response.Header.Get("Retry-After") != "" {
+		return false
+	}
+	message := strings.TrimSpace(string(data))
+	if strings.HasPrefix(message, "{") {
+		body, err := decodeObject(data)
+		if err != nil || body["output"] != nil || body["usage"] != nil || body["response"] != nil {
+			return false
+		}
+		if detail := obj(body["error"]); detail != nil {
+			if !timeoutFields(detail) || !timeoutFields(body) {
+				return false
+			}
+			message = str(detail["message"])
+		} else if timeoutFields(body) {
+			message = str(body["error"])
+			if message == "" {
+				message = str(body["message"])
+			}
+		} else {
+			return false
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(message)) {
+	case "timed out reading request body", "timed out reading request body.",
+		"timed out reading request body. try again, or use a smaller request size.":
+		return true
+	}
+	return false
+}
+
+func timeoutFields(detail object) bool {
+	for _, key := range []string{"type", "code"} {
+		if value := detail[key]; value != nil && !contains([]string{"request_timeout", "request_body_timeout", "timeout", "invalid_request_error", "error"}, str(value)) {
+			return false
+		}
+	}
+	return true
+}
 func syntheticPayloadResponse(req *http.Request, state *payloadRecovery, rawBytes, wireBytes int, recovery string) *http.Response {
 	info := PayloadInfo{Source: "upstream", RequestBytes: int64(rawBytes), WireBytes: int64(wireBytes), Recovery: recovery}
 	if state != nil {
@@ -314,14 +361,14 @@ func syntheticPayloadResponse(req *http.Request, state *payloadRecovery, rawByte
 }
 
 // Callers attach one recovery context to the original request, outside their
-// authentication and compatibility loops. Only an explicit payload rejection
-// permits recovery: one lossless gzip retry and one older-image reduction.
+// authentication and compatibility loops. An explicit upload timeout shares
+// the lossless gzip budget with 413. Only a confirmed size error can omit images.
 // Network failures, 5xx, or stream interruptions never trigger replay.
 // beforeRetry reruns current access/source guards and may replace Authorization.
 func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, beforeRetry func(context.Context, *http.Request) error) (*http.Response, error) {
 	state := payloadState(req.Context())
 	if state == nil {
-		return client.Do(req)
+		return timedUpstream(client, req)
 	}
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -360,11 +407,15 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 	if err := selectWire(); err != nil {
 		return nil, err
 	}
+	var uploadTimeout *http.Response
 	for {
+		if state.epoch != nil && state.epoch.Err() != nil {
+			return nil, context.Canceled
+		}
 		current := payloadRequest(req, wire, compressed)
 		state.attempts++
 		started := time.Now()
-		response, err := client.Do(current)
+		response, err := timedUpstream(client, current)
 		if state.diagnostics != nil {
 			event := object{"kind": "upstream_response", "source": "upstream", "requestId": state.requestID, "path": req.URL.Path, "attempt": state.attempts, "receivedBytes": state.receivedBytes, "requestBytes": len(raw), "wireBytes": len(wire), "encoding": "identity", "elapsedMs": time.Since(started).Milliseconds()}
 			if compressed {
@@ -405,6 +456,14 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 			}
 			response.Body = io.NopCloser(bytes.NewReader(data))
 			response.ContentLength = int64(len(data))
+			if uploadTimeout != nil && compressed && compressionRejection(response.StatusCode, data) {
+				// The service rejected the encoding. Preserve the original 408,
+				// not a synthetic size error or a second uncompressed replay.
+				state.compressionUnsupported = true
+				_ = response.Body.Close()
+				return uploadTimeout, nil
+			}
+			uploadTimeout = nil
 			overflow := classifyPayloadOverflow(response.StatusCode, data)
 			recovery := "rejected"
 			if compressed && compressionRejection(response.StatusCode, data) {
@@ -415,7 +474,8 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 				recovery = "unsupported"
 			}
 			shouldRetry, retryKind := false, ""
-			if overflow.kind == "bytes" && eligible && !state.attempted {
+			uploadFailed := eligible && responsesPayloadPath(req.URL.Path) && requestBodyTimeout(response, data)
+			if (overflow.kind == "bytes" || uploadFailed) && eligible && !state.attempted {
 				state.attempted = true
 				if err = selectWire(); err != nil {
 					_ = response.Body.Close()
@@ -423,6 +483,13 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 				}
 				shouldRetry = compressed
 				retryKind = "gzip_retry"
+				if uploadFailed && shouldRetry {
+					original := new(http.Response)
+					*original = *response
+					original.Body = io.NopCloser(bytes.NewReader(data))
+					uploadTimeout = original
+					retryKind = "upload_timeout_gzip"
+				}
 				if !compressed {
 					recovery = "not_smaller"
 				}

@@ -130,6 +130,15 @@ func (a *App) injectAntigravity(parent context.Context) error {
 	if err != nil {
 		return fmt.Errorf("Antigravity model discovery: %w", err)
 	}
+	return a.applyAntigravityCatalog(ctx, raw, state, stale)
+}
+
+func (a *App) applyAntigravityCatalog(ctx context.Context, raw []object, state session, stale func() bool) error {
+	valid := func() bool {
+		current := a.snapshot()
+		return !stale() && ctx.Err() == nil && current.Token == state.Token && current.Antigravity &&
+			(a.license == nil || a.licensedContextValid(ctx) && a.license.CanLaunch("antigravity", state.Token))
+	}
 	protocol, err := a.antigravityWireProtocol()
 	if err != nil {
 		return err
@@ -138,7 +147,7 @@ func (a *App) injectAntigravity(parent context.Context) error {
 	if err != nil {
 		return errors.New("This Copilot account has no compatible Gemini models for Antigravity")
 	}
-	if stale() || ctx.Err() != nil || a.snapshot().Token != state.Token || !a.snapshot().Antigravity {
+	if !valid() {
 		return errors.New("Antigravity session changed during preparation")
 	}
 	key, err := a.localGatewayKey("antigravity-gateway.key", true)
@@ -154,6 +163,7 @@ func (a *App) injectAntigravity(parent context.Context) error {
 	if antigravitySameValue(live["gateway"], injected["gateway"]) && antigravitySameValue(live["models"], injected["models"]) {
 		return nil
 	}
+	originalGateway, originalModels := live["gateway"], live["models"]
 	for field, value := range injected {
 		live[field] = value
 	}
@@ -166,10 +176,18 @@ func (a *App) injectAntigravity(parent context.Context) error {
 	if err == nil && !bytes.Equal(current, before) {
 		err = errors.New("Antigravity config.json changed during preparation; it was left unchanged")
 	}
-	if err == nil && (stale() || ctx.Err() != nil) {
+	if err == nil && !valid() {
 		err = errors.New("Antigravity session changed during preparation")
 	}
 	if err == nil {
+		// The client only reads this configuration during process startup.
+		// Persist the old revision before the write, including across bridge restarts.
+		loaded := a.path("antigravity-loaded.json")
+		if _, e := os.Stat(loaded); errors.Is(e, os.ErrNotExist) && before != nil {
+			if e = writeJSON(loaded, digest(object{"gateway": originalGateway, "models": originalModels})); e != nil {
+				return e
+			}
+		}
 		err = writeAtomic(path, after)
 	}
 	if err != nil {

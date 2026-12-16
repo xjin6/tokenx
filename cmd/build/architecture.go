@@ -19,9 +19,19 @@ const (
 	macArmZIP          = "TokenX-macOS-arm64.zip"
 	macIntelZIP        = "TokenX-macOS-x64.zip"
 	legacyUniversalZIP = "TokenX.zip"
+	windowsExecutable  = "TokenX.exe"
+	windowsZIP         = "TokenX_Windows.zip"
 )
 
 func releasePlans(target, architecture string) ([]releasePlan, error) {
+	if target == "all" {
+		if architecture != "" {
+			return nil, errors.New("-target all selects darwin/arm64 and windows/amd64 automatically")
+		}
+		arm, _ := planRelease("darwin", "arm64")
+		win, _ := planRelease("windows", "amd64")
+		return []releasePlan{arm, win}, nil
+	}
 	if target == "darwin" && architecture == "" {
 		arm, _ := planRelease(target, "arm64")
 		return []releasePlan{arm}, nil
@@ -40,7 +50,7 @@ func planRelease(target, architecture string) (releasePlan, error) {
 		if architecture != "" && architecture != "amd64" {
 			return p, errors.New("Windows currently supports -arch amd64 only")
 		}
-		p.Architecture, p.Architectures, p.Filename = "amd64", []string{"amd64"}, "TokenX.exe"
+		p.Architecture, p.Architectures, p.Filename = "amd64", []string{"amd64"}, windowsExecutable
 	case "darwin":
 		p.Architecture = architecture
 		switch architecture {
@@ -91,7 +101,7 @@ func macArchitectures(architectures []string) ([]macArchitecture, error) {
 	return result, nil
 }
 
-var releaseFiles = []string{"TokenX.exe", macArmZIP, macIntelZIP, legacyUniversalZIP}
+var releaseFiles = []string{windowsExecutable, windowsZIP, macArmZIP, macIntelZIP, legacyUniversalZIP}
 
 func buildDateStamp(created time.Time) string {
 	return created.In(time.FixedZone("Asia/Shanghai", 8*60*60)).Format("2006-01-02")

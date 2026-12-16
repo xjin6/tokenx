@@ -140,6 +140,269 @@ func TestWindowsWindowAndCanvasStayFullyOpaque(t *testing.T) {
 	}
 }
 
+func TestWindowsProviderActionsAndIndependentLaunchFeedback(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	root := t.TempDir()
+	a, err := bridge.New(bridge.Options{Home: root, License: uiTestLicense(t, root), CodexHome: filepath.Join(root, ".codex")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.app = a
+	defer a.Stop()
+	w.polling.Store(true)
+	w.client = &http.Client{Transport: previewTransport(func(r *http.Request) (*http.Response, error) {
+		code, body := 200, "{}"
+		switch r.URL.Path {
+		case "/api/claude/open", "/api/disconnect":
+			code, body = 400, `{"error":"desktop_not_found"}`
+		case "/api/grok/open":
+			code, body = 400, `{"error":"grok_build_unreviewed"}`
+		case "/api/workbuddy/open":
+			code, body = 400, `{"error":"workbuddy_install_pending"}`
+		case "/api/cancel-codex":
+			body = `{"providers":{"codex":{"phase":"paused"},"workbuddy":{"phase":"failed","reason":"catalog_unavailable"}}}`
+		case "/api/toggle-workbuddy":
+			body = `{"providers":{"codex":{"phase":"paused"},"workbuddy":{"phase":"active"}},"workbuddyEffectiveActive":true}`
+		case "/api/toggle-claude":
+			body = `{"providers":{"claude":{"phase":"paused"}}}`
+		default:
+			return nil, fmt.Errorf("unexpected path %q", r.URL.Path)
+		}
+		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	press := func(id int, path string) {
+		t.Helper()
+		w.command(id)
+		select {
+		case e := <-w.events:
+			if e.path != path {
+				t.Fatalf("expected %s got %s", path, e.path)
+			}
+			w.accept(e)
+		case <-time.After(3 * time.Second):
+			t.Fatal("no reply for " + path)
+		}
+	}
+	w.status["workbuddyEffectiveActive"] = false
+	w.status["providers"] = map[string]any{
+		"codex":     map[string]any{"phase": "preparing"},
+		"workbuddy": map[string]any{"phase": "failed", "reason": "catalog_unavailable"},
+	}
+	w.render()
+	if proc("IsWindowEnabled", w.control(idOpenCodex)) != 0 || proc("IsWindowEnabled", w.control(idCodex)) == 0 {
+		t.Fatal("preparation should allow only cancellation")
+	}
+	press(idOpenClaude, "/api/claude/open")
+	until := w.launches[idOpenClaude].until
+	press(idCodex, "/api/cancel-codex")
+	if label, _ := w.bridgeRowState(4); label != "Catalog failed · Retry" {
+		t.Fatal("unrelated cancellation lost provider error", label)
+	}
+	press(idWorkBuddy, "/api/toggle-workbuddy")
+	if !w.bridgeLauncherEnabled(idOpenWorkBuddy) || until.IsZero() || w.launches[idOpenClaude].until != until {
+		t.Fatal("other controls changed Claude's deadline or retry failed")
+	}
+	if !w.launches.expire(until) {
+		t.Fatal("Claude launch failure never expired")
+	}
+	w.render()
+	if label, _ := w.bridgeRowState(1); label != "Active" {
+		t.Fatal(label)
+	}
+	press(idOpenWorkBuddy, "/api/workbuddy/open")
+	if label, _ := w.bridgeRowState(4); label != "Check install · Retry" || !strings.Contains(w.providerTips[4].hint, "update finish") || !w.bridgeLauncherEnabled(idOpenWorkBuddy) {
+		t.Fatal("temporary installation change must preserve the active bridge and explain retry", label)
+	}
+	w.launches.expire(w.launches[idOpenWorkBuddy].until)
+	w.render()
+	if label, _ := w.bridgeRowState(4); label != "Active" || w.providerTips[4].hint != "" {
+		t.Fatal("stale WorkBuddy launch feedback", label)
+	}
+	w.status["grokEnabled"] = true
+	w.status["grokEffectiveActive"] = true
+	w.status["grokDesktopLaunchSupported"] = true
+	w.render()
+	press(idOpenGrok, "/api/grok/open")
+	if label, _ := w.bridgeRowState(2); label != "Unsupported version" || !strings.Contains(w.providerTips[2].hint, "Grok Build") || !w.bridgeLauncherEnabled(idOpenGrok) {
+		t.Fatal("unreviewed update must be distinct from a missing app", label)
+	}
+	w.post("/api/disconnect", map[string]any{})
+	select {
+	case e := <-w.events:
+		w.accept(e)
+	case <-time.After(3 * time.Second):
+		t.Fatal("disconnect timeout")
+	}
+	if !w.disconnectFailed || w.view != "connected" || proc("IsWindowVisible", w.control(12)) == 0 {
+		t.Fatal("could not see disconnect failure")
+	}
+	w.disconnectFailed = false
+	w.setText(idToken, "old input")
+	w.accept(event{path: "/api/disconnect", value: map[string]any{"next": "token", "providers": map[string]any{"claude": map[string]any{"phase": "pending_restore"}}}})
+	if w.view != "token" || w.tokenValue() != "" || proc("IsWindowVisible", w.control(idRestoreFirst+1)) == 0 || proc("IsWindowEnabled", w.control(idToken)) != 0 {
+		t.Fatal("no signed-out recovery or empty focused token field")
+	}
+	w.command(idConnect)
+	if w.busy || proc("IsWindowEnabled", w.control(idLogin)) != 0 {
+		t.Fatal("sign-in allowed before pending restore")
+	}
+	press(idRestoreFirst+1, "/api/toggle-claude")
+	if proc("IsWindowVisible", w.control(idRestoreFirst+1)) != 0 {
+		t.Fatal("completed restore still offered")
+	}
+}
+
+func TestWorkBuddyCompatibilityUsesNativeTooltip(t *testing.T) {
+	w := isolatedPaintWindow(t, 144)
+	w.status["workbuddyEnabled"] = true
+	w.status["workbuddyEffectiveActive"] = true
+	w.status["workbuddyCompatibility"] = []any{
+		map[string]any{"edition": "international", "version": "5.13.1", "reason": ""},
+		map[string]any{"edition": "domestic", "version": "8.0.0", "reason": "custom_models_unavailable"},
+	}
+	w.render()
+	const getToolCount = 0x400 + 13
+	if w.providerTips[4].handle == 0 || proc("SendMessageW", w.providerTips[4].handle, getToolCount, 0, 0) != 3 {
+		t.Fatal("tooltip missing from the row, switch or launcher")
+	}
+	var title [256]uint16
+	proc("GetWindowTextW", w.control(idWorkBuddy), uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
+	if got := syscall.UTF16ToString(title[:]); !strings.Contains(got, "WorkBuddy 8.0.0 — Custom models unavailable") || strings.Contains(got, "5.13.1") || !w.bridgeLauncherEnabled(idOpenWorkBuddy) {
+		t.Fatal("only the restricted edition should have a warning", got)
+	}
+	w.status["providers"] = map[string]any{"workbuddy": map[string]any{
+		"phase": "failed", "reason": "model_format", "detail": "workbuddy_model_format",
+	}}
+	w.render()
+	if label, _ := w.bridgeRowState(4); label != "Check models.json" || !strings.Contains(w.providerTips[4].hint, "left it unchanged") || w.bridgeLauncherEnabled(idOpenWorkBuddy) {
+		t.Fatal("unrecognized settings must show the file-specific reason and disable launch", label)
+	}
+	w.view = "idle"
+	w.render()
+	if w.providerTips[4].handle != 0 {
+		t.Fatal("stale compatibility tooltip after leaving connected view")
+	}
+}
+
+func TestProviderFailureDetailUsesNativeTooltip(t *testing.T) {
+	w := isolatedPaintWindow(t, 144)
+	w.status["providers"] = map[string]any{"codex": map[string]any{
+		"phase": "failed", "reason": "configuration_failed", "detail": "catalog_write",
+	}}
+	w.render()
+	const getToolCount = 0x400 + 13
+	if w.providerTips[0].handle == 0 || proc("SendMessageW", w.providerTips[0].handle, getToolCount, 0, 0) != 3 {
+		t.Fatal("Codex failure detail tooltip is missing")
+	}
+	var title [512]uint16
+	proc("GetWindowTextW", w.control(idCodex), uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
+	if !strings.Contains(syscall.UTF16ToString(title[:]), "The Codex model catalog could not be updated") {
+		t.Fatal("Codex failure detail is missing from the accessible name")
+	}
+}
+
+func TestWindowsPollingDoesNotInvalidateUnchangedDashboard(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	base, frames := w.surface, w.pageAt
+	oldUsage := object(w.status["usage"])
+	now := time.Now()
+	usage := map[string]any{"tracked": true, "usedSeconds": 3781.0, "remainingSeconds": 3419.0, "limitSeconds": 7200.0, "lastSyncedAgoSeconds": 5.0}
+	next := map[string]any{}
+	for k, v := range w.status {
+		next[k] = v
+	}
+	// Advance a lease, a model timestamp and the sub-minute display clock.
+	// The visible minute labels and progress-bar pixel are unchanged.
+	next["usage"] = usage
+	next["modelRefreshAt"] = now.Unix()
+	next["serverTime"] = now.Unix()
+	next["leaseExpiresAt"] = now.Add(time.Minute).Unix()
+	w.accept(event{path: "refresh", revision: w.stateRevision, value: next, settings: w.settings})
+	if w.surface != base || w.pageAt != frames || numeric(object(w.status["usage"])["usedSeconds"]) == numeric(oldUsage["usedSeconds"]) {
+		t.Fatal("an invisible clock update discarded the frame or failed to refresh state")
+	}
+	if proc("GetUpdateRect", w.Handle, 0, 0) != 0 || proc("GetUpdateRect", w.control(idCodex), 0, 0) != 0 {
+		t.Fatal("an unchanged clock update invalidated the native window or its switches")
+	}
+	advanced := map[string]any{}
+	for k, v := range next {
+		advanced[k] = v
+	}
+	advanced["usage"] = map[string]any{"tracked": true, "usedSeconds": 3900.0, "remainingSeconds": 3300.0, "limitSeconds": 7200.0, "lastSyncedAgoSeconds": 65.0}
+	w.accept(event{path: "refresh", revision: w.stateRevision, value: advanced, settings: w.settings})
+	if w.usageTarget != 3900.0/7200.0 || !w.usageAt.IsZero() || proc("GetUpdateRect", w.control(idCodex), 0, 0) != 0 {
+		t.Fatal("advancing the usage meter started a window-wide animation or missed its new value")
+	}
+}
+
+func TestWindowsPulseKeepsStaticFrameAndNativeChildren(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	w.animation = true
+	w.surface, w.staticSurface = nil, nil
+	w.rebuildSurface()
+	old, base := w.surface, w.staticSurface
+	if old == nil || base == nil {
+		t.Fatal("steady-state backing surface is missing")
+	}
+	for range 3 {
+		w.advanceAnimation()
+	}
+	if old != w.surface || base != w.staticSurface {
+		t.Fatal("a pulse allocated a full dashboard")
+	}
+	var dirty rect
+	if proc("GetUpdateRect", w.Handle, uintptr(unsafe.Pointer(&dirty)), 0) == 0 || dirty.Left < 90 || dirty.Right > 112 || dirty.Bottom > 320 {
+		t.Fatalf("steady-state pulse invalidated unrelated pixels: %+v", dirty)
+	}
+	for _, id := range []int{idOpenClaude, idCodex, idUsageTitle, idDisconnect, idUpdate} {
+		if proc("GetUpdateRect", w.control(id), 0, 0) != 0 {
+			t.Fatalf("pulse invalidated child %d", id)
+		}
+	}
+}
+
+func TestWindowsProviderRepliesCannotUndoCancellation(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	w.polling.Store(true)
+	w.status["providers"] = map[string]any{"codex": map[string]any{"phase": "preparing", "revision": 4.0}}
+	w.providerActions[0] = providerAction{path: "/api/cancel-codex", revision: 7}
+	w.accept(event{path: "/api/cancel-codex", revision: 7, value: map[string]any{"providers": map[string]any{"codex": map[string]any{"phase": "paused", "revision": 5.0}}}})
+	stale := map[string]any{"providers": map[string]any{"codex": map[string]any{"phase": "active", "revision": 4.0}}}
+	w.accept(event{path: "/api/toggle-codex", revision: 6, value: stale})
+	w.applyProviderReply(stale)
+	if w.bridgeLauncherEnabled(idOpenCodex) || serviceSelected(w.status, "codex") {
+		t.Fatal("a late enable or another row's stale reply undid cancellation")
+	}
+}
+
+func TestWindowsSettingsStopAnimationAfterHoverEvenWithActiveBridges(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	w.view = "settings"
+	w.render()
+	if !anyServiceActive(w.status) {
+		t.Fatal("fixture needs a live bridge behind the settings page")
+	}
+	w.noTransitions = false
+	w.usageAt, w.pageAt = time.Time{}, time.Time{}
+	w.animation = true
+	w.transitioning = true
+	proc("SendMessageW", w.Handle, 0x113, 2, 0)
+	if w.animation || w.transitioning {
+		t.Fatal("settings kept repainting after the final transition frame")
+	}
+}
+
+func TestWindowsSecureStorePauseShowsRecoveryWithoutRawError(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	w.status["verified"] = false
+	w.status["authError"] = "device_store_unavailable"
+	w.render()
+	label, kind := w.bridgeRowState(0)
+	if label != "Storage unavailable" || kind != "error" || w.bridgeLauncherEnabled(idOpenCodex) || !strings.Contains(w.providerTips[0].hint, "Restart your device") {
+		t.Fatalf("storage pause did not expose safe actionable feedback: %s/%s", label, kind)
+	}
+}
+
 func TestWindowsLiveHeaderAndNativeStateRepaints(t *testing.T) {
 	w := isolatedPaintWindow(t, 144)
 	for _, theme := range []string{"dark", "light", "dark", "light"} {
@@ -337,7 +600,7 @@ func TestWindowsToggleFailureStaysOnRowAndActivationErrorIsVisible(t *testing.T)
 	case <-time.After(5 * time.Second):
 		t.Fatal("toggle failure request did not finish")
 	}
-	if label, kind := w.bridgeRowState(4); label != "Unsupported app" || kind != "error" || w.notice != "" {
+	if label, kind := w.bridgeRowState(4); label != "App not found · Retry" || kind != "error" || w.notice != "" {
 		t.Fatal("toggle failure was not retained on the WorkBuddy row", label, kind, w.notice)
 	}
 	if proc("IsWindowVisible", w.control(12)) != 0 {
@@ -345,7 +608,7 @@ func TestWindowsToggleFailureStaysOnRowAndActivationErrorIsVisible(t *testing.T)
 	}
 	name := make([]uint16, 96)
 	proc("GetWindowTextW", w.control(idWorkBuddy), uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
-	if got := syscall.UTF16ToString(name); got != "WorkBuddy, Unsupported app" {
+	if got := syscall.UTF16ToString(name); got != "WorkBuddy, App not found · Retry" {
 		t.Fatal("native switch accessible status missing", got)
 	}
 	w.view = "idle"

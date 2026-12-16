@@ -48,7 +48,7 @@ func serviceAllowed(status map[string]any, name string) bool {
 	return services[name] == true
 }
 func serviceSelected(status map[string]any, name string) bool {
-	return serviceAllowed(status, name) && status[name+"Enabled"] == true
+	return serviceAllowed(status, name) && provider(status, name+"Enabled").active()
 }
 func serviceActive(status map[string]any, name string) bool {
 	if status["connected"] != true {
@@ -91,6 +91,9 @@ func serviceState(status map[string]any, name string) string {
 	}
 	if u["quotaExhausted"] == true || status["pauseReason"] == "daily_limit_reached" {
 		return "Daily limit reached"
+	}
+	if label, _ := deviceIssue(status); label != "" {
+		return label
 	}
 	return "Verification paused"
 }
@@ -137,6 +140,9 @@ func beijingDate(value any) string {
 	return time.Unix(int64(seconds), 0).In(time.FixedZone("Asia/Shanghai", 8*3600)).Format("2006-01-02 15:04") + " · UTC+8"
 }
 func activationError(code string) string {
+	if message := deviceMessage(code); message != "" {
+		return message
+	}
 	messages := map[string]string{
 		"invalid_code":          "That activation code isn't valid. Check the code you received.",
 		"device_mismatch":       "This code is already bound to another device. Contact the administrator to change devices.",
@@ -147,8 +153,6 @@ func activationError(code string) string {
 		"authorization_changed": "Your activation has changed. Please enter your current code again.",
 		"retry_later":           "Please wait a few seconds and try again.",
 		"service_not_enabled":   "This service is not enabled for your activation code.",
-		"device_store_busy":     "Your system's secure storage is busy. Please retry shortly.",
-		"device_store_locked":   "Unlock your system's secure storage, then retry.",
 	}
 	if message, ok := messages[code]; ok {
 		return message
@@ -230,6 +234,9 @@ func tokenxUsage(status map[string]any) usageDisplay {
 		result.Sync = "Synced just now"
 	default:
 		result.Sync = fmt.Sprintf("Synced %d min ago", int(ago/60))
+	}
+	if label, _ := deviceIssue(status); label != "" && result.Sync == "Sync unavailable" {
+		result.Sync = label
 	}
 	if expiry, ok := status["licenseExpiresAt"]; ok {
 		if expiry == nil {

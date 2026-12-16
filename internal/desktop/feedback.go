@@ -1,6 +1,9 @@
 package desktop
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 const copyFeedbackDuration = 2 * time.Second
 
@@ -50,4 +53,99 @@ func dashboardViewForStatus(current string, status map[string]any) string {
 		return "idle"
 	}
 	return current
+}
+
+// The switch and launcher reflect an applied configuration, not a saved request.
+// Older status responses only expose the boolean enabled fields.
+type providerState struct {
+	phase, reason, detail string
+}
+
+func provider(status map[string]any, field string) providerState {
+	all, _ := status["providers"].(map[string]any)
+	row, _ := all[strings.TrimSuffix(field, "Enabled")].(map[string]any)
+	phase, _ := row["phase"].(string)
+	reason, _ := row["reason"].(string)
+	detail, _ := row["detail"].(string)
+	if phase == "" {
+		phase = "paused"
+		if status[field] == true {
+			phase = "active"
+		}
+	}
+	return providerState{phase, reason, detail}
+}
+
+func (p providerState) active() bool {
+	return p.phase == "active" || p.phase == "needs_restart"
+}
+
+func (p providerState) label() (string, string) {
+	switch p.phase {
+	case "active":
+		return "Active", "active"
+	case "paused":
+		return "Paused", "paused"
+	case "preparing":
+		return launchMessages["provider_preparing"], "opening"
+	case "pending_restore", "needs_restart":
+		return launchMessages["provider_"+p.phase], "error"
+	case "failed":
+		switch p.reason {
+		case "catalog_unavailable", "configuration_failed", "storage_failed", "install_pending", "not_installed", "custom_models_unavailable", "model_format":
+			return launchMessages["provider_"+p.reason], "error"
+		}
+	}
+	return launchMessages["provider_failed"], "error"
+}
+
+func (p providerState) detailLabel() string {
+	if p.detail == "" {
+		return ""
+	}
+	return launchMessages["provider_detail_"+p.detail]
+}
+
+type launchNotice struct {
+	label, detail string
+	until         time.Time
+}
+
+type launchNotices map[int]launchNotice
+
+func (notices launchNotices) expire(now time.Time) bool {
+	changed := false
+	for id, v := range notices {
+		if !now.Before(v.until) {
+			delete(notices, id)
+			changed = true
+		}
+	}
+	return changed
+}
+
+type providerAction struct {
+	path     string
+	revision uint64
+}
+
+func deviceIssue(status map[string]any) (string, string) {
+	// Never display an arbitrary diagnostic or raw system error in a row.
+	for _, code := range []any{status["authError"], statusObject(status["usage"])["syncError"], statusObject(status["quota"])["syncError"], statusObject(status["usageDiagnostics"])["lastError"], statusObject(status["aiCreditDiagnostics"])["lastError"]} {
+		key, ok := code.(string)
+		if !ok {
+			continue
+		}
+		if message := deviceMessage(key); message != "" {
+			return launchMessages[key+"_short"], message
+		}
+	}
+	return "", ""
+}
+
+func deviceMessage(code string) string {
+	if !strings.HasPrefix(code, "device_") || launchMessages[code+"_short"] == "" {
+		return ""
+	}
+	return launchMessages[code]
 }

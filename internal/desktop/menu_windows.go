@@ -48,7 +48,7 @@ func (w *Window) createTrayMenu() uintptr {
 	for _, row := range trayBridges {
 		flags := uintptr(0)
 		service := strings.TrimSuffix(row.field, "Enabled")
-		if !connected || w.busy || !serviceAllowed(w.status, service) {
+		if !connected || w.busy || !w.canToggle(bridgeToggleIndex("/api/toggle-"+service)) {
 			flags = 1
 		}
 		if connected && serviceSelected(w.status, service) {
@@ -178,7 +178,7 @@ func (w *Window) activateTrayItem(selected uintptr) {
 		w.showAbout()
 	case idClaude, idCodex, idGrok, idAntigravity, idWorkBuddy:
 		name := map[int]string{idCodex: "codex", idClaude: "claude", idGrok: "grok", idAntigravity: "antigravity", idWorkBuddy: "workbuddy"}[int(selected)]
-		if w.trayConnected() && !w.busy && serviceAllowed(w.status, name) {
+		if w.trayConnected() && !w.busy && w.canToggle(bridgeToggleIndex("/api/toggle-"+name)) {
 			w.command(int(selected))
 		}
 	}

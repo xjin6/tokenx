@@ -49,6 +49,13 @@ func TestReleaseArchitecturePlansIncludeServerCompatibleUniversal(t *testing.T) 
 	if err != nil || len(plans) != 1 || plans[0].Filename != macArmZIP {
 		t.Fatal(plans, err)
 	}
+	plans, err = releasePlans("all", "")
+	if err != nil || len(plans) != 2 || plans[0].Filename != macArmZIP || plans[1].Filename != windowsExecutable {
+		t.Fatal("paired build must keep the Windows updater executable", plans, err)
+	}
+	if _, err = releasePlans("all", "amd64"); err == nil {
+		t.Fatal("ambiguous paired build architecture")
+	}
 	for _, arches := range [][]string{nil, {}, {"arm64", "arm64"}, {"386"}, {"arm64", "amd64", "arm64"}} {
 		if _, err := macArchitectures(arches); err == nil {
 			t.Fatal("invalid architecture list", arches)
@@ -78,7 +85,7 @@ func TestSingleArchitecturePublishKeepsAllOtherPackagesAndDigests(t *testing.T) 
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) != 4 {
+	if len(lines) != len(releaseFiles) {
 		t.Fatal(string(data))
 	}
 	for _, line := range lines {
@@ -99,7 +106,7 @@ func TestArchitectureProvenanceDescribesHostCoverageAndUnpackedSize(t *testing.T
 			t.Fatal(err)
 		}
 		fixture(t, destination, map[string]string{plan.Filename: "synthetic archive"})
-		if err = recordBuild(source, destination, plan, "3.0.0-beta.2", 9000000, map[string]string{"example": "synthetic"}, created); err != nil {
+		if err = recordBuild(source, destination, plan, "3.0.0-beta.2", 9000000, map[string]string{"example": "synthetic"}, created, false); err != nil {
 			t.Fatal(err)
 		}
 		data, err := os.ReadFile(filepath.Join(source, "output", plan.provenanceName()))

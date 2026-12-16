@@ -55,7 +55,18 @@ internal static class DeviceKey
 
     private static void Emit(object result)
     {
-        Console.Out.Write(Json.Serialize(result));
+        // The desktop starts this helper without a console. Changing the
+        // console code page can fail on Windows even with a valid stdout pipe.
+        byte[] bytes = Utf8.GetBytes(Json.Serialize(result));
+        try
+        {
+            using (Stream output = Console.OpenStandardOutput())
+            {
+                output.Write(bytes, 0, bytes.Length);
+                output.Flush();
+            }
+        }
+        finally { Array.Clear(bytes, 0, bytes.Length); }
     }
 
     private static void EnsureStore()
@@ -71,7 +82,28 @@ internal static class DeviceKey
         permissions.AddAccessRule(new FileSystemAccessRule(
             new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
             FileSystemRights.FullControl, inheritance, PropagationFlags.None, AccessControlType.Allow));
-        Directory.SetAccessControl(storeDirectory, permissions);
+        // Do not request WRITE_DAC on every renewal if the existing protected
+        // directory already has exactly the intended user and SYSTEM ACL.
+        var current = Directory.GetAccessControl(storeDirectory, AccessControlSections.Access);
+        if (!current.AreAccessRulesProtected ||
+            current.GetSecurityDescriptorSddlForm(AccessControlSections.Access) !=
+            permissions.GetSecurityDescriptorSddlForm(AccessControlSections.Access))
+            Directory.SetAccessControl(storeDirectory, permissions);
+    }
+
+    // File.Exists also returns false for access errors. Treat only an actual
+    // absent path as missing, particularly when deciding whether to create a key.
+    private static bool StoreFileExists(string file)
+    {
+        try
+        {
+            var attributes = File.GetAttributes(file);
+            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                throw new DeviceFailure("device_store_denied");
+            return true;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
     }
 
     private static void AtomicWrite(string destination, byte[] bytes)
@@ -85,7 +117,7 @@ internal static class DeviceKey
                 file.Write(bytes, 0, bytes.Length);
                 file.Flush(true);
             }
-            if (File.Exists(destination)) File.Replace(temporary, destination, null);
+            if (StoreFileExists(destination)) File.Replace(temporary, destination, null);
             else File.Move(temporary, destination);
         }
         finally
@@ -154,22 +186,32 @@ internal static class DeviceKey
         // These are temporary provider/service conditions, not permission to
         // replace a key. The Go caller retries the same operation and identity
         // under one bounded deadline. Access denial, damaged DPAPI ciphertext,
-        // TPM lockout and unknown failures remain locked and are never retried.
+        // TPM lockout and unknown failures fail closed without an immediate retry.
         switch (code)
         {
             case 0x80090030: // NTE_DEVICE_NOT_READY (resume/startup)
             case 0x80284008: // TBS_E_SERVICE_NOT_RUNNING
             case 0x8028400B: // TBS_E_SERVICE_START_PENDING
             case 0x80280800: // TPM_E_RETRY
+            case 0x80280801: // TPM_E_NEEDS_SELFTEST
+            case 0x80280802: // TPM_E_DOING_SELFTEST
             case 0x80280908: // TPM_20_E_YIELDED
             case 0x8028090A: // TPM_20_E_TESTING
+            case 0x80280920: // TPM_20_E_NV_RATE
             case 0x80280922: // TPM_20_E_RETRY
             case 0x80070020: // HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION)
             case 0x80070021: // HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION)
             case 0x800700AA: // HRESULT_FROM_WIN32(ERROR_BUSY)
                 return "device_store_busy";
-            default:
+            case 0x80090022: // NTE_SILENT_CONTEXT
+            case 0x8009002E: // NTE_UI_REQUIRED
+            case 0x80280921: // TPM_20_E_LOCKOUT
                 return "device_store_locked";
+            case 0x80090010: // NTE_PERM
+            case 0x80070005: // E_ACCESSDENIED
+                return "device_store_denied";
+            default:
+                return "device_store_unavailable";
         }
     }
 
@@ -201,7 +243,7 @@ internal static class DeviceKey
 
     private static CngKey GetKey(bool create)
     {
-        if (File.Exists(providerFile))
+        if (StoreFileExists(providerFile))
         {
             string provider = File.ReadAllText(providerFile, Utf8);
             if (provider != SoftwareProvider && provider != HardwareProvider)
@@ -209,14 +251,14 @@ internal static class DeviceKey
             // Once a provider is recorded, never silently replace an unavailable
             // hardware key with a new software identity.
             CngKey existing = OpenKey(provider, false);
-            if (existing == null && create) existing = CreateKey(provider);
             if (existing == null) throw new DeviceFailure("device_key_missing");
             return existing;
         }
 
         // Recover the same named key if only non-secret metadata was removed.
         CngKey key = OpenKey(SoftwareProvider, false) ?? OpenKey(HardwareProvider, true);
-        if (key == null && !create) throw new DeviceFailure("device_key_missing");
+        if (key == null && (!create || StoreFileExists(sessionFile)))
+            throw new DeviceFailure("device_key_missing");
         if (key == null)
         {
             try { key = CreateKey(HardwareProvider); }
@@ -268,14 +310,20 @@ internal static class DeviceKey
 
     private static void ReadSession()
     {
-        if (!File.Exists(sessionFile))
+        if (!StoreFileExists(sessionFile))
         {
             Emit(new { ok = true, session = (string)null });
             return;
         }
         if (new FileInfo(sessionFile).Length > 16384)
             throw new DeviceFailure("invalid_session");
-        byte[] plaintext = ProtectedData.Unprotect(File.ReadAllBytes(sessionFile), entropy, DataProtectionScope.CurrentUser);
+        byte[] plaintext;
+        try { plaintext = ProtectedData.Unprotect(File.ReadAllBytes(sessionFile), entropy, DataProtectionScope.CurrentUser); }
+        catch (CryptographicException error)
+        {
+            string code = StoreError(unchecked((uint)error.HResult));
+            throw new DeviceFailure(code == "device_store_unavailable" ? "device_session_unreadable" : code);
+        }
         try
         {
             if (plaintext.Length > 4096) throw new DeviceFailure("invalid_session");
@@ -340,7 +388,6 @@ internal static class DeviceKey
 
     private static int Main()
     {
-        Console.OutputEncoding = new UTF8Encoding(false);
         try
         {
             Dictionary<string, object> command = ReadCommand();
@@ -362,7 +409,8 @@ internal static class DeviceKey
             using (var mutex = new Mutex(false, mutexName))
             {
                 bool acquired;
-                try { acquired = mutex.WaitOne(15000); }
+                // Leave time for bounded retries under the caller's 20s budget.
+                try { acquired = mutex.WaitOne(3000); }
                 catch (AbandonedMutexException) { acquired = true; }
                 if (!acquired) throw new DeviceFailure("device_store_busy");
                 try
@@ -374,7 +422,7 @@ internal static class DeviceKey
                         case "read-session": ReadSession(); break;
                         case "write-session": WriteSession(Text(command, "session")); break;
                         case "delete-session":
-                            if (File.Exists(sessionFile)) File.Delete(sessionFile);
+                            if (StoreFileExists(sessionFile)) File.Delete(sessionFile);
                             Emit(new { ok = true });
                             break;
                         case "cleanup-test": CleanupTest(); break;
@@ -386,12 +434,13 @@ internal static class DeviceKey
             return 0;
         }
         catch (DeviceFailure error) { Emit(new { ok = false, error = error.Message }); }
-        catch (UnauthorizedAccessException) { Emit(new { ok = false, error = "device_store_locked" }); }
+        catch (UnauthorizedAccessException) { Emit(new { ok = false, error = "device_store_denied" }); }
+        catch (System.Security.SecurityException) { Emit(new { ok = false, error = "device_store_denied" }); }
         catch (CryptographicException error) { Emit(new { ok = false, error = StoreError(unchecked((uint)error.HResult)) }); }
         catch (IOException error)
         {
             string code = StoreError(unchecked((uint)error.HResult));
-            Emit(new { ok = false, error = code == "device_store_busy" ? code : "device_store_unavailable" });
+            Emit(new { ok = false, error = code });
         }
         catch { Emit(new { ok = false, error = "device_store_unavailable" }); }
         return 1;

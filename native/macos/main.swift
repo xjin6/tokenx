@@ -423,7 +423,7 @@ final class NativeButton: NSButton {
             nativeText(title,in:NSRect(x:44,y:2,width:180,height:17),font:.systemFont(ofSize:13,weight:.medium),color:allowed ? fg:c.muted)
             let on = state == .on
             let rowError=owner?.providerStatusIsError(key) == true
-            let opening=owner?.providerLaunchStatus[key] == .opening
+            let opening=owner?.providerLaunchStatus[key] == .opening || owner?.providerPhase(key) == "preparing" || owner?.providerActions[key] != nil
             let tint=rowError ? c.danger : opening ? c.accent:c.muted
             let pulse=(active || opening) && !rowError
             let time=owner?.ticker.frozen == true ? owner?.ticker.phase ?? 0:CACurrentMediaTime()-pulseStarted
@@ -476,7 +476,7 @@ final class NativeButton: NSButton {
                 NSColor.white.setStroke()
                 tick.stroke()
             }
-        case "tokenView", "browser", "project", "quit":
+        case _ where ["tokenView", "browser", "project", "quit"].contains(key) || key.hasSuffix("Restore"):
             nativeText(title,in:NSRect(x:0,y:0,width:bounds.width,height:bounds.height),
                        font:.systemFont(ofSize:key == "project" ? 10:key == "browser" ? 13:12),
                        color:key == "project" ? c.muted.withAlphaComponent(0.65):key == "quit" ? c.danger:c.accent,
@@ -528,7 +528,16 @@ final class NativeButton: NSButton {
     deinit {transitionTimer?.invalidate()}
 }
 
-enum ProviderLaunchStatus: Equatable {case opening, failed, restartRequired}
+enum ProviderLaunchStatus: Equatable {
+    case opening, failed, restartRequired, unsupportedVersion, workBuddyIssue(String)
+
+    var isFailure: Bool {
+        switch self {
+        case .opening, .restartRequired: return false
+        case .failed, .unsupportedVersion, .workBuddyIssue: return true
+        }
+    }
+}
 
 enum BridgeStartupState: Equatable {case waiting, ready, failed}
 
@@ -581,6 +590,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     var terminating = false
     var startupHandled = false
     var notice = ""
+    let providerKeys = ["codex","claude","grok","antigravity","workbuddy"]
+    var providerActions: [String:(id:UUID,path:String)] = [:]
+    var disconnectFailed = false
     var providerLaunchStatus: [String: ProviderLaunchStatus] = [:]
     var providerLaunchRevision: [String: UUID] = [:]
     var providerToggleError: [String: String] = [:]
@@ -700,7 +712,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     }
     func toggleFailureLabel(_ key:String,_ message:String)->String {
         let value=message.lowercased()
-        if (value.contains("no verified") && value.contains("workbuddy")) || value.contains("unsupported installation") {return "Unsupported app"}
+        if value.contains("no verified") && value.contains("workbuddy") {return launchMessages["provider_not_installed"] ?? "App not found · Retry"}
+        if value.contains("unsupported installation") {return "Unsupported app"}
         if value.contains("no_workbuddy_models") || value.contains("no available") && value.contains("model") {return "No models"}
         if value.contains("config") || value.contains("models.json") || value.contains("profile") {return "Config failed"}
         if value.contains("network") || value.contains("timeout") || value.contains("timed out") || value.contains("connection") || value.contains("eof") {return "Network failed"}
@@ -711,21 +724,66 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         controls[key]?.needsDisplay=true;controls[key+"Launch"]?.needsDisplay=true
         updateProviderAccessibility(key,announce:true)
     }
+    func providerState(_ key: String) -> [String: Any] {
+        (status["providers"] as? [String: Any])?[key] as? [String: Any] ?? [:]
+    }
+    var pendingRecovery: String? {
+        guard ["idle","token"].contains(currentView) else { return nil }
+        return providerKeys.first { providerPhase($0) == "pending_restore" }
+    }
+    func providerPhase(_ key: String) -> String {
+        if let phase = providerState(key)["phase"] as? String { return phase }
+        return status[key+"Enabled"] as? Bool == true ? "active" : "paused"
+    }
+    func providerActive(_ key: String) -> Bool {
+        ["active", "needs_restart"].contains(providerPhase(key))
+    }
     func providerStatusText(_ key:String)->String {
-        guard serviceAllowed(key) else{return "Unavailable"}
+        let phase = providerPhase(key)
+        guard serviceAllowed(key) || phase == "pending_restore" else {return "Unavailable"}
+        let activePath=providerActions[key]?.path
+        if activePath == "/api/cancel-\(key)" { return launchMessages["provider_cancelling"] ?? "Cancelling…" }
+        if activePath == "/api/toggle-\(key)" && phase != "preparing" {
+            return providerActive(key) || phase == "pending_restore" ? "Restoring…" : "Preparing…"
+        }
+        switch phase {
+        case "preparing": return launchMessages["provider_preparing"] ?? "Preparing…"
+        case "pending_restore": return launchMessages["provider_pending_restore"] ?? "Restore pending · Retry"
+        case "failed":
+            let reason = providerState(key)["reason"] as? String ?? ""
+            if ["catalog_unavailable", "configuration_failed", "storage_failed", "install_pending", "not_installed", "custom_models_unavailable", "model_format"].contains(reason),
+               let label = launchMessages["provider_"+reason] { return label }
+            return launchMessages["provider_failed"] ?? "Enable failed · Retry"
+        default: break
+        }
         if let value=providerToggleError[key] {return value}
         switch providerLaunchStatus[key] {
         case .opening: return "Opening…"
         case .failed: return "Open failed"
+        case .unsupportedVersion: return launchMessages["provider_unsupported_version"] ?? "Unsupported version"
+        case .workBuddyIssue(let reason): return launchMessages["provider_"+reason] ?? "Open failed"
         case .restartRequired: return "Restart required"
         case nil:
+            if phase == "needs_restart" { return launchMessages["provider_needs_restart"] ?? "Restart required" }
             return serviceState(key)
         }
     }
     func providerStatusIsError(_ key:String)->Bool {
-        guard serviceAllowed(key) else{return false}
+        guard serviceAllowed(key) || providerPhase(key) == "pending_restore" else{return false}
+        if providerActions[key] != nil || providerLaunchStatus[key] == .opening { return false }
+        if serviceSelected(key) && !serviceActive(key) && deviceIssue() != nil {return true}
+        if ["pending_restore","failed","needs_restart"].contains(providerPhase(key)) { return true }
         if providerToggleError[key] != nil {return true}
-        return providerLaunchStatus[key] == .failed || providerLaunchStatus[key] == .restartRequired
+        return providerLaunchStatus[key] != nil
+    }
+    func providerDetailText(_ key:String)->String {
+        if serviceSelected(key), !serviceActive(key), let issue=deviceIssue() { return issue.detail }
+        if key == "grok", providerLaunchStatus[key] == .unsupportedVersion {return launchMessages["grok_build_unreviewed"] ?? ""}
+        if key == "workbuddy", providerActive(key), case .workBuddyIssue(let reason) = providerLaunchStatus[key] {
+            return launchMessages["provider_detail_workbuddy_"+reason] ?? ""
+        }
+        guard let detail=providerState(key)["detail"] as? String,!detail.isEmpty else{return ""}
+        return launchMessages["provider_detail_"+detail] ?? ""
     }
     func postProviderAnnouncement(_ message:String,element:NSView) {
         NSAccessibility.post(element:element,notification:.announcementRequested,userInfo:[
@@ -733,17 +791,50 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             .priority:NSAccessibilityPriorityLevel.high.rawValue
         ])
     }
+    func workBuddyCompatibilityHint() -> String {
+        let installations = status["workbuddyCompatibility"] as? [[String:Any]] ?? []
+        let names = ["domestic":"WorkBuddy", "international":"WorkBuddy AI", "custom":"WorkBuddy"]
+        return installations.compactMap { entry -> String? in
+            guard let edition = entry["edition"] as? String, let name = names[edition],
+                  let reason = entry["reason"] as? String, !reason.isEmpty,
+                  let explanation = launchMessages["workbuddy_"+reason] else { return nil }
+            let version = entry["version"] as? String ?? ""
+            if version.isEmpty && reason == "not_verified" { return nil }
+            let label = version.isEmpty ? name : "\(name) \(version)"
+            return "\(label) — \(explanation)"
+        }.joined(separator:"\n")
+    }
     func updateProviderAccessibility(_ key:String,announce:Bool) {
         guard let row=controls[key] as? NativeButton,let launcher=controls[key+"Launch"] as? NativeButton else{return}
         let name=providerName(key),value=providerStatusText(key),previous=providerAccessibilityState[key]
         providerAccessibilityState[key]=value
         row.setAccessibilityLabel(name)
         row.setAccessibilityValue(value)
-        row.setAccessibilityHelp("Toggle \(name). Current status: \(value).")
+        var help: String
+        switch providerPhase(key) {
+        case "preparing": help = "Cancel preparation for \(name)."
+        case "failed": help = "Retry enabling \(name)."
+        case "pending_restore": help = "Retry restoring \(name) settings."
+        case "needs_restart": help = key=="antigravity" ? (launchMessages["antigravity_restart_required"] ?? "Reopen the managed window."):"Quit and reopen \(name)."
+        default: help = "Toggle \(name). Current status: \(value)."
+        }
+        let detail = providerDetailText(key)
+        if !detail.isEmpty { help += "\n" + detail }
+        let compatibility = key == "workbuddy" && serviceAllowed(key) ? workBuddyCompatibilityHint() : ""
+        var launchHelp = "Open \(name). Current status: \(value)."
+        if !detail.isEmpty {launchHelp += "\n" + detail}
+        if !compatibility.isEmpty {
+            help += "\n" + compatibility
+            launchHelp += "\n" + compatibility
+        }
+        row.setAccessibilityHelp(help)
+        row.toolTip = help
         row.setAccessibilityRoleDescription("\(name) platform switch")
         launcher.setAccessibilityLabel("Open \(name)")
         launcher.setAccessibilityValue(value)
-        launcher.setAccessibilityHelp("Open \(name). Current status: \(value).")
+        launcher.setAccessibilityHelp(launchHelp)
+        let launcherHints = [detail,compatibility].filter{!$0.isEmpty}.joined(separator:"\n")
+        launcher.toolTip = launcherHints.isEmpty ? "Open \(name)" : launcherHints
         launcher.setAccessibilityRoleDescription("\(name) launcher")
         guard previous != value else{return}
         NSAccessibility.post(element:row,notification:.valueChanged)
@@ -832,8 +923,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             let service=String(field.dropLast(7)),allowed=serviceAllowed(service)
             let enabled = connected && serviceActive(service)
             item.isHidden = false
-            item.isEnabled = actionable && allowed
+            item.isEnabled = actionable && canToggle(service)
             item.toolTip = !connected ? "Connect with your activation code first" : !allowed ? "Unavailable for this code" : serviceSelected(service) ? "Click to pause" : "Click to activate"
+            if connected && (allowed || providerPhase(service)=="pending_restore") && !["active","paused"].contains(providerPhase(service)) {
+                item.toolTip=[providerStatusText(service),providerDetailText(service)].filter{!$0.isEmpty}.joined(separator:"\n")
+            }
             item.attributedTitle = NSAttributedString(string: item.title,
                 attributes: [.foregroundColor: enabled ? NSColor.labelColor : NSColor.secondaryLabelColor])
             if let images = statusBridgeArtwork[field] {
@@ -977,6 +1071,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         label("Expires on",key:"expiryLabel",group:"connected",y:433,height:16,x:57,width:70,size:10)
         label("—",key:"expiry",group:"connected",y:432,height:17,x:131,width:212,size:11)
         (controls["expiry"] as? NativeLabel)?.alignment = .right
+        for key in providerKeys {
+            let title = (launchMessages["provider_restore_action"] ?? "Retry restoring {app} settings")
+                .replacingOccurrences(of:"{app}",with:providerName(key))
+            button(title, key:key+"Restore", group:"restore", y:60, action:#selector(retryRestore(_:)), height:22)
+        }
         label("Settings", key: "settingsTitle", group: "settings", y: 70, height: 32, width: 260, size: 18)
         button("Toggle light/dark mode",key:"theme",group:"settings",y:70,action:#selector(toggleTheme),x:336,width:32,height:32)
         (controls["settingsTitle"] as? NativeLabel)?.font = .systemFont(ofSize: 18, weight: .bold)
@@ -1078,7 +1177,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                     if let name=names[path] {message=(self.launchMessages[code] ?? self.launchMessages["launch_failed"] ?? "Could not open {app}.").replacingOccurrences(of:"{app}",with:name)} else {message=code}
                 }
             }
-            let finalResult = message == nil ? result : nil
+            let finalResult = message == nil || body != nil ? result : nil
             let finalMessage = message
             DispatchQueue.main.async { completion(finalResult, finalMessage) }
         }.resume()
@@ -1108,12 +1207,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                 self.stopStartupTimers()
                 let oldID=(self.status["inbox"] as? [String:Any])?["licenseId"] as? String
                 let newID=(value["inbox"] as? [String:Any])?["licenseId"] as? String
+                if (self.status["connected"] as? Bool) != connected || oldID != newID {
+                    self.clearProviderFeedback()
+                    self.disconnectFailed=false
+                    self.tokenInvalid=false
+                    (self.controls["token"] as? NSSecureTextField)?.stringValue=""
+                }
                 if !connected || oldID != newID {
                     self.inboxMessages=[];self.inboxBefore=nil;self.selectedMessage=nil
                     if self.dialogKind=="inbox" {self.closeDialog()}
                 }
                 self.status = value
-                if !connected {self.clearProviderFeedback()}
                 if firstReady || self.notice == self.lastRefreshFailure {self.notice=""}
                 self.lastStartupFailure=nil;self.lastRefreshFailure=nil
                 if firstReady {self.currentView=connected ? "connected":"idle"}
@@ -1160,20 +1264,79 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         if startupState == .ready {lastRefreshFailure=message;notice=message;render()}
     }
 
+    func canToggle(_ key:String) -> Bool {
+        if let action=providerActions[key] {
+            return action.path.hasPrefix("/api/toggle-") && providerPhase(key)=="preparing" && serviceAllowed(key)
+        }
+        return providerPhase(key)=="pending_restore" || (status["connected"] as? Bool == true && serviceAllowed(key))
+    }
+
+    func applyProviderReply(_ reply:[String:Any]) {
+        let incoming=reply["providers"] as? [String:Any] ?? [:]
+        var rows=status["providers"] as? [String:Any] ?? [:]
+        for key in providerKeys {
+            if let row=incoming[key] as? [String:Any] {
+                let old=number(providerState(key)["revision"]) ?? 0
+                if (number(row["revision"]) ?? 0) < old {continue}
+                rows[key]=row
+            }
+            if let enabled=reply[key+"Enabled"] as? Bool {status[key+"Enabled"]=enabled}
+            let effective=key=="codex" ? "effectiveActive":key+"EffectiveActive"
+            if let active=reply[effective] as? Bool {status[effective]=active}
+            if key=="workbuddy",let compatibility=reply["workbuddyCompatibility"] { status["workbuddyCompatibility"]=compatibility }
+        }
+        if !rows.isEmpty {status["providers"]=rows}
+    }
+
+    // Preparing one bridge must not disable the other switches. A cancel
+    // supersedes the long-running POST, even if the first reply arrives last.
+    func providerAction(_ key:String) {
+        guard canToggle(key) else{return}
+        let phase=providerPhase(key)
+        let path=(phase=="preparing" ? "/api/cancel-":"/api/toggle-")+key
+        let actionID=UUID()
+        providerActions[key]=(actionID,path)
+        providerLaunchStatus.removeValue(forKey:key)
+        providerLaunchRevision.removeValue(forKey:key)
+        providerToggleError.removeValue(forKey:key)
+        stateRevision &+= 1
+        notice=""
+        render()
+        request(path,body:[:]) { [weak self] value,error in
+            guard let self,!self.terminating,!self.backendExited,self.providerActions[key]?.id==actionID else{return}
+            self.stateRevision &+= 1
+            self.providerActions.removeValue(forKey:key)
+            if let value {self.applyProviderReply(value)}
+            if let error {
+                self.setProviderToggleError(key,self.toggleFailureLabel(key,error))
+                if self.currentView != "connected" {self.notice="Could not restore \(self.providerName(key)) settings. Please try again."}
+            }
+            self.render()
+            if ["idle","token"].contains(self.currentView) {
+                self.window.makeFirstResponder(self.controls[self.pendingRecovery.map{$0+"Restore"} ?? "token"])
+            }
+            self.refresh()
+        }
+    }
+
+    @objc func retryRestore(_ sender: NativeButton) {
+        let key=String(sender.key.dropLast("Restore".count))
+        guard ["idle","token"].contains(currentView), providerPhase(key)=="pending_restore" else{return}
+        action("/api/toggle-"+key)
+    }
+
     func action(_ path: String, _ body: [String: Any] = [:]) {
         guard !busy, !terminating,startupState == .ready else { return }
+        if let key=toggleProvider(path) {providerAction(key);return}
+        if path == "/api/token-login" && pendingRecovery != nil {return}
+        if path == "/api/disconnect" {disconnectFailed=false}
         let launchProvider=["/api/claude/open":"claude","/api/codex/open":"codex","/api/grok/open":"grok","/api/antigravity/open":"antigravity","/api/workbuddy/open":"workbuddy"][path]
         if let launchProvider, !canLaunch(launchProvider) {return}
         busy = true
         activePath=path
         if path == "/api/token-login" {tokenInvalid=false}
-        let toggleProviderKey=toggleProvider(path)
-        if let provider=launchProvider ?? toggleProviderKey {
+        if let provider=launchProvider {
             providerToggleError.removeValue(forKey:provider)
-            if toggleProviderKey != nil {
-                providerLaunchStatus.removeValue(forKey:provider)
-                (controls[provider+"Launch"] as? NativeButton)?.failed=false
-            }
             controls[provider]?.needsDisplay=true;controls[provider+"Launch"]?.needsDisplay=true
         }
         let launchKey=launchProvider.map{$0+"Launch"}
@@ -1184,17 +1347,28 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         if let field = controls.values.first(where: {
             ($0 as? NSTextField)?.currentEditor() === window.firstResponder
         }) { actionFocus = field }
-        notice = launchProvider == nil && toggleProviderKey == nil ? "Working...":""
+        notice = launchProvider == nil ? "Working...":""
         render()
         request(path, body: body) { [weak self] value, error in
             guard let self else { return }
             guard !self.terminating,!self.backendExited,self.startupState == .ready else{return}
             self.busy = false
             self.activePath=nil
-            self.notice = launchProvider == nil && toggleProviderKey == nil ? (error.map {path=="/api/token-login" ? self.activationError($0):$0} ?? "") : ""
-            if let launchProvider,error != nil {self.setProviderLaunchStatus(launchProvider,.failed,clearAfter:6)}
-            if let toggleProviderKey,let error {self.setProviderToggleError(toggleProviderKey,self.toggleFailureLabel(toggleProviderKey,error))}
+            self.notice = launchProvider == nil ? (error.map {path=="/api/token-login" ? self.activationError($0):$0} ?? "") : ""
+            if let value {self.applyProviderReply(value)}
             if let launchKey {(self.controls[launchKey] as? NativeButton)?.failed=error != nil}
+            if let launchProvider,error != nil {
+                let code = value?["error"] as? String ?? ""
+                var failure = ProviderLaunchStatus.failed
+                if launchProvider == "grok" && code == "grok_build_unreviewed" {
+                    failure = .unsupportedVersion
+                } else if launchProvider == "workbuddy",
+                          ["workbuddy_install_pending","workbuddy_not_installed","workbuddy_custom_models_unavailable","workbuddy_model_format"].contains(code) {
+                    failure = .workBuddyIssue(String(code.dropFirst("workbuddy_".count)))
+                }
+                self.setProviderLaunchStatus(launchProvider,failure,clearAfter:6)
+            }
+            if path=="/api/disconnect",error != nil {self.disconnectFailed=true;self.notice=""}
             if path=="/api/token-login", error != nil {self.tokenInvalid=true;self.actionFocus=self.controls["token"]}
             if let value, error == nil {
                 switch path {
@@ -1216,6 +1390,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                         self.tokenInvalid=false
                         self.deviceCode = ""
                         (self.controls["token"] as? NSSecureTextField)?.stringValue = ""
+                        self.status["connected"] = true
                         self.currentView = "connected"
                         self.actionFocus = self.controls["codex"]
                         self.refresh()
@@ -1235,18 +1410,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                     self.settings = value
                     self.closeToTray = value["closeToTray"] as? Bool ?? self.closeToTray
                     self.notice = "Settings saved."
-                case "/api/toggle-codex", "/api/toggle-claude", "/api/toggle-grok", "/api/toggle-antigravity", "/api/toggle-workbuddy":
-                    for field in ["codexEnabled", "claudeEnabled", "grokEnabled", "antigravityEnabled", "workbuddyEnabled"] {
-                        if let enabled = value[field] as? Bool { self.status[field] = enabled }
-                    }
-                    if let toggleProviderKey {self.setProviderToggleError(toggleProviderKey,nil)}
-                    self.refresh()
                 case "/api/codex/open", "/api/claude/open", "/api/grok/open", "/api/antigravity/open", "/api/workbuddy/open":
                     if let launchProvider {self.setProviderLaunchStatus(launchProvider,nil)}
+                    self.refresh()
                 case "/api/disconnect":
                     self.clearProviderFeedback()
                     self.currentView = "idle"
-                    self.actionFocus = self.controls["token"]
+                    self.actionFocus = self.controls[self.pendingRecovery.map{$0+"Restore"} ?? "token"]
                     self.status["connected"] = false
                     self.inboxMessages=[];self.selectedMessage=nil;self.inboxBefore=nil
                     if self.dialogKind=="inbox" {self.closeDialog()}
@@ -1254,8 +1424,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
                 case "/api/appearance": self.status["appearance"] = value["appearance"]
                 default: self.refresh()
                 }
-                if value["restartRequired"] as? Bool == true {
-                    if let provider=launchProvider ?? toggleProviderKey {self.setProviderLaunchStatus(provider,.restartRequired,clearAfter:10)}
+                if value["restartRequired"] as? Bool == true && value["providers"] == nil {
+                    if let provider=launchProvider {self.setProviderLaunchStatus(provider,.restartRequired,clearAfter:10)}
                 }
             }
             self.render()
@@ -1288,7 +1458,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         let height=(text as NSString).boundingRect(with:NSSize(width:width,height:1000),options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:NSFont.systemFont(ofSize:12),.paragraphStyle:paragraph]).height
         return max(line,ceil(height/line)*line)
     }
-    var tokenErrorHeight:CGFloat {["token","idle"].contains(currentView) && tokenInvalid && !notice.isEmpty ? 20+textHeight(notice,width:236,line:18):0}
+    var tokenErrorHeight:CGFloat {pendingRecovery == nil && ["token","idle"].contains(currentView) && tokenInvalid && !notice.isEmpty ? 20+textHeight(notice,width:236,line:18):0}
     var tokenShift:CGFloat {tokenErrorHeight>0 ? (tokenErrorHeight+10)/2:0}
     var tokenErrorFrame:NSRect {NSRect(x:60,y:310.5-tokenShift,width:280,height:tokenErrorHeight)}
 
@@ -1318,6 +1488,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     func controlTextDidEndEditing(_ notification: Notification) { window.contentView?.needsDisplay = true }
 
     func clearProviderFeedback() {
+        providerActions.removeAll()
         providerLaunchStatus.removeAll()
         providerToggleError.removeAll()
         providerLaunchRevision.removeAll()
@@ -1326,13 +1497,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
     }
     func canLaunch(_ name:String)->Bool {
         let field=name=="codex" ? "desktopLaunchSupported":name+"DesktopLaunchSupported"
-        return serviceActive(name) && status[field] as? Bool == true
+        return providerActions[name] == nil && serviceActive(name) && status[field] as? Bool == true
     }
     func serviceAllowed(_ name:String)->Bool {
         guard let services=status["services"] as? [String:Any] else{return name=="codex"}
         return services[name] as? Bool == true
     }
-    func serviceSelected(_ name:String)->Bool {serviceAllowed(name) && status[name+"Enabled"] as? Bool == true}
+    func serviceSelected(_ name:String)->Bool {serviceAllowed(name) && providerActive(name)}
     var exhausted:Bool {
         let q=status["quota"] as? [String:Any] ?? [:],u=status["usage"] as? [String:Any] ?? [:]
         return q["mode"] as? String == "credits" ? q["exhausted"] as? Bool == true || (q["remainingCredits"] as? NSNumber)?.doubleValue == 0 : u["quotaExhausted"] as? Bool == true || status["pauseReason"] as? String == "daily_limit_reached"
@@ -1352,7 +1523,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         let credit=(status["quota"] as? [String:Any])?["mode"] as? String == "credits"
         if exhausted{return credit ? "Credit limit reached":"Daily limit reached"}
         if credit,(status["quota"] as? [String:Any])?["accountingBlocked"] as? Bool == true{return "Usage unavailable"}
-        return "Verification paused"
+        return deviceIssue()?.label ?? "Verification paused"
     }
     func number(_ value:Any?)->Double? {
         guard let value=value as? NSNumber,CFGetTypeID(value) != CFBooleanGetTypeID(),value.doubleValue.isFinite,value.doubleValue>=0 else{return nil}
@@ -1396,17 +1567,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             }
         }
         let token=controls["token"] as? NSSecureTextField
-        token?.isEnabled = !busy
+        token?.isEnabled = !busy && pendingRecovery == nil
         token?.textColor=colors.text
         token?.placeholderAttributedString=NSAttributedString(string:"Paste your TokenX code",attributes:[.font:token?.font ?? .monospacedSystemFont(ofSize:13,weight:.regular),.foregroundColor:colors.muted.withAlphaComponent(0.6)])
         (controls["tokenLabel"] as? NativeLabel)?.textColor=colors.text
-        (controls["login"] as? NSButton)?.isEnabled = !busy && !(token?.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ?? true)
+        (controls["login"] as? NSButton)?.isEnabled = !busy && pendingRecovery == nil && !(token?.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ?? true)
         (controls["login"] as? NSButton)?.title=busy && activePath=="/api/token-login" ? "Verifying…":"Connect"
         controls["login"]?.alphaValue=(controls["login"] as? NSButton)?.isEnabled == true ? 1:0.45
-        for name in ["codex","claude","grok","antigravity","workbuddy"] {
+        var restoreY: CGFloat = 104
+        for name in providerKeys {
+            if let retry=controls[name+"Restore"] as? NativeButton,pendingRecovery != nil,providerPhase(name)=="pending_restore" {
+                retry.isHidden=false
+                retry.isEnabled = !busy && !terminating && startupState == .ready && canToggle(name)
+                retry.frame.origin.y=restoreY
+                restoreY += 24
+            }
             let toggle=controls[name] as? NativeButton
             toggle?.confirmState(serviceSelected(name),animated:!changedView)
-            toggle?.isEnabled = !busy && !terminating && startupState == .ready && serviceAllowed(name)
+            toggle?.isEnabled = !busy && !terminating && startupState == .ready && canToggle(name)
             if !serviceAllowed(name) {
                 providerLaunchStatus.removeValue(forKey:name)
                 providerToggleError.removeValue(forKey:name)
@@ -1418,6 +1596,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             launch?.isEnabled = !busy && !terminating && startupState == .ready && canLaunch(name)
             launch?.alphaValue=serviceAllowed(name) ? (busy && activePath=="/api/\(name)/open" ? 0.65:1):0.49
             if launch?.isEnabled != true || !serviceSelected(name){launch?.setHover(false)}
+            launch?.failed=providerLaunchStatus[name]?.isFailure == true
         }
         for (key,field) in [("startup","startAtLogin"),("tray","closeToTray")] {
             (controls[key] as? NSButton)?.state=settings[field] as? Bool == true ? .on:.off
@@ -1442,13 +1621,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         let syncError=(credit ? q:u)["syncError"] as? String ?? diagnostics["lastError"] as? String
         let sync = !enabled ? (credit ? "Paused":"Paused · not counting") : syncError != nil ? "Sync unavailable":
           credit && (number(diagnostics["pendingRequests"]) ?? 0)>0 ? "Syncing usage" : ago == nil ? "Waiting for report":ago!<60 ? "Synced just now":"Synced \(Int(ago!/60)) min ago"
-        setLabel("usageSync",sync)
+        let storage=syncError == nil && anyActive ? nil : deviceIssue()
+        setLabel("usageSync",storage?.label ?? sync)
+        controls["usageSync"]?.toolTip=storage?.detail ?? sync
         setLabel("expiry",status["licenseExpiresAt"] is NSNull ? "No expiration":beijingDate(status["licenseExpiresAt"]))
         (controls["expiry"] as? NativeLabel)?.textColor=anyActive ? colors.text:colors.muted
 
         var message=notice
-        if currentView=="connected" {
-            message=""
+        if pendingRecovery != nil {
+            controls["notice"]?.frame=NSRect(x:32,y:68,width:336,height:32)
+            if message.isEmpty {message=launchMessages["provider_restore_hint"] ?? ""}
+        }else if currentView=="connected" {
+            message=disconnectFailed ? (launchMessages["disconnect_failed"] ?? "Could not disconnect."):""
+            controls["notice"]?.frame=NSRect(x:32,y:526,width:336,height:19)
         }else if ["idle","token"].contains(currentView) {
             controls["notice"]?.frame=NSRect(x:92,y:tokenErrorFrame.minY+10,width:236,height:max(0,tokenErrorHeight-20))
             if !tokenInvalid {message=""}
@@ -1456,6 +1641,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
             controls["notice"]?.frame=NSRect(x:32,y:320,width:336,height:36)
         }else {controls["notice"]?.frame=NSRect(x:32,y:335,width:336,height:60)}
         setLabel("notice",message)
+        (controls["notice"] as? NativeLabel)?.alignment = pendingRecovery != nil || currentView=="connected" ? .center : .left
         (controls["notice"] as? NativeLabel)?.fixedLineHeight=["idle","token"].contains(currentView) ? 18:16
         (controls["notice"] as? NativeLabel)?.textColor=message.hasPrefix("Opening ") || message.hasSuffix(" opened.") ? colors.accent:colors.danger
         controls["notice"]?.isHidden=message.isEmpty
@@ -1475,7 +1661,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
         }
     }
 
+    func deviceIssue() -> (label: String, detail: String)? {
+        var codes=[status["authError"]]
+        for field in ["usage","quota","usageDiagnostics","aiCreditDiagnostics"] {
+            let value=status[field] as? [String:Any]
+            codes.append(value?[field.hasSuffix("Diagnostics") ? "lastError":"syncError"])
+        }
+        for case let code as String in codes where code.hasPrefix("device_") {
+            if let label=launchMessages[code+"_short"],let detail=launchMessages[code]{return (label,detail)}
+        }
+        return nil
+    }
+
     func activationError(_ code:String)->String {
+        if code.hasPrefix("device_"),launchMessages[code+"_short"] != nil, let detail=launchMessages[code] {return detail}
         let messages=[
           "invalid_code":"That activation code isn't valid. Check the code you received.",
           "device_mismatch":"This code is already bound to another device. Contact the administrator to change devices.",
@@ -1485,9 +1684,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFiel
           "authorization_changed":"Your activation has changed. Please enter your current code again.",
           "invalid_session":"Please enter your activation code again.",
           "service_not_enabled":"This service is not enabled for your activation code.",
-          "device_key_missing":"This device's credentials are missing. Contact the administrator to reactivate.",
-          "device_store_busy":"Your system's secure storage is busy. Please retry shortly.",
-          "device_store_locked":"Unlock your system's secure storage, then retry.",
           "retry_later":"Please wait a few seconds and try again.",
           "source_unavailable":"The model service is temporarily unavailable. Please try again later."
         ]

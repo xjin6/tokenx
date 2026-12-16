@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +26,8 @@ type launchOperation struct {
 }
 type grokInstance struct{ ASN, PID string }
 type desktopLauncher struct {
+	WorkBuddyCandidates              func(context.Context) ([]workbuddyInstall, error)
+	WorkBuddyBundleCheck             func(app, executable, edition string) string
 	Platform, Home, CodexHome        string
 	AntigravityHome, AntigravityData string
 	Run                              launchRunner
@@ -108,13 +110,13 @@ func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
 		"workbuddy":   state.WorkBuddy,
 	}
 	ready := func() bool {
-		return ctx.Err() == nil && state.Token != "" && enabled[name] &&
+		return ctx.Err() == nil && state.Token != "" && enabled[name] && a.active(name) &&
 			(a.license == nil || a.license.CanLaunch(name, state.Token))
 	}
 	if !ready() {
 		return nil, errors.New("bridge_not_ready")
 	}
-	value, _ := appLaunchers.LoadOrStore(a, &desktopLauncher{Platform: runtime.GOOS, Home: a.options.Home, CodexHome: a.options.CodexHome, AntigravityHome: a.antigravityProfileHome(), AntigravityData: a.antigravityElectronData(), Run: boundedLaunch, Start: startDesktop, Exists: desktopExists, Wait: waitLaunch, pending: map[string]*launchOperation{}, Prepare: a.PrepareGrokProfile, PrepareGrokBuild: a.PrepareGrokBuildProfile, NativeAccount: a.nativeAuthPreference, Ready: func() bool {
+	value, _ := appLaunchers.LoadOrStore(a, &desktopLauncher{WorkBuddyCandidates: a.workbuddyLaunchCandidates, Platform: runtime.GOOS, Home: a.options.Home, CodexHome: a.options.CodexHome, AntigravityHome: a.antigravityProfileHome(), AntigravityData: a.antigravityElectronData(), Run: boundedLaunch, Start: startDesktop, Exists: desktopExists, Wait: waitLaunch, pending: map[string]*launchOperation{}, Prepare: a.PrepareGrokProfile, PrepareGrokBuild: a.PrepareGrokBuildProfile, NativeAccount: a.nativeAuthPreference, Ready: func() bool {
 		return a.grokLaunchReady(a.snapshot())
 	}})
 	launcher := value.(*desktopLauncher)
@@ -154,8 +156,31 @@ func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
 			return nil, errors.New("bridge_not_ready")
 		}
 		result, err := launcher.open(ctx, name)
-		if err == nil && result["state"] == "already_running" && !bytes.Equal(before, after) {
-			result["restartRequired"] = true
+		if err == nil {
+			current, _, readErr := antigravityReadConfig(a.antigravityConfigPath())
+			if readErr != nil {
+				return nil, readErr
+			}
+			stamp := digest(object{"gateway": current["gateway"], "models": current["models"]})
+			loaded := a.path("antigravity-loaded.json")
+			prior, e := readOptional(loaded)
+			if e != nil {
+				return nil, e
+			}
+			required := result["state"] == "already_running" && (!bytes.Equal(before, after) || prior != nil && !bytes.Equal(bytes.TrimSpace(prior), jsonBytes(stamp)))
+			if !required {
+				if e = writeJSON(loaded, stamp); e != nil {
+					return nil, e
+				}
+			}
+			a.mu.Lock()
+			if required {
+				result["restartRequired"] = true
+				a.markLocked(name, true, "needs_restart", "restart_required")
+			} else {
+				a.markLocked(name, true, "active", "")
+			}
+			a.mu.Unlock()
 		}
 		return result, err
 	}
@@ -166,6 +191,10 @@ func (a *App) openDesktop(ctx context.Context, name string) (object, error) {
 		}
 		if err := a.injectWorkBuddy(ctx); err != nil {
 			a.report(err)
+			if issue := a.workBuddyIssue(err); issue != "" {
+				a.markWorkBuddyUnavailable(issue)
+				return nil, errors.New("workbuddy_" + issue)
+			}
 			if err.Error() == "no_workbuddy_models" {
 				return nil, err
 			}
@@ -204,7 +233,7 @@ func (l *desktopLauncher) open(ctx context.Context, name string) (object, error)
 		op.result, op.err = l.openWorkBuddy(ctx)
 	}
 	if op.err != nil {
-		safe := []string{"unsupported_platform", "desktop_not_found", "launch_failed", "launch_pending", "proxy_settings_unavailable", "shared_backend_running", "bridge_not_ready", "grok_other_profile_running", "no_grok_models", "profile_conflict", "profile_unavailable", "catalog_unavailable", "no_workbuddy_models", "workbuddy_config_unavailable"}
+		safe := []string{"unsupported_platform", "desktop_not_found", "launch_failed", "launch_pending", "proxy_settings_unavailable", "shared_backend_running", "bridge_not_ready", "grok_other_profile_running", "grok_build_unreviewed", "no_grok_models", "profile_conflict", "profile_unavailable", "catalog_unavailable", "no_workbuddy_models", "workbuddy_config_unavailable", "workbuddy_install_pending", "workbuddy_custom_models_unavailable"}
 		if !contains(safe, op.err.Error()) {
 			op.err = errors.New("launch_failed")
 		}
@@ -288,9 +317,48 @@ func (l *desktopLauncher) openClaude(ctx context.Context) (object, error) {
 	}
 }
 
+// Launch uses the same ordered candidates as configuration. A version is a
+// snapshot of the active installation, never a list of supported releases.
 func (l *desktopLauncher) openWorkBuddy(ctx context.Context) (object, error) {
+	if l.Platform != "darwin" && l.Platform != "windows" {
+		return nil, errors.New("unsupported_platform")
+	}
+	if l.WorkBuddyCandidates == nil {
+		return nil, errors.New("workbuddy_config_unavailable")
+	}
+	rows, err := l.WorkBuddyCandidates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var installed []workbuddyInstall
+	for _, row := range rows {
+		if row.CanLaunch && row.Version != "" && row.Root != "" {
+			installed = append(installed, row)
+		}
+	}
+	if len(installed) == 0 {
+		issue := "desktop_not_found"
+		for _, row := range rows {
+			if row.Reason == "custom_models_unavailable" {
+				return nil, errors.New("workbuddy_custom_models_unavailable")
+			}
+			if row.Reason == "not_verified" && row.Edition != workbuddyCustom {
+				issue = "workbuddy_install_pending"
+			}
+		}
+		return nil, errors.New(issue)
+	}
 	if l.Platform == "windows" {
-		text, err := l.Run(ctx, "powershell.exe", []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsWorkBuddyOpen}, nil)
+		type launchTarget struct {
+			Root    string `json:"root"`
+			Version string `json:"version"`
+		}
+		targets := map[string][]launchTarget{}
+		for _, app := range installed {
+			targets[app.Edition] = append(targets[app.Edition], launchTarget{app.Root, app.Version})
+		}
+		env := replaceLaunchEnv(os.Environ(), map[string]string{"TOKENX_WORKBUDDY_TARGETS": string(jsonBytes(targets))})
+		text, err := l.Run(ctx, "powershell.exe", []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsWorkBuddyOpen}, env)
 		if err != nil {
 			return nil, err
 		}
@@ -299,71 +367,102 @@ func (l *desktopLauncher) openWorkBuddy(ctx context.Context) (object, error) {
 		}
 		return nil, errors.New(text)
 	}
-	if l.Platform != "darwin" {
-		return nil, errors.New("unsupported_platform")
-	}
-	type candidate struct{ app, bundle string }
-	installed := []candidate{}
-	for _, item := range []candidate{
-		{"/Applications/WorkBuddy AI.app", "com.workbuddy.workbuddy-ai"},
-		{pathpkg.Join(l.Home, "Applications", "WorkBuddy AI.app"), "com.workbuddy.workbuddy-ai"},
-		{"/Applications/WorkBuddy.app", "com.tencent.workbuddy.mac"},
-		{pathpkg.Join(l.Home, "Applications", "WorkBuddy.app"), "com.tencent.workbuddy.mac"},
-	} {
-		if !l.Exists(pathpkg.Join(item.app, "Contents", "Info.plist")) {
-			continue
-		}
-		info, err := l.readPlist(ctx, item.app)
-		name := str(info["CFBundleExecutable"])
-		if err == nil && info["CFBundleIdentifier"] == item.bundle && name != "" && pathpkg.Base(name) == name && l.Exists(pathpkg.Join(item.app, "Contents", "MacOS", name)) {
-			installed = append(installed, item)
-		}
-	}
-	if len(installed) == 0 {
-		return nil, errors.New("desktop_not_found")
-	}
-	// Prefer an already-running exact edition. If neither (or both) is active,
-	// keep the established international-first candidate order.
-	selected, before := installed[0], []string{}
-	for _, item := range installed {
-		instances, err := l.macInstances(ctx, item.bundle)
+	// Multiple installs can share a bundle ID. A running copy wins only
+	// when its exact bundle path belongs to the verified, configured set.
+	var selected *workbuddyInstall
+	already := false
+	for i := range installed {
+		item := &installed[i]
+		running, other, err := l.workbuddyMacRunning(ctx, *item)
 		if err != nil {
 			return nil, err
 		}
-		if len(instances) > 0 {
-			selected, before = item, instances
+		if running {
+			selected, already = item, true
 			break
 		}
-	}
-	text, err := l.run(ctx, "/usr/bin/open", "-b", selected.bundle)
-	if err != nil {
-		if regexp.MustCompile(`(?i)Unable to find application|kLSApplicationNotFoundErr|-10814`).MatchString(text) {
-			return nil, errors.New("desktop_not_found")
+		if !other && selected == nil {
+			selected = item
 		}
+	}
+	if selected == nil {
+		return nil, errors.New("workbuddy_install_pending")
+	}
+	// The updater can replace a bundle while Launch Services is queried.
+	// Revalidate the installation and its configured profile before opening.
+	current, err := l.WorkBuddyCandidates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(current, *selected) {
+		return nil, errors.New("workbuddy_install_pending")
+	}
+	if _, err = l.run(ctx, "/usr/bin/open", selected.Root); err != nil {
 		return nil, err
 	}
 	deadline := time.Now().Add(8 * time.Second)
 	for {
-		after, e := l.macInstances(ctx, selected.bundle)
-		if e != nil {
-			return nil, e
+		running, other, err := l.workbuddyMacRunning(ctx, *selected)
+		if err != nil {
+			return nil, err
 		}
-		if len(after) > 0 {
+		if running {
 			state := "opened"
-			for _, id := range after {
-				if contains(before, id) {
-					state = "already_running"
-				}
+			if already {
+				state = "already_running"
 			}
 			return object{"state": state}, nil
 		}
 		if time.Now().After(deadline) {
+			if other {
+				return nil, errors.New("workbuddy_install_pending")
+			}
 			return nil, errors.New("launch_pending")
 		}
-		if e = l.Wait(ctx); e != nil {
-			return nil, e
+		if err = l.Wait(ctx); err != nil {
+			return nil, err
 		}
 	}
+}
+
+var workbuddyMacInstanceField = regexp.MustCompile(`(?m)^"(LSBundlePath|CFBundleExecutablePath|LSExecutablePath|CFBundleShortVersionString|CFBundleVersion)"=(.*)$`)
+
+func (l *desktopLauncher) workbuddyMacRunning(ctx context.Context, app workbuddyInstall) (bool, bool, error) {
+	instances, err := l.macInstances(ctx, app.Bundle)
+	if err != nil {
+		return false, false, err
+	}
+	for _, asn := range instances {
+		info, e := l.run(ctx, "/usr/bin/lsappinfo", "info", "-only", "bundlepath", "-only", "executablepath", "-only", "CFBundleShortVersionString", "-only", "version", asn)
+		if e != nil {
+			return false, false, e
+		}
+		fields := map[string]string{}
+		for _, pair := range workbuddyMacInstanceField.FindAllStringSubmatch(info, -1) {
+			var value string
+			if json.Unmarshal([]byte(pair[2]), &value) == nil {
+				fields[pair[1]] = value
+			}
+		}
+		executable := fields["CFBundleExecutablePath"]
+		if executable == "" {
+			executable = fields["LSExecutablePath"]
+		}
+		if fields["LSBundlePath"] != app.Root || executable != app.Root+"/Contents/MacOS/"+app.Executable {
+			continue
+		}
+		// The public release string and the internal build can differ.
+		// Compare like with like, including a build-only bundle.
+		build := fields["CFBundleVersion"]
+		if build != "" && app.Build != "" && build != app.Build {
+			continue
+		}
+		version := fields["CFBundleShortVersionString"]
+		if version == app.Version || version == "" && build != "" && build == app.Build {
+			return true, false, nil
+		}
+	}
+	return false, len(instances) > 0, nil
 }
 
 func parseDesktopProxy(text string) (map[string]string, error) {
@@ -533,7 +632,7 @@ func sameWindowsExecutable(a, b string) bool {
 	}
 	return normalize(a) == normalize(b)
 }
-func (l *desktopLauncher) openWindowsCodex(ctx context.Context) (object, error) {
+func (l *desktopLauncher) windowsStoreCodex(ctx context.Context) ([]object, error) {
 	store, err := l.windowsJSON(ctx, windowsCodexDiscovery)
 	if err != nil {
 		return nil, err
@@ -545,6 +644,14 @@ func (l *desktopLauncher) openWindowsCodex(ctx context.Context) (object, error) 
 		if regexp.MustCompile(`^OpenAI\.Codex_[A-Za-z0-9]+![A-Za-z0-9._-]+$`).MatchString(id) && regexp.MustCompile(`(?i)^(ChatGPT|Codex)\.exe$`).MatchString(base) && len(file) > 2 && file[1] == ':' && l.Exists(file) {
 			desktops = append(desktops, app)
 		}
+	}
+	return desktops, nil
+}
+
+func (l *desktopLauncher) openWindowsCodex(ctx context.Context) (object, error) {
+	desktops, err := l.windowsStoreCodex(ctx)
+	if err != nil {
+		return nil, err
 	}
 	local := os.Getenv("LOCALAPPDATA")
 	if local == "" {
@@ -613,6 +720,10 @@ func (l *desktopLauncher) openWindowsCodex(ctx context.Context) (object, error) 
 	if _, err = l.Run(ctx, "powershell.exe", []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsCodexActivate}, replaceLaunchEnv(os.Environ(), values)); err != nil {
 		return nil, err
 	}
+	// The Store can finish an update during activation. Its package family
+	// remains stable while the versioned executable path changes.
+	storeID := str(desktop["appId"])
+	rechecked := false
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		rows, e := l.windowsJSON(ctx, windowsCodexProcesses)
@@ -620,6 +731,19 @@ func (l *desktopLauncher) openWindowsCodex(ctx context.Context) (object, error) 
 			return nil, e
 		}
 		after := matching(rows, desktop)
+		if len(after) == 0 && storeID != "" && !rechecked && len(rows) > 0 {
+			rechecked = true
+			if installed, e := l.windowsStoreCodex(ctx); e == nil {
+				for _, updated := range installed {
+					if updated["appId"] == storeID && len(matching(rows, updated)) > 0 {
+						desktop = updated
+						before = matching(processes, desktop)
+						after = matching(rows, desktop)
+						break
+					}
+				}
+			}
+		}
 		if len(after) > 0 {
 			state := "opened"
 			for _, row := range after {

@@ -125,6 +125,43 @@ func TestTokenXNativeCLIUpgradeRestoresOldJournalBeforeTakingBaseline(t *testing
 		t.Fatal("gateway key changed")
 	}
 }
+func TestClaudeLicensedRestartPreservesUserModelAndExternalRoute(t *testing.T) {
+	a := nativeCLIApp(t)
+	file := a.tokenXClaudeSettingsFile()
+	if err := a.injectClaudeSettings(); err != nil {
+		t.Fatal(err)
+	}
+	edit := cliRead(t, file)
+	obj(edit["env"])["ANTHROPIC_MODEL"] = "user-selected"
+	cliWrite(t, file, edit)
+	if err := a.injectClaudeSettings(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cliRead(t, file), edit) {
+		t.Fatal("restart removed an optional user override")
+	}
+	prev, bytes, err := readTokenXClaudeObject(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := object{"env": object{"ANTHROPIC_BASE_URL": "https://user.invalid", "ANTHROPIC_AUTH_TOKEN": "external"}}
+	cliWrite(t, file, foreign)
+	for _, remove := range []bool{false, true} {
+		if err := tokenXWriteSettingsChange(file, prev, bytes, object{}, remove); err == nil {
+			t.Fatal("late write replaced an external edit")
+		}
+	}
+	if err := a.injectClaudeSettings(); err == nil {
+		t.Fatal("restart reclaimed another provider")
+	}
+	if err := a.restoreClaudeSettings(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cliRead(t, file), foreign) {
+		t.Fatal("personal gateway was changed")
+	}
+}
+
 func TestTokenXNativeCLIUpgradePreservesRuntimeEdits(t *testing.T) {
 	a := nativeCLIApp(t)
 	file := filepath.Join(a.options.Home, ".claude", "settings.json")

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -34,33 +35,85 @@ func (a *App) readLicensePreferences() (session, error) {
 	}
 	return saved, nil
 }
-func (a *App) saveLicensePreferences() error {
-	s := a.snapshot()
+func (a *App) saveLicensePreferences() error { return a.writeLicensePreferences(a.snapshot()) }
+
+func (a *App) writeLicensePreferences(s session) error {
 	return writeJSON(a.path("session.json"), object{"version": 1, "codexEnabled": s.Codex,
 		"claudeEnabled": s.Claude, "grokEnabled": s.Grok, "grokRevision": s.GrokRevision, "antigravityEnabled": s.Antigravity, "workbuddyEnabled": s.WorkBuddy})
 }
 
+// Only a temporary failure reading an existing session is eligible. A retry
+// must never create a new key, claim a slot, or revive a disconnected session.
+func (a *App) loadSavedLicense() (bool, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+	if pending, err := a.finishPendingDisconnect(ctx); pending || err != nil {
+		return false, err
+	}
+	gen := a.license.Generation()
+	for attempt := 0; ; attempt++ {
+		restored, err := a.license.LoadSessionLocal(ctx)
+		if !restored && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return false, license.Error("device_store_busy")
+		}
+		if restored || attempt == 2 || a.ctx.Err() != nil {
+			return restored, err
+		}
+		switch license.Code(err) {
+		case "device_store_busy", "device_helper_missing", "device_helper_failed", "device_store_unavailable":
+		default:
+			return false, err
+		}
+		delay := time.Duration(attempt+1) * time.Second
+		if err = waitDeviceRetry(ctx, delay); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return false, license.Error("device_store_busy")
+			}
+			return false, err
+		}
+		if a.license.Generation() != gen || a.license.HasSession() {
+			return false, context.Canceled
+		}
+	}
+}
+
+// A sign-out that lost access to the secure store must never turn into a
+// silent reactivation on restart. The marker contains no session data.
+func (a *App) finishPendingDisconnect(ctx context.Context) (bool, error) {
+	file := a.path("disconnect-pending.json")
+	if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if err := a.license.Disconnect(ctx); err != nil {
+		return true, err
+	}
+	if err := removeOptional(a.path("session.json")); err != nil {
+		return true, err
+	}
+	return true, removeOptional(file)
+}
+
 func (a *App) initializeLicense(saved session) {
-	if !saved.Antigravity {
-		if err := a.restoreAntigravity(); err != nil {
-			a.report(err)
-		}
-	}
-	if !saved.WorkBuddy {
-		if err := a.restoreWorkBuddy(); err != nil {
-			a.report(err)
-		}
-	}
-	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
-	restored, err := a.license.LoadSessionLocal(ctx)
-	cancel()
+	restored, err := a.loadSavedLicense()
 	if err != nil {
 		a.report(err)
+	}
+	if !restored {
+		// Unreadable secure storage is not an explicit sign-out. Leave the
+		// selection on disk for the next successful read.
+		saved = session{}
+		a.mu.Lock()
+		a.state = saved
+		a.initializeRowsLocked(saved)
+		a.mu.Unlock()
 	}
 	a.syncLicenseState()
 	a.mu.Lock()
 	a.stateReady = true
 	a.mu.Unlock()
+	a.recoverInterrupted(saved)
 	if a.options.Desktop && a.settingsError == "" && a.Settings().StartAtLogin {
 		if err := a.configureStartup(true); err != nil {
 			a.report(err)
@@ -68,16 +121,14 @@ func (a *App) initializeLicense(saved session) {
 	}
 	if restored && a.license.HasSession() {
 		ctx, cancel := context.WithTimeout(a.ctx, 35*time.Second)
-		if err = a.license.Renew(ctx, false); err != nil {
+		err = a.license.Renew(ctx, false)
+		cancel()
+		if err != nil {
 			a.report(err)
 		}
-		cancel()
 		a.syncLicenseState()
-		ctx, cancel = context.WithTimeout(a.ctx, 20*time.Second)
-		if err := a.license.UpdateActive(ctx, a.anyLicensedService()); err != nil {
-			a.report(err)
-		}
-		cancel()
+		a.updateLicensedActivity()
+		a.startLicenseWatcher()
 		if a.license.Authorized() {
 			a.prepareSelectedServices()
 		}
@@ -85,46 +136,59 @@ func (a *App) initializeLicense(saved session) {
 	a.startLicenseWatcher()
 	a.startCommunications()
 }
+
 func (a *App) anyLicensedService() bool {
-	s := a.snapshot()
-	return a.license.HasSession() && (s.Codex && a.license.Allows("codex") || s.Claude && a.license.Allows("claude") || s.Grok && a.license.Allows("grok") || s.Antigravity && a.license.Allows("antigravity") || s.WorkBuddy && a.license.Allows("workbuddy"))
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for _, name := range providers {
+		row := a.providerLocked(name)
+		if (a.activeLocked(name) || row.Phase == "preparing" && row.Requested) && a.license.Allows(name) {
+			return true
+		}
+	}
+	return false
 }
+
+func (a *App) updateLicensedActivity() {
+	ctx, cancel := context.WithTimeout(a.ctx, 20*time.Second)
+	defer cancel()
+	if err := a.license.UpdateActive(ctx, a.anyLicensedService()); err != nil {
+		a.report(err)
+	}
+}
+
 func (a *App) prepareSelectedServices() {
-	s := a.snapshot()
-	if s.Claude {
-		if err := a.injectClaude(); err != nil {
-			a.report(err)
-		}
-	}
-	if s.Codex {
-		if err := a.injectCodex(); err != nil {
-			a.report(err)
-		}
-	}
-	if s.Grok {
-		if err := a.prepareGrok(); err != nil {
-			a.report(err)
-		}
-	}
-	if s.Antigravity {
-		if err := a.injectAntigravity(a.ctx); err != nil {
-			a.report(err)
-		}
-	}
-	if s.WorkBuddy {
-		if err := a.injectWorkBuddy(a.ctx); err != nil {
-			a.report(err)
-		}
-	}
-	a.startWatcher()
 	a.mu.Lock()
-	a.preparedLicenseScope = s.Token
+	gen := a.accountGeneration
+	a.preparedLicenseScope = a.state.Token
 	a.lastLicenseAuthorized = a.license.Authorized()
+	for _, name := range providers {
+		row := a.providerLocked(name)
+		if *a.state.flag(name) && !a.activeLocked(name) && row.Phase != "pending_restore" && a.preparing[name] == nil {
+			a.markLocked(name, true, "preparing", "")
+		}
+	}
 	a.mu.Unlock()
+	_ = a.prepareProviders(gen)
+	if a.ctx.Err() == nil && a.license.HasSession() {
+		a.startWatcher()
+		a.updateLicensedActivity()
+	}
 }
 func (a *App) activateLicense(ctx context.Context, code string) (object, error) {
 	if !strings.HasPrefix(strings.ToUpper(strings.TrimSpace(code)), "TX") {
 		return nil, errors.New("invalid_code")
+	}
+	a.mu.RLock()
+	for _, name := range providers {
+		if a.providerLocked(name).Phase == "pending_restore" {
+			a.mu.RUnlock()
+			return nil, errors.New("Retry pending client restores before connecting")
+		}
+	}
+	a.mu.RUnlock()
+	if _, err := a.finishPendingDisconnect(ctx); err != nil {
+		return nil, err
 	}
 	if err := a.license.Activate(ctx, code); err != nil {
 		return nil, err
@@ -132,6 +196,7 @@ func (a *App) activateLicense(ctx context.Context, code string) (object, error) 
 	a.mu.Lock()
 	a.state.Codex, a.state.Claude, a.state.Grok, a.state.Antigravity, a.state.WorkBuddy = a.license.Allows("codex"), false, false, false, false
 	a.state.GrokRevision = rand.Text()
+	a.initializeRowsLocked(a.state)
 	a.mu.Unlock()
 	a.syncLicenseState()
 	if err := a.saveLicensePreferences(); err != nil {
@@ -140,103 +205,77 @@ func (a *App) activateLicense(ctx context.Context, code string) (object, error) 
 	if err := a.license.UpdateActive(ctx, a.anyLicensedService()); err != nil {
 		a.report(err)
 	}
+	a.startLicenseWatcher()
 	if a.license.Authorized() {
 		a.prepareSelectedServices()
 	}
-	a.startLicenseWatcher()
-	return object{"ok": true}, nil
+	return a.providerSummary(object{"ok": true}), nil
 }
 
 // Scope is a server-provided catalog identity. A bearer renewal alone must not
 // invalidate model caches; source/activation changes must invalidate all streams.
 func (a *App) syncLicenseState() {
 	snap := a.license.Snapshot()
-	scope := a.license.Scope()
-	if a.license.HasSession() && scope == "" {
-		scope = str(nested(snap, "session", "licenseId"))
-	}
-	if !a.license.HasSession() {
-		scope = ""
-	}
-	gen := a.license.Generation()
-	policyKnown := obj(snap["grant"]) != nil || !a.license.HasSession()
+	scope := str(snap["modelCatalogScope"])
+	gen, _ := snap["generation"].(uint64)
+	policyKnown := obj(snap["grant"]) != nil || snap["connected"] != true
 	a.mu.Lock()
 	old := a.state
 	changed := a.state.Token != scope || a.licenseGeneration != gen
 	if changed {
+		a.changeAccountLocked()
 		a.state.Token = scope
 		a.licenseGeneration = gen
-		a.accountGeneration++
-		a.bearer, a.expiry, a.rawModels, a.rawAt = "", 0, nil, time.Time{}
-		a.resetImagesLocked()
-		a.resetServiceLocked("claude")
-		a.resetServiceLocked("grok")
-		a.resetServiceLocked("antigravity")
-		a.resetServiceLocked("workbuddy")
+		a.preparedLicenseScope = ""
+		a.lastLicenseAuthorized = false
 	}
-	if policyKnown && !a.license.Allows("codex") {
-		a.state.Codex = false
-		if old.Codex {
-			a.resetImagesLocked()
+	revoked := []string{}
+	for _, name := range providers {
+		row := a.providerLocked(name)
+		if row.Phase == "pending_restore" {
+			*a.state.flag(name) = false
+			continue
+		}
+		if policyKnown && nested(snap, "services", name) != true {
+			if *old.flag(name) || row.Requested || row.Phase == "preparing" {
+				if cancel := a.preparing[name]; cancel != nil {
+					cancel()
+					delete(a.preparing, name)
+				}
+				*a.state.flag(name) = false
+				a.resetProviderLocked(name)
+				a.markLocked(name, false, "paused", "")
+				revoked = append(revoked, name)
+			}
+		} else if changed && a.providers != nil && !a.passiveSession {
+			if *a.state.flag(name) {
+				a.markLocked(name, true, "preparing", "")
+			} else {
+				a.markLocked(name, false, "paused", "")
+			}
 		}
 	}
-	if policyKnown && !a.license.Allows("claude") {
-		a.state.Claude = false
-		if old.Claude {
-			a.resetServiceLocked("claude")
-		}
-	}
-	if policyKnown && !a.license.Allows("grok") {
-		a.state.Grok = false
-		if old.Grok {
-			a.resetServiceLocked("grok")
-		}
-	}
-	if policyKnown && !a.license.Allows("antigravity") {
-		a.state.Antigravity = false
-		if old.Antigravity {
-			a.resetServiceLocked("antigravity")
-		}
-	}
-	if policyKnown && !a.license.Allows("workbuddy") {
-		a.state.WorkBuddy = false
-		if old.WorkBuddy {
-			a.resetServiceLocked("workbuddy")
-		}
-	}
-	live, passive := a.state, a.passiveSession
+	passive := a.passiveSession
 	a.mu.Unlock()
-	if changed {
+	// Until a signed renewal establishes the actual source, never replace
+	// the previous model catalog with an empty one keyed by license ID.
+	if changed && policyKnown {
 		a.models.setAccount(scope)
 	}
 	if passive {
-		// A standalone gateway reloads the desktop-owned selection; it must
-		// never rewrite that file or restore another process's client profiles.
 		return
 	}
-	// This routine is called on the serialized lifecycle queue.
-	if old.Codex && !live.Codex {
-		if err := a.restoreCodex(); err != nil {
-			a.report(err)
+	for _, name := range revoked {
+		if *old.flag(name) || a.needsRestore(name) {
+			if err := a.finishRestore(name); err != nil {
+				a.report(err)
+			}
 		}
 	}
-	if old.Claude && !live.Claude {
-		if err := a.restoreClaude(); err != nil {
+	if len(revoked) != 0 && a.license.HasSession() {
+		if err := a.saveLicensePreferences(); err != nil {
 			a.report(err)
 		}
-	}
-	if old.Antigravity && !live.Antigravity {
-		if err := a.restoreAntigravity(); err != nil {
-			a.report(err)
-		}
-	}
-	if old.WorkBuddy && !live.WorkBuddy {
-		if err := a.restoreWorkBuddy(); err != nil {
-			a.report(err)
-		}
-	}
-	if old.Codex != live.Codex || old.Claude != live.Claude || old.Grok != live.Grok || old.Antigravity != live.Antigravity || old.WorkBuddy != live.WorkBuddy {
-		_ = a.saveLicensePreferences()
 	}
 }
 func (a *App) startLicenseWatcher() {
@@ -282,23 +321,14 @@ func (a *App) licenseStatus() object {
 	delete(status, "grant")
 	delete(status, "modelCatalogScope")
 	a.mu.RLock()
-	s, ready, errText, effort := a.state, a.stateReady, a.lastError, a.lastEffort
+	ready, errText, effort := a.stateReady, a.lastError, a.lastEffort
+	a.providerSummaryLocked(status)
 	appearance := a.appearance
 	a.mu.RUnlock()
 	status["appearance"] = appearance
 	status["ready"], status["initializing"] = ready, !ready
-	status["connected"] = a.license.HasSession()
-	status["verified"] = a.license.Authorized()
-	status["codexEnabled"], status["claudeEnabled"], status["grokEnabled"] = s.Codex, s.Claude, s.Grok
-	status["antigravityEnabled"] = s.Antigravity
-	status["workbuddyEnabled"] = s.WorkBuddy
-	status["effectiveActive"] = s.Codex && a.license.Allows("codex") && a.license.Authorized()
-	status["claudeEffectiveActive"] = s.Claude && a.license.Allows("claude") && a.license.Authorized()
-	status["grokEffectiveActive"] = s.Grok && a.license.Allows("grok") && a.license.Authorized()
-	status["antigravityEffectiveActive"] = s.Antigravity && a.license.Allows("antigravity") && a.license.Authorized()
-	status["workbuddyEffectiveActive"] = s.WorkBuddy && a.license.Allows("workbuddy") && a.license.Authorized()
 	status["version"], status["releaseDate"] = a.options.Version, a.options.ReleaseDate
-	if str(status["authError"]) == "" && errText != "" {
+	if status["connected"] != true && str(status["authError"]) == "" && errText != "" {
 		status["authError"] = errText
 	}
 	status["proxyPort"], status["lastEffort"] = a.options.Ports.Codex, effort
@@ -362,6 +392,13 @@ func (a *App) licensedHandler(service string, next http.HandlerFunc) http.Handle
 			return
 		}
 		gen, scope := a.license.Generation(), a.license.Scope()
+		a.mu.RLock()
+		ready := a.activeLocked(service) && a.state.Token == scope && a.licenseGeneration == gen
+		a.mu.RUnlock()
+		if !ready {
+			respond(w, 403, object{"error": "bridge_not_ready"})
+			return
+		}
 		parent := context.WithValue(withLicensedService(r.Context(), service), licensedIdentityContext{}, requestLicenseScope{gen, scope})
 		ctx, cancel := context.WithCancel(parent)
 		defer cancel()
@@ -376,8 +413,9 @@ func (a *App) licensedHandler(service string, next http.HandlerFunc) http.Handle
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					s := a.snapshot()
-					selected := map[string]bool{"codex": s.Codex, "claude": s.Claude, "grok": s.Grok, "antigravity": s.Antigravity, "workbuddy": s.WorkBuddy}[service]
+					// Codex may finish an admitted stream after a local pause.
+					// Revocation, source changes and quota expiry still cancel it.
+					selected := service == "codex" || a.active(service)
 					mode := str(nested(a.license.Snapshot(), "quota", "mode"))
 					if !selected || !a.license.HasSession() || !a.license.Allows(service) || a.license.Generation() != gen || a.license.Scope() != scope || (mode == "time" && !a.license.Authorized()) {
 						cancel()

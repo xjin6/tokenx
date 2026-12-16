@@ -177,15 +177,16 @@ func TestLicensedWorkBuddySharesLedgerAndHonorsIndependentGrant(t *testing.T) {
 	if err = writeAtomic(settingsPath, settings); err != nil {
 		t.Fatal(err)
 	}
-	if err = app.injectWorkBuddy(ctx); err != nil {
+	// A preparing row must be allowed to install its own models, but an
+	// already-open client must not send inference until the commit completes.
+	app.mu.Lock()
+	app.markLocked("workbuddy", true, "preparing", "")
+	app.mu.Unlock()
+	if err = app.injectProvider("workbuddy", app.rawModels); err != nil {
 		t.Fatal(err)
 	}
 	if journal, err := readWorkBuddyJournal(app.workbuddyJournalPath()); err != nil || journal == nil || journal.Version != 3 || len(journal.Targets) != 2 || len(journal.Routes) != 2 {
 		t.Fatal("licensed overlay did not cover both editions and both models", err)
-	}
-	status := app.licenseStatus()
-	if status["workbuddyEnabled"] != true || status["workbuddyEffectiveActive"] != true {
-		t.Fatal("WorkBuddy UI status missing", status)
 	}
 	key, err := app.WorkBuddyGatewayKey()
 	if err != nil {
@@ -199,6 +200,16 @@ func TestLicensedWorkBuddySharesLedgerAndHonorsIndependentGrant(t *testing.T) {
 		result := httptest.NewRecorder()
 		app.licensedHandler("workbuddy", app.workbuddyGateway).ServeHTTP(result, req)
 		return result
+	}
+	if blocked := call("GPT-6 Astra · TokenX", false, key); blocked.Code < 400 || upstream.Load() != 0 {
+		t.Fatal("preparing WorkBuddy row admitted inference", blocked.Code)
+	}
+	app.mu.Lock()
+	app.markLocked("workbuddy", true, "active", "")
+	app.mu.Unlock()
+	status := app.licenseStatus()
+	if status["workbuddyEnabled"] != true || status["workbuddyEffectiveActive"] != true {
+		t.Fatal("WorkBuddy UI status missing", status)
 	}
 	if denied := call("GPT-6 Astra · TokenX", false, "invalid-local-key"); denied.Code != 401 || upstream.Load() != 0 {
 		t.Fatal("unauthenticated upstream request")

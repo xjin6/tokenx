@@ -41,38 +41,53 @@ type Options struct {
 	ServiceURL                      string
 	PreviousServiceURLs             []string
 	Home, HelperPath, TestNamespace string
+	HelperResolver                  func() (string, error)
 	HTTPClient                      *http.Client
 	ResolveProxy                    ProxyResolver
 	Device                          Device
 	Clock                           func() time.Time
 	Wait                            func(context.Context, time.Duration) error
 }
+
+// Validate a new policy in isolation. Until its session is saved, callers
+// must see the old permission and quota snapshot, never a mixture of both.
+type grantPolicy struct {
+	quota, usage                  map[string]any
+	services                      map[string]bool
+	serviceVersion                int64
+	protocol                      int
+	usageDeadline, creditDeadline time.Time
+	usageObserved, quotaObserved  time.Time
+	serverAnchor                  time.Time
+	serverTime                    float64
+	licenseExpires                any
+	usagePaused                   bool
+	usageError, creditError       string
+}
+
+func emptyPolicy() grantPolicy {
+	return grantPolicy{services: noServices(), serviceVersion: -1, usagePaused: true}
+}
+
 type Client struct {
-	op                                                                    sync.Mutex
-	mu                                                                    sync.RWMutex
-	options                                                               Options
-	device                                                                Device
-	http                                                                  *http.Client
-	session                                                               *Session
-	grant, quota, usage                                                   map[string]any
-	services                                                              map[string]bool
-	serviceVersion                                                        int64
-	protocol                                                              int
-	generation                                                            uint64
-	scope, lastError, usageError, creditError                             string
-	authDeadline, renewDeadline, usageDeadline, creditDeadline, nextRetry time.Time
-	usageObserved, quotaObserved                                          time.Time
-	serverAnchor                                                          time.Time
-	serverTime                                                            float64
-	failures                                                              int
-	licenseExpires                                                        any
-	usagePaused                                                           bool
-	run                                                                   *usageRun
-	nextUsage                                                             time.Time
-	active                                                                bool
-	queues                                                                map[string]*creditQueue
-	nextCredits                                                           time.Time
-	creditFailures                                                        int
+	grantPolicy
+	op                                     sync.Mutex
+	mu                                     sync.RWMutex
+	options                                Options
+	device                                 Device
+	http                                   *http.Client
+	session                                *Session
+	grant                                  map[string]any
+	generation                             uint64
+	scope, lastError                       string
+	authDeadline, renewDeadline, nextRetry time.Time
+	failures                               int
+	run                                    *usageRun
+	nextUsage                              time.Time
+	active                                 bool
+	queues                                 map[string]*creditQueue
+	nextCredits                            time.Time
+	creditFailures                         int
 }
 
 func New(o Options) (*Client, error) {
@@ -116,12 +131,12 @@ func New(o Options) (*Client, error) {
 			sum := sha256.Sum256([]byte(filepath.Clean(o.Home)))
 			o.TestNamespace = "test-native-" + hex.EncodeToString(sum[:12])
 		}
-		o.Device = NativeDevice{HelperPath: o.HelperPath, TestNamespace: o.TestNamespace}
+		o.Device = NativeDevice{HelperPath: o.HelperPath, TestNamespace: o.TestNamespace, HelperResolver: o.HelperResolver}
 	}
 	if o.HTTPClient == nil {
 		o.HTTPClient = newServiceHTTPClient(o.ResolveProxy)
 	}
-	return &Client{options: o, device: o.Device, http: o.HTTPClient, services: noServices(), serviceVersion: -1, usagePaused: true, queues: map[string]*creditQueue{}}, nil
+	return &Client{options: o, device: o.Device, http: o.HTTPClient, grantPolicy: emptyPolicy(), queues: map[string]*creditQueue{}}, nil
 }
 func noServices() map[string]bool {
 	return map[string]bool{"codex": false, "claude": false, "grok": false, "antigravity": false, "workbuddy": false}
@@ -420,32 +435,52 @@ func (c *Client) deadline(at float64, r map[string]any, started time.Time) time.
 	return started.Add(time.Duration(math.Max(0, at-num(r["serverTime"])) * float64(time.Second)))
 }
 func (c *Client) commit(ctx context.Context, grant map[string]any, started time.Time, generation uint64) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	// The caller holds c.op across this transaction. Do not hold c.mu
+	// through CNG/DPAPI or Keychain IPC: status and UI reads must stay live.
+	c.mu.RLock()
 	if generation != c.generation {
+		c.mu.RUnlock()
 		return Error("operation_cancelled")
 	}
 	same := c.session != nil && c.session.LicenseID == str(grant["licenseId"], "")
+	next := &Client{options: c.options, grantPolicy: emptyPolicy()}
+	prevCreditError := c.creditError
+	if same {
+		next.grantPolicy = c.grantPolicy
+		// Changing from time to credit mode can mutate the existing usage map.
+		next.usage = clone(c.usage)
+	}
+	c.mu.RUnlock()
+	if e := next.applyServicesLocked(grant, next.protocol > 0); e != nil {
+		return e
+	}
+	if e := next.applyResponseLocked(grant, started, "grant"); e != nil {
+		return e
+	}
+	saved := &Session{LicenseID: str(grant["licenseId"], ""), Session: str(grant["session"], ""), ServiceURL: c.options.ServiceURL, ServiceProtocol: next.protocol}
+	if e := c.device.WriteSession(ctx, saved); e != nil {
+		// An undurable renewal may include changed rights or a source switch.
+		// Preserve the prior session for retry, without extending its authority.
+		if same {
+			c.mu.Lock()
+			c.authDeadline = time.Time{}
+			c.renewDeadline = time.Time{}
+			c.mu.Unlock()
+		}
+		return e
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if same && c.creditError != prevCreditError {
+		// An already admitted response may have failed to persist its usage
+		// while the helper was saving the grant. A renewal is not its ACK.
+		next.creditError = c.creditError
+	}
 	if !same {
-		c.services = noServices()
-		c.serviceVersion = -1
-		c.protocol = 0
-		c.quota = nil
-		c.usage = nil
-		c.usagePaused = true
 		c.run = nil
 		c.nextUsage = time.Time{}
 	}
-	if e := c.applyServicesLocked(grant, c.protocol > 0); e != nil {
-		return e
-	}
-	if e := c.applyResponseLocked(grant, started, "grant"); e != nil {
-		return e
-	}
-	saved := &Session{LicenseID: str(grant["licenseId"], ""), Session: str(grant["session"], ""), ServiceURL: c.options.ServiceURL, ServiceProtocol: c.protocol}
-	if e := c.device.WriteSession(ctx, saved); e != nil {
-		return e
-	}
+	c.grantPolicy = next.grantPolicy
 	c.session = saved
 	c.grant = clone(grant)
 	c.authDeadline = c.deadline(math.Min(num(grant["leaseExpiresAt"]), num(grant["tokenExpiresAt"])), grant, started)
@@ -549,8 +584,8 @@ func (c *Client) renew(ctx context.Context, force bool) error {
 }
 func (c *Client) fail(ctx context.Context, e error, g uint64) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if g != c.generation {
+		c.mu.Unlock()
 		return
 	}
 	code := Code(e)
@@ -560,35 +595,32 @@ func (c *Client) fail(ctx context.Context, e error, g uint64) {
 	}
 	if terminal[code] {
 		c.clearLocked()
-		_ = c.device.DeleteSession(ctx)
 		c.lastError = code
-	} else {
-		c.failures++
-		c.nextRetry = c.now().Add(time.Duration(math.Min(60, 5*math.Pow(2, float64(min(c.failures-1, 4))))) * time.Second)
+		c.mu.Unlock()
+		_ = c.device.DeleteSession(ctx)
+		return
 	}
+	c.failures++
+	c.nextRetry = c.now().Add(time.Duration(math.Min(60, 5*math.Pow(2, float64(min(c.failures-1, 4))))) * time.Second)
+	c.mu.Unlock()
 }
 func (c *Client) clearLocked() {
 	c.generation++
 	c.session = nil
 	c.grant = nil
-	c.quota = nil
-	c.usage = nil
+	c.grantPolicy = emptyPolicy()
 	c.scope = ""
-	c.services = noServices()
-	c.serviceVersion = -1
-	c.protocol = 0
-	c.usagePaused = true
 	c.run = nil
 	c.active = false
+	c.nextUsage = time.Time{}
 	c.nextRetry = time.Time{}
 	c.lastError = ""
-	c.creditError = ""
-	c.usageError = ""
-	c.licenseExpires = nil
 }
 func (c *Client) Disconnect(ctx context.Context) error {
 	_ = c.StopUsage(ctx)
 	_ = c.FlushCredits(ctx, true)
+	c.op.Lock()
+	defer c.op.Unlock()
 	c.mu.Lock()
 	c.clearLocked()
 	c.mu.Unlock()

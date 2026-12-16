@@ -139,7 +139,7 @@ func cleanProxyEvent(event object, version string, t time.Time) object {
 	for _, key := range []string{"attempt", "status", "receivedBytes", "declaredBytes", "requestBytes", "wireBytes", "elapsedMs", "inlineImages", "inlineImageBytes", "toolOutputBytes", "historicalImagesOmitted"} {
 		r[key] = safeProxyInteger(event[key])
 	}
-	if recovery := str(event["recovery"]); contains([]string{"gzip_retry", "historical_images", "rejected", "unsupported", "not_smaller", "unavailable"}, recovery) {
+	if recovery := str(event["recovery"]); contains([]string{"gzip_retry", "upload_timeout_gzip", "historical_images", "rejected", "unsupported", "not_smaller", "unavailable"}, recovery) {
 		r["recovery"] = recovery
 	}
 	header := func(key string) string {

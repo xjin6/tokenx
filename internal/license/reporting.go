@@ -76,6 +76,14 @@ func (c *Client) sendUsage(ctx context.Context, event string, run *usageRun) err
 	}
 	signature, e := c.device.Sign(ctx, message)
 	if e != nil {
+		// A failed signature never reached the server. Keep this exact run and
+		// sequence, but don't spawn another helper on every status tick.
+		c.mu.Lock()
+		if c.generation == g && c.session == s && ctx.Err() == nil {
+			c.usageError = Code(e)
+			c.nextUsage = c.now().Add(5 * time.Second)
+		}
+		c.mu.Unlock()
 		return e
 	}
 	r, started, e := c.request(ctx, "/v1/usage", map[string]any{"message": message, "signature": signature})
@@ -461,6 +469,14 @@ func (c *Client) flush(ctx context.Context, force bool) error {
 		message := string(b)
 		signature, e := c.device.Sign(ctx, message)
 		if e != nil {
+			// Leave the durable batch untouched. Otherwise a local store outage
+			// can look like a successful sync for the full five-minute interval.
+			c.mu.Lock()
+			if c.generation == id.Generation && c.session != nil && c.session.LicenseID == id.LicenseID && ctx.Err() == nil {
+				c.creditError = Code(e)
+				c.nextCredits = c.now().Add(5 * time.Second)
+			}
+			c.mu.Unlock()
 			return e
 		}
 		r, started, e := c.request(ctx, "/v1/credits", map[string]any{"message": message, "signature": signature})

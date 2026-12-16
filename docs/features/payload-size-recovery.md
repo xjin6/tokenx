@@ -1,6 +1,22 @@
 # Large request recovery and diagnostics
 
-## Current 3.1.1 behavior
+## Upload timeouts in 3.2.5
+
+The Windows report showed an upstream HTTP 408 saying that the service
+timed out reading the request body. This can happen below the 413 size
+limit. A complete, recognized upload-timeout response on a Codex Responses
+POST permits a single lossless gzip attempt if the resulting body is
+smaller. It shares the existing 413 gzip budget. Authorization, source
+identity, cancellation and the original Codex toggle generation are checked
+again. A local pause can drain an existing stream but prevents further attempts.
+
+This 408 alone never permits omitting historical images. A generic timeout,
+an interrupted connection, an SSE event or an ordinary server failure does
+not trigger a replay. A server rejecting gzip on this recovery path returns
+the original 408 to the client. See
+[the isolated upload tests](../../internal/bridge/upload_timeout_test.go).
+
+## Image protection retained from 3.1.1
 
 Before sending Responses JSON to Copilot, the native bridge enforces a 28 MiB
 outbound safety budget and 64 inline image slots. It substitutes oldest images

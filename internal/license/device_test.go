@@ -68,6 +68,17 @@ func deviceHelperFixture(root string) int {
 		return failure("device_store_busy")
 	case "locked":
 		return failure("device_store_locked")
+	case "denied":
+		return failure("device_store_denied")
+	case "unreadable":
+		return failure("device_session_unreadable")
+	case "no-output":
+		return 1
+	case "bad-diagnostic":
+		return failure("private path or raw exception must not leak")
+	case "oversized":
+		_, _ = fmt.Fprint(os.Stdout, strings.Repeat(" ", 17000))
+		return emit(map[string]any{"ok": true})
 	case "missing":
 		return failure("device_key_missing")
 	case "unavailable":
@@ -163,7 +174,12 @@ func TestNativeDeviceRetriesAreBoundedAndHardFailuresStayClosed(t *testing.T) {
 		{"locked", "device_store_locked", 1},
 		{"missing", "device_key_missing", 1},
 		{"unavailable", "device_store_unavailable", 1},
-		{"bad-exit", "device_store_unavailable", 1},
+		{"bad-exit", "device_helper_failed", 1},
+		{"denied", "device_store_denied", 1},
+		{"unreadable", "device_session_unreadable", 1},
+		{"no-output", "device_helper_failed", 1},
+		{"oversized", "device_helper_failed", 1},
+		{"bad-diagnostic", "device_helper_failed", 1},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			d, root := nativeDeviceFixture(t, tc.mode)
@@ -200,6 +216,25 @@ func TestNativeDeviceSerializesConcurrentCopies(t *testing.T) {
 	}
 	if len(deviceHelperCalls(t, root)) != 10 {
 		t.Fatal("contention caused an unexpected retry")
+	}
+}
+
+func TestHelperResolutionDoesNotExecuteAnUnverifiedFile(t *testing.T) {
+	d, root := nativeDeviceFixture(t, "success")
+	d.HelperResolver = func() (string, error) { return d.HelperPath, os.ErrPermission }
+	if _, err := d.Identity(t.Context(), true); Code(err) != "device_helper_blocked" {
+		t.Fatal("cache change must fail closed", err)
+	}
+	d.HelperResolver = func() (string, error) { return filepath.Join(root, "missing"), nil }
+	if _, err := d.ReadSession(t.Context()); Code(err) != "device_helper_missing" {
+		t.Fatal("missing executable was misclassified", err)
+	}
+	if calls := deviceHelperCalls(t, root); len(calls) != 0 {
+		t.Fatal("helper executed despite missing/blocked cache", calls)
+	}
+	d.HelperResolver = func() (string, error) { return d.HelperPath, nil }
+	if _, err := d.ReadSession(t.Context()); err != nil {
+		t.Fatal("verified component did not recover", err)
 	}
 }
 
@@ -248,5 +283,148 @@ func TestInferenceStoreFailureRecoversWithoutDiscardingActivation(t *testing.T) 
 		if strings.HasPrefix(call, "delete-session ") {
 			t.Fatal("store failure deleted the activation")
 		}
+	}
+}
+
+func TestUsageSigningOutageBacksOffWithoutResettingTheRun(t *testing.T) {
+	d, root := nativeDeviceFixture(t, "success")
+	f := fixture(t)
+	f.mode = "time"
+	c := f.client(t, d, t.TempDir())
+	activate(t, c)
+	if err := c.UpdateActive(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	generation := c.Generation()
+	f.mu.Lock()
+	f.now = f.now.Add(51 * time.Second)
+	f.mu.Unlock()
+	setDeviceHelperMode(t, root, "unavailable")
+	if err := c.UpdateActive(t.Context(), true); Code(err) != "device_store_unavailable" {
+		t.Fatal(err)
+	}
+	failed := deviceHelperCalls(t, root)
+	for range 5 {
+		if err := c.UpdateActive(t.Context(), true); err != nil {
+			t.Fatal("immediate second attempt", err)
+		}
+	}
+	if len(deviceHelperCalls(t, root)) != len(failed) || obj(c.Snapshot()["usage"])["syncError"] != "device_store_unavailable" {
+		t.Fatal("missed signing error or started a helper storm")
+	}
+	f.mu.Lock()
+	f.now = f.now.Add(10 * time.Second)
+	f.mu.Unlock()
+	if c.Authorized() || !c.HasSession() || c.Generation() != generation {
+		t.Fatal("outage extended the time lease or destroyed activation")
+	}
+	setDeviceHelperMode(t, root, "success")
+	if err := c.UpdateActive(t.Context(), true); err != nil || !c.Authorized() || obj(c.Snapshot()["usage"])["syncError"] != nil {
+		t.Fatal("heartbeat did not recover", err)
+	}
+	after := deviceHelperCalls(t, root)
+	if len(after) != len(failed)+1 || after[len(after)-1] != failed[len(failed)-1] {
+		t.Fatal("pending usage proof or run ID changed across retry")
+	}
+}
+
+func TestCreditSigningOutagePreservesBatchAndRecoversPromptly(t *testing.T) {
+	d, root := nativeDeviceFixture(t, "success")
+	f := fixture(t)
+	f.mode = "credits"
+	c := f.client(t, d, t.TempDir())
+	activate(t, c)
+	setDeviceHelperMode(t, root, "locked")
+	r := UsageRecord{Model: "gpt-6.3-astra", InputTokens: Count(100), OutputTokens: Count(10), CachedInputTokens: Count(0), CacheWriteTokens: Count(0), CompletedAt: c.ServerNow()}
+	if err := c.RecordUsage(t.Context(), r); Code(err) != "device_store_locked" || c.Authorized() {
+		t.Fatal("unsigned usage cannot be admitted", err)
+	}
+	diagnostics := obj(c.Snapshot()["aiCreditDiagnostics"])
+	if diagnostics["lastError"] != "device_store_locked" || num(diagnostics["pendingRequests"]) != 1 {
+		t.Fatal("lost unreported usage", diagnostics)
+	}
+	failed := deviceHelperCalls(t, root)
+	setDeviceHelperMode(t, root, "success")
+	if err := c.FlushCredits(t.Context(), false); err != nil || len(deviceHelperCalls(t, root)) != len(failed) {
+		t.Fatal("immediate repeat of locked-device proof", err)
+	}
+	f.mu.Lock()
+	f.now = f.now.Add(6 * time.Second)
+	f.mu.Unlock()
+	if err := c.FlushCredits(t.Context(), false); err != nil || !c.Authorized() {
+		t.Fatal("credit batch could not resume", err)
+	}
+	after := deviceHelperCalls(t, root)
+	if len(after) != len(failed)+1 || after[len(after)-1] != failed[len(failed)-1] || num(obj(c.Snapshot()["quota"])["usedCredits"]) != 10 {
+		t.Fatal("stored credit batch changed or billed incorrectly")
+	}
+}
+
+type slowRenewalDevice struct {
+	memoryDevice
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (d *slowRenewalDevice) WriteSession(ctx context.Context, s *Session) error {
+	if d.started != nil {
+		close(d.started)
+		select {
+		case <-d.resume:
+			return Error("device_store_denied")
+		case <-ctx.Done():
+			return Error("operation_cancelled")
+		}
+	}
+	return d.memoryDevice.WriteSession(ctx, s)
+}
+
+func TestSlowSecureRenewalDoesNotBlockStatusOrLeakUncommittedGrants(t *testing.T) {
+	f := fixture(t)
+	d := &slowRenewalDevice{}
+	c := f.client(t, d, t.TempDir())
+	activate(t, c)
+	saved, _ := d.ReadSession(t.Context())
+	generation := c.Generation()
+	f.mu.Lock()
+	f.services["grok"] = true
+	f.serviceVersion++
+	f.mode = "credits"
+	f.settings++
+	f.mu.Unlock()
+	d.started, d.resume = make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- c.Renew(t.Context(), true) }()
+	select {
+	case <-d.started:
+	case err := <-done:
+		t.Fatal("did not reach session storage", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out starting renewal")
+	}
+	snap := make(chan map[string]any, 1)
+	go func() { snap <- c.Snapshot() }()
+	select {
+	case status := <-snap:
+		if obj(status["services"])["grok"] != false || obj(status["quota"])["mode"] != "none" {
+			t.Error("published uncommitted policy")
+		}
+	case <-time.After(time.Second):
+		t.Error("a slow session write stalled the status endpoint")
+	}
+	close(d.resume)
+	if err := <-done; Code(err) != "device_store_denied" {
+		t.Fatal(err)
+	}
+	after, _ := d.ReadSession(t.Context())
+	if after == nil || *after != *saved || c.Generation() != generation || c.Allows("grok") || !c.HasSession() || c.Authorized() {
+		t.Fatal("failed persistence changed activation or granted access")
+	}
+	d.started = nil
+	f.mu.Lock()
+	f.now = f.now.Add(6 * time.Second)
+	f.mu.Unlock()
+	if err := c.Tick(t.Context()); err != nil || !c.Authorized() || !c.Allows("grok") || c.Generation() != generation || d.created != 1 {
+		t.Fatal("failed renewal did not recover with the original device", err)
 	}
 }

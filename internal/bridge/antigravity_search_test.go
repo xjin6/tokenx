@@ -87,7 +87,7 @@ func antigravitySearchApp(t *testing.T) (*App, *int) {
 }
 
 func TestAntigravityHostedSearchBothWireProtocols(t *testing.T) {
-	for _, protocol := range []string{"openai", "genai"} {
+	for _, protocol := range []string{"openai", "genai", "genai-v1"} {
 		t.Run(protocol, func(t *testing.T) {
 			a, calls := antigravitySearchApp(t)
 			var path string
@@ -104,6 +104,9 @@ func TestAntigravityHostedSearchBothWireProtocols(t *testing.T) {
 				}
 			} else {
 				path = "/v1beta/models/gemini-4-neon@medium:generateContent"
+				if protocol == "genai-v1" {
+					path = "/v1/models/gemini-4-neon@medium:generateContent"
+				}
 				body = object{
 					"systemInstruction": object{"role": "user", "parts": []any{object{"text": antigravitySearchInstruction}}},
 					"contents":          []any{object{"role": "user", "parts": []any{object{"text": "current Go stable release"}}}},
@@ -253,5 +256,42 @@ func TestAntigravityHostedSearchAuthRetry(t *testing.T) {
 	w := antigravityCall(t, a, "POST", "/v1beta/models/gemini-4-neon@medium:generateContent", body)
 	if w.Code != 200 || calls.Load() != 2 || !strings.Contains(w.Body.String(), "https://go.dev/dl/") {
 		t.Fatal("hosted search auth retry failed", w.Code, calls.Load(), w.Body.String())
+	}
+}
+
+func TestAntigravitySearchActionSourcesWithoutAnnotations(t *testing.T) {
+	for _, native := range []bool{true, false} {
+		route := antigravityModels([]object{antigravityTestModel()})[0]
+		plan, err := planAntigravitySearchQuery("current Go stable release", route, []object{antigravityTestModel(), antigravitySearchHelperModel()}, native)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture := antigravitySearchFixture()
+		items := arr(fixture["output"])
+		delete(obj(arr(obj(items[1])["content"])[0]), "annotations")
+		action := obj(obj(items[0])["action"])
+		action["sources"] = append(arr(action["sources"]), object{"url": "https://go.dev/dl/?utm_source=duplicate"})
+		answer, err := runClaudeSearch(plan.Search, object{}, func(claudeRoute, object) (object, error) { return fixture, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := antigravitySearchResult(answer, plan, route)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if native {
+			text := str(nested(arr(got["choices"])[0], "message", "content"))
+			if !strings.Contains(text, "official downloads page") || strings.Count(text, "https://go.dev/dl/") != 1 {
+				t.Fatalf("missing or duplicate source: %q", text)
+			}
+		} else {
+			chunks := arr(nested(arr(got["candidates"])[0], "groundingMetadata", "groundingChunks"))
+			if len(chunks) != 1 || nested(chunks[0], "web", "uri") != "https://go.dev/dl/" {
+				t.Fatal(chunks)
+			}
+		}
+		if _, err := antigravitySearchResult(object{"content": []any{object{"type": "text", "text": "unverified summary"}}}, plan, route); err == nil {
+			t.Fatal("accepted summary without verified sources")
+		}
 	}
 }

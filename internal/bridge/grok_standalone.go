@@ -19,6 +19,13 @@ func (a *App) LoadGrokSession() error {
 	a.passiveSession = true
 	a.mu.Unlock()
 	if a.license != nil {
+		if _, err := os.Lstat(a.path("disconnect-pending.json")); !errors.Is(err, os.ErrNotExist) {
+			a.mu.Lock()
+			a.state.Grok = false
+			a.resetServiceLocked("grok")
+			a.mu.Unlock()
+			return errors.New("desktop sign-out pending")
+		}
 		saved, err := a.readLicensePreferences()
 		if err != nil {
 			return err

@@ -4,56 +4,27 @@ package bridge
 // Electron products. Discover only their exact launch/runtime identities,
 // prefer the topmost existing window across both editions, and otherwise keep
 // the established international-first launch order. Never stop either client.
-const windowsWorkBuddyOpen = `
+var windowsWorkBuddyInspect = `
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$local = [Environment]::GetFolderPath('LocalApplicationData')
+$targets = ConvertFrom-Json $env:TOKENX_WORKBUDDY_TARGETS
+Remove-Item Env:TOKENX_WORKBUDDY_TARGETS
 $specs = @(
   [pscustomobject]@{
     Variant = 'international'
-    Roots = @(
-      (Join-Path $local 'Programs\WorkBuddy AI'),
-      (Join-Path $local 'Programs\WorkBuddyAI'),
-      (Join-Path $local 'WorkBuddy AI')
-    )
+    Targets = @($targets.international)
     Launcher = 'WorkBuddyAI.exe'
     Runtime = 'WorkBuddyAI-app.exe'
     ProcessNames = @('WorkBuddyAI', 'WorkBuddyAI-app')
   },
   [pscustomobject]@{
     Variant = 'domestic'
-    Roots = @(
-      (Join-Path $local 'Programs\WorkBuddy'),
-      (Join-Path $local 'WorkBuddy')
-    )
+    Targets = @($targets.domestic)
     Launcher = 'WorkBuddy.exe'
     Runtime = 'WorkBuddy-app.exe'
     ProcessNames = @('WorkBuddy', 'WorkBuddy-app')
   }
 )
-foreach ($programs in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
-  if ($programs) {
-    $specs[0].Roots += (Join-Path $programs 'WorkBuddy AI')
-    $specs[1].Roots += (Join-Path $programs 'WorkBuddy')
-  }
-}
-$uninstallPatterns = @(
-  'Registry::HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-  'Registry::HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-  'Registry::HKEY_LOCAL_MACHINE\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-)
-$registryRoots = @{ international = @(); domestic = @() }
-foreach ($entry in @(Get-ItemProperty -Path $uninstallPatterns -ErrorAction SilentlyContinue)) {
-  $root = [Environment]::ExpandEnvironmentVariables([string]$entry.InstallLocation).Trim().Trim('"')
-  if (!$root -or $root.Contains([char]0) -or $root.Contains([char]13) -or $root.Contains([char]10)) { continue }
-  if ($entry.DisplayName -eq 'WorkBuddy AI' -or $entry.DisplayName -eq 'WorkBuddyAI') {
-    $registryRoots.international += $root
-  } elseif ($entry.DisplayName -eq 'WorkBuddy') {
-    $registryRoots.domestic += $root
-  }
-}
-$specs[0].Roots += @($registryRoots.international | Sort-Object -Unique)
-$specs[1].Roots += @($registryRoots.domestic | Sort-Object -Unique)
 function PlainInstallItem([string]$path, [bool]$directory) {
   if (!$path -or $path -notmatch '^[A-Za-z]:[\\/]' -or $path.StartsWith('\\')) { return $false }
   $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
@@ -62,37 +33,50 @@ function PlainInstallItem([string]$path, [bool]$directory) {
   if ($directory) { return [bool]$item.PSIsContainer }
   return !$item.PSIsContainer
 }
-function ReviewedWorkBuddyApp($spec, [string]$root) {
-  if ($root -notmatch '^[A-Za-z]:[\\/]') { return $null }
-  try { $root = [IO.Path]::GetFullPath($root) } catch { return $null }
+function ActiveWorkBuddyApp($spec, $target) {
+  if (!$target.root -or $target.root -notmatch '^[A-Za-z]:[\\/]' -or
+      !$target.version -or $target.version.Length -gt 128 -or
+      $target.version -cnotmatch '` + workbuddyVersionText.String() + `') { return $null }
+  try { $root = [IO.Path]::GetFullPath($target.root) } catch { return $null }
   $record = Join-Path $root 'activation.record'
   if (!(PlainInstallItem $root $true) -or !(PlainInstallItem $record $false)) { return $null }
   $fields = @((Get-Content -LiteralPath $record -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) -split '\s+' | Where-Object { $_ })
-  if ($fields.Count -lt 4 -or $fields[0] -ne 'WB-ACTIVATION-1' -or $fields[2] -ne 'healthy' -or $fields[3] -ne '5.12.3') { return $null }
+  if ($fields.Count -lt 4 -or $fields[0] -cne 'WB-ACTIVATION-1' -or $fields[2] -cne 'healthy' -or
+      ![string]::Equals($fields[3], $target.version, [StringComparison]::Ordinal)) { return $null }
   $versions = Join-Path $root 'versions'
-  $versionRoot = Join-Path $versions $fields[3]
+  $versionRoot = Join-Path $versions $target.version
   $launcher = Join-Path $root $spec.Launcher
   $runtime = Join-Path $versionRoot $spec.Runtime
   if (!(PlainInstallItem $versions $true) -or !(PlainInstallItem $versionRoot $true) -or
       !(PlainInstallItem $launcher $false) -or !(PlainInstallItem $runtime $false)) { return $null }
   return [pscustomobject]@{
-    Variant = $spec.Variant
+    Spec = $spec
+    Target = $target
+    VersionsPath = $versions
     LauncherPath = $launcher
     RuntimePaths = @($launcher, $runtime)
     ProcessNames = $spec.ProcessNames
   }
 }
+function OtherWorkBuddyRuntime($app, [string]$path) {
+  if (!$path -or $app.RuntimePaths -contains $path -or [IO.Path]::GetFileName($path) -ine $app.Spec.Runtime) { return $false }
+  $versionDir = [IO.Path]::GetDirectoryName($path)
+  return [IO.Path]::GetDirectoryName($versionDir) -ieq $app.VersionsPath
+}
 $apps = @()
 foreach ($spec in $specs) {
   $seenRoots = @{}
-  foreach ($root in $spec.Roots) {
-    if ($seenRoots.ContainsKey($root)) { continue }
-    $seenRoots[$root] = $true
-    $app = ReviewedWorkBuddyApp $spec $root
+  foreach ($target in $spec.Targets) {
+    if (!$target.root -or $seenRoots.ContainsKey($target.root)) { continue }
+    $seenRoots[$target.root] = $true
+    $app = ActiveWorkBuddyApp $spec $target
     if ($null -ne $app -and !($apps.LauncherPath -contains $app.LauncherPath)) { $apps += $app }
   }
 }
-if (!$apps.Count) { 'desktop_not_found'; return }
+`
+
+var windowsWorkBuddyOpen = windowsWorkBuddyInspect + `
+if (!$apps.Count) { 'workbuddy_install_pending'; return }
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -125,7 +109,13 @@ foreach ($app in $apps) {
 }
 if ($running.Count) {
   $selected = @($running | Sort-Object Rank)[0]
-  $window = $selected.Process.MainWindowHandle
+  if ($null -eq (ActiveWorkBuddyApp $selected.App.Spec $selected.App.Target)) { 'workbuddy_install_pending'; return }
+  $current = Get-Process -Id $selected.Process.Id -ErrorAction SilentlyContinue
+  if (!$current -or $selected.App.RuntimePaths -notcontains $current.Path -or
+      $current.MainWindowHandle -eq [IntPtr]::Zero -or $current.MainWindowHandle -ne $selected.Process.MainWindowHandle) {
+    'workbuddy_install_pending'; return
+  }
+  $window = $current.MainWindowHandle
   if ([TokenXWorkBuddyActivation]::IsIconic($window)) {
     [void][TokenXWorkBuddyActivation]::ShowWindowAsync($window, 9)
   }
@@ -138,17 +128,29 @@ if ($running.Count) {
   'launch_failed'
   return
 } else {
-  $selected = $apps[0]
+  $candidate = $apps[0]
+  # Starting the launcher can forward to a stale single-instance window.
+  foreach ($process in @(Get-Process -Name $candidate.ProcessNames -ErrorAction SilentlyContinue)) {
+    if ($process.MainWindowHandle -ne [IntPtr]::Zero -and (OtherWorkBuddyRuntime $candidate $process.Path)) {
+      'workbuddy_install_pending'; return
+    }
+  }
+  # Compiling the native activation helper can give the updater time to
+  # switch the active version. Check the record again before starting it.
+  $selected = ActiveWorkBuddyApp $candidate.Spec $candidate.Target
+  if ($null -eq $selected) { 'workbuddy_install_pending'; return }
   Start-Process -FilePath $selected.LauncherPath -WorkingDirectory (Split-Path -Parent $selected.LauncherPath)
 }
 $deadline = [DateTime]::UtcNow.AddSeconds(8)
 do {
   $after = @(DesktopWindows $selected)
   if ($after.Count) {
+    if ($null -eq (ActiveWorkBuddyApp $selected.Spec $selected.Target)) { 'workbuddy_install_pending'; return }
     'opened'
     return
   }
   Start-Sleep -Milliseconds 200
 } while ([DateTime]::UtcNow -lt $deadline)
+if ($null -eq (ActiveWorkBuddyApp $selected.Spec $selected.Target)) { 'workbuddy_install_pending'; return }
 'launch_pending'
 `

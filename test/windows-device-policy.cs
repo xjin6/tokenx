@@ -33,17 +33,21 @@ internal static class WindowsDevicePolicyTest
                 }), "Existing-key races, denied access, disabled TPM and unknown errors must fail closed.");
             }
             foreach (uint code in new uint[] { 0x80090030, 0x80284008, 0x8028400B, 0x80280800,
-                0x80280908, 0x8028090A, 0x80280922, 0x80070020, 0x80070021, 0x800700AA })
+                0x80280801, 0x80280802, 0x80280908, 0x8028090A, 0x80280920, 0x80280922,
+                0x80070020, 0x80070021, 0x800700AA })
             {
                 Check(DeviceKey.StoreError(code) == "device_store_busy",
                     "Explicit temporary TPM/service/file contention must be recoverable: " + code.ToString("X"));
             }
-            foreach (uint code in new uint[] { 0x80090010, 0x80070005, 0x80090005, 0x80090016,
-                0x80280007, 0x80280921, 0x80284010, 0x80004005 })
+            foreach (uint code in new uint[] { 0x80090022, 0x8009002E, 0x80280921 })
             {
                 Check(DeviceKey.StoreError(code) == "device_store_locked",
-                    "Denied access, corrupt data, missing key, TPM lockout and unknown failures must fail closed.");
+                    "TPM lockout or interactive unlock requires user action.");
             }
+            foreach (uint code in new uint[] { 0x80090010, 0x80070005 })
+                Check(DeviceKey.StoreError(code) == "device_store_denied", "Access denial must be distinct from hardware lockout.");
+            foreach (uint code in new uint[] { 0x80090005, 0x80090016, 0x80280007, 0x80284010, 0x80004005 })
+                Check(DeviceKey.StoreError(code) == "device_store_unavailable", "Unclassified store failures must fail closed.");
             Console.WriteLine("PASS: no-TPM fallback, temporary TPM failures, provider errors and existing-key races.");
             return 0;
         }

@@ -78,6 +78,16 @@ func TestLicensedGrokBuildProfilePDFAndStreamAccounting(t *testing.T) {
 	edit(true, 0)
 	a.mu.Lock()
 	a.rawAt = time.Now()
+	a.markLocked("grok", true, "preparing", "")
+	a.mu.Unlock()
+	if err := a.injectProvider("grok", nil); err != nil {
+		t.Fatal("Grok could not prepare its own gateway", err)
+	}
+	if _, err := a.openDesktop(f.ctx, "grok"); err == nil || err.Error() != "bridge_not_ready" {
+		t.Fatal("preparing Grok row reached launcher", err)
+	}
+	a.mu.Lock()
+	a.markLocked("grok", true, "active", "")
 	a.mu.Unlock()
 	_, config, key, err := a.PrepareGrokBuildProfile(f.ctx)
 	if err != nil {

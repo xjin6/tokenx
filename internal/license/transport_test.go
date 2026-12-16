@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/xjin6/tokenx/internal/proxyroute"
 )
 
 func TestLicenseTLSRouteHonorsExplicitProxyAndDirect(t *testing.T) {
@@ -48,12 +50,12 @@ func TestLicenseTLSRouteHonorsExplicitProxyAndDirect(t *testing.T) {
 			directAttempts.Store(0)
 			proxyAttempts.Store(0)
 			var resolutions atomic.Int32
-			client := newServiceHTTPClient(func(_ context.Context, dest string) (*url.URL, bool, error) {
+			client := newServiceHTTPClient(func(_ context.Context, dest string) (proxyroute.Choice, error) {
 				resolutions.Add(1)
 				if dest != address {
 					t.Error("policy evaluated for wrong host or port")
 				}
-				return tc.proxy, true, nil
+				return proxyroute.Choice{URL: tc.proxy, Direct: tc.proxy == nil}, nil
 			})
 			_, err := client.Post(target.URL+"/v1/activate", "application/json", strings.NewReader("synthetic-device-proof"))
 			if err == nil || resolutions.Load() != 1 || directAttempts.Load() != tc.wantDirect || proxyAttempts.Load() != tc.wantProxy {
@@ -69,9 +71,9 @@ func TestLicenseTLSRouteHonorsExplicitProxyAndDirect(t *testing.T) {
 
 func TestLicenseProxyDiscoveryCannotReplayOrOverrideInjectedHTTPClient(t *testing.T) {
 	var calls atomic.Int32
-	resolve := func(ctx context.Context, address string) (*url.URL, bool, error) {
+	resolve := func(ctx context.Context, address string) (proxyroute.Choice, error) {
 		calls.Add(1)
-		return nil, false, context.Canceled
+		return proxyroute.Choice{}, context.Canceled
 	}
 	c, err := New(Options{Home: t.TempDir(), ServiceURL: "https://127.0.0.1:1", ResolveProxy: resolve})
 	if err != nil {

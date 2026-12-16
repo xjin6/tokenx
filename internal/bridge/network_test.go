@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/xjin6/tokenx/internal/proxyroute"
 )
 
 func TestProxyAddressParsingAndEnvironmentPrecedence(t *testing.T) {
@@ -41,8 +43,8 @@ func TestProxyAddressParsingAndEnvironmentPrecedence(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	t.Setenv("HTTPS_PROXY", "socks5h://127.0.0.1:1080")
-	proxy, resolved, err := ResolveProxy(t.Context(), "example.com:443")
-	if err != nil || !resolved || proxy.String() != "socks5h://127.0.0.1:1080" {
+	proxy, err := ResolveProxy(t.Context(), "example.com:443")
+	if err != nil || !proxy.UserProxy || proxy.URL.String() != "socks5h://127.0.0.1:1080" {
 		t.Fatal(proxy, err)
 	}
 	if directTLSTimeout < 5*time.Second {
@@ -272,7 +274,7 @@ func TestDirectProxyDecisionSkipsCachedProxyAndDoesNotProbeOnTLSFailure(t *testi
 	}))
 	defer target.Close()
 	route := upstreamRoute{local: cached, at: time.Now()}
-	conn, err := route.dialResolvedTLS(t.Context(), target.Listener.Addr().String(), nil, true)
+	conn, err := route.dialResolvedTLS(t.Context(), target.Listener.Addr().String(), proxyroute.Choice{Direct: true})
 	if conn != nil {
 		conn.Close()
 	}
@@ -284,13 +286,13 @@ func TestDirectProxyDecisionSkipsCachedProxyAndDoesNotProbeOnTLSFailure(t *testi
 
 func TestProxyDiscoveryCancellationAndCredentialRedaction(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "https://user:private-credential@invalid:bad-port")
-	_, _, err := ResolveProxy(t.Context(), "api.example.com:443")
+	_, err := ResolveProxy(t.Context(), "api.example.com:443")
 	if err == nil || strings.Contains(err.Error(), "private-credential") {
 		t.Fatal("invalid proxy was accepted or credentials were exposed")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, err := ResolveProxy(ctx, "api.example.com:443"); !errors.Is(err, context.Canceled) {
+	if _, err := ResolveProxy(ctx, "api.example.com:443"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled proxy resolution: %v", err)
 	}
 }

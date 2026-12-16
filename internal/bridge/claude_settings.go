@@ -138,6 +138,15 @@ func tokenXRevertMatching(current object, keys []string, saved, expected object)
 	return result
 }
 func tokenXWriteSettingsChange(path string, before object, source []byte, after object, removeIfEmpty bool) error {
+	// The CLI can save preferences between our initial read and journal
+	// commit. Check its live bytes again before either a write or removal.
+	_, live, err := readTokenXClaudeObject(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(source, live) || (source == nil) != (live == nil) {
+		return errors.New("Claude settings changed during preparation")
+	}
 	if removeIfEmpty && len(after) == 0 {
 		if source != nil {
 			return removeOptional(path)
@@ -211,8 +220,15 @@ func applyTokenXClaudeCLI(settingsFile, journal, base, token string) error {
 		return errors.New("claude_configuration_conflict")
 	}
 	if state != nil {
-		if settingsFile == state.SettingsFile && reflect.DeepEqual(expected, state.Expected) && reflect.DeepEqual(picked(env, tokenXClaudeCLIKeys), expected) {
-			return nil
+		if settingsFile == state.SettingsFile {
+			managed := reflect.DeepEqual(picked(env, []string{"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"}), state.Expected)
+			if managed && reflect.DeepEqual(expected, state.Expected) {
+				// Optional overrides changed by the user remain in effect.
+				return nil
+			}
+			if !managed && !reflect.DeepEqual(picked(env, tokenXClaudeCLIKeys), state.Fields) {
+				return errors.New("Claude settings changed outside TokenX")
+			}
 		}
 		if err = restoreTokenXClaudeCLI(journal); err != nil {
 			return err

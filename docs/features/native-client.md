@@ -1,8 +1,46 @@
 # Native TokenX client
 
-## December 14, 2026 — 3.1.3 source, not released
+## December 17, 2026 — 3.2.5 source, not released
 
-The current working copy includes the 3.1.2 and 3.1.3 changes from Kobashi through
+TokenX incorporates the final Kobashi 3.2.5 behavior at `bcb7bf8`, including the
+Codex settings rollback in 3.2.3. The license service continues to use protocol 4.
+The client retains its five service grants, shared quotas, device identity,
+inbox and signed updater. A stored service preference does not grant access.
+
+Each service can prepare, cancel, retry or recover independently. The account
+catalog coalesces concurrent requests, and each caller checks its own grant.
+A temporary renewal error no longer replaces the warm catalog or resets
+healthy services. A pending sign-out prevents automatic reuse of a saved
+session if cleanup of the secure store failed.
+
+Windows 10 refreshes compare visible state, update only changed usage fields
+and redraw active dots independently of the static dashboard. Device-helper
+calls use redirected UTF-8 pipes without a console. A missing helper cache may
+be restored from the verified embedded copy. A locked, denied or corrupted
+store does not create a replacement identity.
+
+Only a refused TCP connection to a local, unauthenticated user proxy permits a
+single new direct TLS connection before application data is sent. A PAC
+decision, machine proxy, HTTP rejection or TLS failure cannot trigger this
+fallback. See [request-body recovery](payload-size-recovery.md) for HTTP 408.
+
+The two WorkBuddy editions can update independently. Installation identity,
+the active runtime, model-file structure and declared restrictions determine
+compatibility. Upgrades are rechecked while locked and before launch. The
+Claude and Antigravity gateways now cover additional model and search routes,
+including GenAI v1. Converted streams retain split tool names and trailing
+usage. Repeated PDFs can reuse a render within a request, subject to the
+same aggregate limits. The optional `TOKENX_TIMINGS=1` instrumentation
+reports local timing distributions without recording prompts or credentials.
+
+Local build output defaults to `dist/<version>/`. The Windows ZIP contains
+one `TokenX.exe`, also retained separately for the existing updater. The
+Windows-native job compiles the C# component and exercises DPAPI and WinRT.
+This Mac cannot validate a Windows 10 desktop, its TPM or its system policy.
+
+## December 14, 2026 — 3.1.3 baseline
+
+The 3.1.3 working copy included the 3.1.2 and 3.1.3 changes from Kobashi through
 `51af0bf`. The last published TokenX release remains [3.1.1](../releases/native-3.1.1.md).
 The five service permissions and protocol 4 are unchanged. Updating this source
 does not install a client, change account permissions or publish a feed.
@@ -13,7 +51,7 @@ does not install a client, change account permissions or publish a feed.
 | Claude | Code and Desktop preserve PDF and image tool results, including parallel reads. Externally selected Desktop profiles are left in place. |
 | Grok | macOS prioritizes the native app, then checks Grok Build 3.33.38. Windows verifies the Grok Build executable and product branding. Each managed profile is separate from personal Cursor data. |
 | Antigravity | Its GenAI route handles PDFs from the composer and read tools. Standalone Gemini CLI 0.73.0 uses the same service grant and supports cited web search. It needs its own CLI settings and does not add a dashboard row. |
-| WorkBuddy | Domestic and international 5.12.3 share a toggle and model aliases, with separate personal profiles and transactional updates. Other versions such as 5.13.1 require an explicit single-profile override. |
+| WorkBuddy | Domestic and international editions share a toggle and model aliases, with separate personal profiles and transactional updates. The 5.12.3 discovery constraint was removed in 3.2.5. |
 
 Messages and Responses can keep native inline documents. Vision-only Chat
 routes use the system PDF decoder with a 16 MiB per-file limit, 24 MiB total
@@ -124,7 +162,7 @@ Activation codes remain valid. Secure helper namespaces, device keys, service en
 
 The protocol tests run the existing Worker with an in-memory SQLite binding and mocked GitHub, including activation, renewal, shared time, credits, preserved device identity and revocation. They do not consume production accounts or model credits. UI checks use synthetic states and isolated Cocoa processes. Windows cross-compilation and PE checks are recorded separately from execution on a Windows machine.
 
-The 3.1.3 changes are local to this source tree. The existing GitHub release, Tencent downloads and signed update feed are unchanged.
+The 3.1.3 packages were built separately from the published 3.1.1 update feed.
 
 ## Local build validation, 2026-12-07
 

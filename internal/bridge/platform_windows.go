@@ -9,12 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/xjin6/tokenx/internal/proxyroute"
 )
 
 var advapi = syscall.NewLazyDLL("advapi32.dll")
@@ -234,30 +235,29 @@ func automaticWindowsProxy(address string, config *winHTTPCurrentUserProxy) (*ur
 	return proxyFromWinHTTPInfo(&info, address, true)
 }
 
-func systemProxy(ctx context.Context, address string) (*url.URL, bool, error) {
+func systemProxy(ctx context.Context, address string) (proxyroute.Choice, error) {
 	// WinHTTP discovery is synchronous. Keep all its resources in the worker
 	// until Windows returns, even if the initiating request has been cancelled.
 	type result struct {
-		url      *url.URL
-		resolved bool
-		err      error
+		choice proxyroute.Choice
+		err    error
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	done := make(chan result, 1)
 	go func() {
-		proxy, resolved, err := resolveWindowsProxy(address)
-		done <- result{proxy, resolved, err}
+		choice, err := resolveWindowsProxy(address)
+		done <- result{choice, err}
 	}()
 	select {
 	case policy := <-done:
-		return policy.url, policy.resolved, policy.err
+		return policy.choice, policy.err
 	case <-ctx.Done():
-		return nil, false, ctx.Err()
+		return proxyroute.Choice{}, ctx.Err()
 	}
 }
 
-func resolveWindowsProxy(address string) (*url.URL, bool, error) {
+func resolveWindowsProxy(address string) (proxyroute.Choice, error) {
 	var current winHTTPCurrentUserProxy
 	ok, _, _ := winhttp.NewProc("WinHttpGetIEProxyConfigForCurrentUser").Call(uintptr(unsafe.Pointer(&current)))
 	if ok != 0 {
@@ -265,12 +265,12 @@ func resolveWindowsProxy(address string) (*url.URL, bool, error) {
 		defer freeWindowsProxyString(current.Proxy)
 		defer freeWindowsProxyString(current.ProxyBypass)
 		if proxy, resolved, err := automaticWindowsProxy(address, &current); err == nil && resolved {
-			return proxy, true, nil
+			return proxyroute.Choice{URL: proxy, Direct: proxy == nil}, nil
 		}
 		if current.Proxy != nil {
 			proxy, resolved, err := windowsProxyRule(address, windowsUTF16String(current.Proxy), windowsUTF16String(current.ProxyBypass), false)
 			if resolved || err != nil {
-				return proxy, resolved, err
+				return proxyroute.Choice{URL: proxy, Direct: proxy == nil && resolved, UserProxy: true}, err
 			}
 		}
 	}
@@ -280,16 +280,16 @@ func resolveWindowsProxy(address string) (*url.URL, bool, error) {
 	if ok != 0 {
 		proxy, resolved, err := proxyFromWinHTTPInfo(&defaults, address, false)
 		if resolved || err != nil {
-			return proxy, resolved, err
+			return proxyroute.Choice{URL: proxy, Direct: proxy == nil && resolved}, err
 		}
 	}
 	if fallback, resolved, err := legacyWindowsProxy(address); err != nil || resolved {
-		return fallback, resolved, err
+		return proxyroute.Choice{URL: fallback, Direct: fallback == nil && resolved, UserProxy: true}, err
 	}
 	if ok == 0 && defaultErr != nil && defaultErr != syscall.Errno(0) {
-		return nil, false, defaultErr
+		return proxyroute.Choice{}, defaultErr
 	}
-	return nil, false, nil
+	return proxyroute.Choice{}, nil
 }
 
 func legacyWindowsProxy(address string) (*url.URL, bool, error) {
@@ -326,28 +326,11 @@ func writeUserEnvironment(key string, value *string) error {
 	return nil
 }
 func codexCommands(home string) []string {
-	root := filepath.Join(os.Getenv("LOCALAPPDATA"), "OpenAI", "Codex", "bin")
-	if os.Getenv("LOCALAPPDATA") == "" {
-		root = filepath.Join(home, "AppData", "Local", "OpenAI", "Codex", "bin")
+	local := os.Getenv("LOCALAPPDATA")
+	if local == "" {
+		local = filepath.Join(home, "AppData", "Local")
 	}
-	commands := []string{filepath.Join(root, "codex.exe")}
-	dirs, err := os.ReadDir(root)
-	if err == nil {
-		for _, d := range dirs {
-			if d.IsDir() {
-				commands = append(commands, filepath.Join(root, d.Name(), "codex.exe"))
-			}
-		}
-	}
-	sort.SliceStable(commands, func(i, j int) bool {
-		a, e := os.Stat(commands[i])
-		if e != nil {
-			return false
-		}
-		b, e := os.Stat(commands[j])
-		return e != nil || a.ModTime().After(b.ModTime())
-	})
-	return commands
+	return windowsCatalogCommands(local)
 }
 
 type processEntry struct {
@@ -380,18 +363,14 @@ func readProcesses(ctx context.Context) ([]processInfo, error) {
 		}
 		p := processInfo{PID: int(entry.PID), Parent: int(entry.Parent), Name: syscall.UTF16ToString(entry.Name[:])}
 		if contains([]string{"codex.exe", "chatgpt.exe"}, strings.ToLower(p.Name)) {
-			handle, _, openErr := kernel.NewProc("OpenProcess").Call(0x1000, 0, uintptr(entry.PID))
-			if handle == 0 && !errors.Is(openErr, syscall.Errno(87)) {
-				return nil, openErr
-			}
+			// Updaters can retire one process between the snapshot and the
+			// individual query. Keep its ancestry without losing every other row.
+			handle, _, _ := kernel.NewProc("OpenProcess").Call(0x1000, 0, uintptr(entry.PID))
 			if handle != 0 {
 				var created, exited, kern, user syscall.Filetime
-				ok, _, e := kernel.NewProc("GetProcessTimes").Call(handle, uintptr(unsafe.Pointer(&created)), uintptr(unsafe.Pointer(&exited)), uintptr(unsafe.Pointer(&kern)), uintptr(unsafe.Pointer(&user)))
+				ok, _, _ := kernel.NewProc("GetProcessTimes").Call(handle, uintptr(unsafe.Pointer(&created)), uintptr(unsafe.Pointer(&exited)), uintptr(unsafe.Pointer(&kern)), uintptr(unsafe.Pointer(&user)))
 				if ok != 0 {
 					p.Started = strconv.FormatUint(uint64(created.HighDateTime)<<32|uint64(created.LowDateTime), 10)
-				} else {
-					kernel.NewProc("CloseHandle").Call(handle)
-					return nil, e
 				}
 				buffer := make([]uint16, 32768)
 				size := uint32(len(buffer))
@@ -418,9 +397,6 @@ func readProcesses(ctx context.Context) ([]processInfo, error) {
 					}
 				}
 				kernel.NewProc("CloseHandle").Call(handle)
-				if p.Command == "" {
-					return nil, errors.New("cannot inspect Codex command line")
-				}
 			}
 		}
 		out = append(out, p)

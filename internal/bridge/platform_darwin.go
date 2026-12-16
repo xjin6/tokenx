@@ -5,7 +5,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/xjin6/tokenx/internal/proxyroute"
 )
 
 func replaceFile(source, target string) error { return os.Rename(source, target) }
@@ -43,16 +44,35 @@ func osCommand(name string, args ...string) ([]byte, error) {
 	defer cancel()
 	return exec.CommandContext(ctx, name, args...).Output()
 }
-func systemProxy(ctx context.Context, _ string) (*url.URL, bool, error) {
+func systemProxy(ctx context.Context, address string) (proxyroute.Choice, error) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--proxy").Output()
 	if err != nil {
-		return nil, false, err
+		return proxyroute.Choice{}, err
 	}
+	return macStaticProxy(address, string(out))
+}
+func macStaticProxy(address, raw string) (proxyroute.Choice, error) {
 	fields := map[string]string{}
-	for _, line := range strings.Split(string(out), "\n") {
+	inExceptions := false
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "ExceptionsList : <array>") {
+			inExceptions = true
+			continue
+		}
+		if line == "}" {
+			inExceptions = false
+			continue
+		}
 		k, v, ok := strings.Cut(line, ":")
+		if ok && inExceptions {
+			if windowsProxyBypasses(address, strings.TrimSpace(v)) {
+				return proxyroute.Choice{Direct: true}, nil
+			}
+			continue
+		}
 		if ok {
 			fields[strings.TrimSpace(k)] = strings.TrimSpace(v)
 		}
@@ -64,10 +84,10 @@ func systemProxy(ctx context.Context, _ string) (*url.URL, bool, error) {
 				scheme = "socks5"
 			}
 			proxy, err := parseProxyURL(fields[kind+"Proxy"]+":"+fields[kind+"Port"], scheme)
-			return proxy, true, err
+			return proxyroute.Choice{URL: proxy, UserProxy: true}, err
 		}
 	}
-	return nil, false, nil
+	return proxyroute.Choice{}, nil
 }
 func readUserEnvironment(key string) (*string, error) {
 	out, err := osCommand("/bin/launchctl", "getenv", key)

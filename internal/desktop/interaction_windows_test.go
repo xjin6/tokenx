@@ -40,15 +40,17 @@ func TestProviderLaunchStateStaysOnItsRow(t *testing.T) {
 	if label, kind := w.bridgeRowState(1); label != "Opening…" || kind != "opening" {
 		t.Fatal(label, kind)
 	}
-	w.busy, w.pendingLaunchID, w.launchErrorID = false, 0, idOpenClaude
+	w.busy, w.pendingLaunchID = false, 0
+	w.launches = launchNotices{idOpenClaude: {label: "Open failed"}}
 	if label, kind := w.bridgeRowState(1); label != "Open failed" || kind != "error" {
 		t.Fatal(label, kind)
 	}
-	w.launchErrorID, w.launchRestartID = 0, idOpenClaude
+	w.launches[idOpenClaude] = launchNotice{label: "Restart required"}
 	if label, kind := w.bridgeRowState(1); label != "Restart required" || kind != "error" {
 		t.Fatal(label, kind)
 	}
-	w.launchRestartID, w.toggleErrors = 0, map[int]string{idOpenClaude: "Enable failed"}
+	delete(w.launches, idOpenClaude)
+	w.toggleErrors = map[int]string{idOpenClaude: "Enable failed"}
 	if label, kind := w.bridgeRowState(1); label != "Enable failed" || kind != "error" {
 		t.Fatal(label, kind)
 	}
@@ -70,8 +72,8 @@ func TestProviderToggleFailureLabelsStayShortAndSpecific(t *testing.T) {
 		message string
 		want    string
 	}{
-		{false, "no verified WorkBuddy 5.12.3 installation or explicit profile", "Unsupported app"},
-		{false, "no verified supported WorkBuddy installation or explicit profile", "Unsupported app"},
+		{false, "no verified WorkBuddy 5.12.3 installation or explicit profile", "App not found · Retry"},
+		{false, "no verified supported WorkBuddy installation or explicit profile", "App not found · Retry"},
 		{false, "no_workbuddy_models", "No models"},
 		{false, "models.json configuration conflict", "Config failed"},
 		{false, "network connection timed out", "Network failed"},

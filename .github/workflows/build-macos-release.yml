@@ -35,8 +35,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Test paired installer verification
+        run: node --test scripts/check-native-pair.test.cjs
       - name: Test native core and platform code
+        env:
+          TOKENX_UI_CAPTURE_DIR: ${{ github.workspace }}/output/native-visual
         run: go test -race ./...
+      - name: Exercise Windows WinRT PDF input through the native gateway
+        if: matrix.target == 'windows'
+        run: go test -p 1 -parallel 1 -count=1 -tags=tokenx_native_pdf -run '^TestNativePDFGateway$' ./internal/bridge
       - name: Vet native code
         run: go vet ./...
       - name: Test administrator and licensing compatibility
@@ -48,18 +55,37 @@ jobs:
         if: matrix.target == 'darwin'
         run: node native/macos/tests/visual-check.cjs output/native-visual
       - name: Build and verify native package
-        run: go run ./cmd/build -target ${{ matrix.target }} -arch ${{ matrix.arch }}
+        # Keep the historical Actions artifact paths, independent of the
+        # versioned output directory used on the developer machine.
+        run: go run ./cmd/build -target ${{ matrix.target }} -arch ${{ matrix.arch }} -output dist
       - uses: actions/upload-artifact@v4
         with:
           name: tokenx-installer-${{ matrix.target }}-${{ github.sha }}
           path: |
             dist/${{ matrix.installer }}
+            dist/TokenX_Windows.zip
             dist/SHA256SUMS.txt
             output/${{ matrix.provenance }}
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.target == 'darwin'
+        if: always()
         with:
-          name: tokenx-native-visuals-${{ github.sha }}
+          name: tokenx-native-visuals-${{ matrix.target }}-${{ github.sha }}
           path: output/native-visual
           if-no-files-found: ignore
+
+  verify-pair:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tokenx-installer-*-${{ github.sha }}
+          path: pair
+          merge-multiple: true
+      - name: Verify both native hosts, source hashes, ZIPs and Windows updater EXE
+        run: node scripts/check-native-pair.cjs

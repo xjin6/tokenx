@@ -5,7 +5,9 @@ package desktop
 import (
 	"image"
 	"image/color"
+	"image/draw"
 	"math"
+	"strings"
 	"time"
 	"unsafe"
 )
@@ -169,16 +171,16 @@ func (w *Window) rebuildSurface() {
 		round(visualRect{57, 323 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
 		round(visualRect{57, 417 + offset, 286, 1}, 0, theme.PanelBorder, visualColor{})
 		button(idDisconnect)
-		for i, name := range []string{"codex", "claude", "grok", "antigravity", "workbuddy"} {
-			id := []int{idCodex, idClaude, idGrok, idAntigravity, idWorkBuddy}[i]
-			openID := []int{idOpenCodex, idOpenClaude, idOpenGrok, idOpenAntigravity, idOpenWorkBuddy}[i]
+		for i, row := range dashboardBridges {
+			id, openID := row.toggleID, row.openID
+			name := strings.TrimSuffix(row.field, "Enabled")
 			icon := w.visualBounds(openID)
 			hover := w.hoverAmount(openID)
 			if proc("IsWindowEnabled", w.control(openID)) == 0 || !serviceActive(w.status, name) {
 				hover = 0
 			}
 			edge := visualColor{visualMix(theme.TileBorder.RGB, theme.HoverBorder.RGB, hover), theme.TileBorder.A + (theme.HoverBorder.A-theme.TileBorder.A)*hover}
-			if w.launchErrorID == openID {
+			if w.launches[openID].label == "Open failed" {
 				edge = visualColor{theme.Danger, 1}
 			}
 			opacity := 1.0
@@ -194,7 +196,7 @@ func (w *Window) rebuildSurface() {
 				round(icon, 8, theme.Tile, edge)
 			})
 			on := serviceSelected(w.status, name)
-			amount := w.toggleAmount(map[string]int{"claude": 0, "codex": 1, "grok": 2, "antigravity": 3, "workbuddy": 4}[name], on)
+			amount := w.toggleAmount(i, on)
 			track := w.visualBounds(id)
 			opacity = 1
 			if !serviceAllowed(w.status, name) {
@@ -276,6 +278,15 @@ func (w *Window) rebuildSurface() {
 			})
 		}
 	}
+	// Preserve a clean background for the small steady-state animation. The
+	// native child controls are independent windows; never repaint them for a
+	// status-dot pulse.
+	w.staticSurface = nil
+	if w.view == "connected" && w.animation && !w.visualMoving() {
+		w.staticSurface = img
+		img = image.NewNRGBA(img.Bounds())
+		copy(img.Pix, w.staticSurface.Pix)
+	}
 	w.paintDynamicSurface(img, scale, theme, false)
 	w.surface = img
 }
@@ -295,6 +306,12 @@ func (p painter) backgroundSurface(x, y, width, height int) {
 	p.w.rebuildSurface()
 	startX, startY := x*p.w.dpi/96, y*p.w.dpi/96
 	pixelW, pixelH := width*p.w.dpi/96, height*p.w.dpi/96
+	p.blitSurface(0, 0, startX, startY, pixelW, pixelH)
+}
+func (p painter) blitSurface(dstX, dstY, startX, startY, pixelW, pixelH int) {
+	if pixelW <= 0 || pixelH <= 0 {
+		return
+	}
 	data := make([]byte, pixelW*pixelH*4)
 	for row := 0; row < pixelH; row++ {
 		for column := 0; column < pixelW; column++ {
@@ -311,7 +328,7 @@ func (p painter) backgroundSurface(x, y, width, height int) {
 		X, Y                   int32
 		Used, Important        uint32
 	}{Size: 40, Width: int32(pixelW), Height: -int32(pixelH), Planes: 1, Bits: 32}
-	gdi.NewProc("StretchDIBits").Call(p.dc, 0, 0, uintptr(pixelW), uintptr(pixelH), 0, 0, uintptr(pixelW), uintptr(pixelH), uintptr(unsafe.Pointer(&data[0])), uintptr(unsafe.Pointer(&header)), 0, 0xcc0020)
+	gdi.NewProc("StretchDIBits").Call(p.dc, uintptr(dstX), uintptr(dstY), uintptr(pixelW), uintptr(pixelH), 0, 0, uintptr(pixelW), uintptr(pixelH), uintptr(unsafe.Pointer(&data[0])), uintptr(unsafe.Pointer(&header)), 0, 0xcc0020)
 }
 
 func (w *Window) visualMoving() bool {
@@ -379,4 +396,61 @@ func (w *Window) paintDynamicSurface(img *image.NRGBA, scale float64, theme dash
 		})
 	}
 
+}
+
+func (w *Window) advanceAnimation() {
+	w.phase += .05
+	moving := w.visualMoving()
+	if moving || w.transitioning || !w.animation || w.view != "connected" {
+		// Complete the last frame even if the pulse timer remains active.
+		w.transitioning = moving
+		w.surface, w.staticSurface = nil, nil
+		if offset := w.pageOffset(); offset != w.layoutOffset {
+			w.layout()
+		}
+		w.redrawDashboard()
+		return
+	}
+	if w.staticSurface == nil || w.surface == nil {
+		w.surface = nil
+		w.rebuildSurface()
+	} else {
+		// Restore just the backing pixels touched by the five dot shadows.
+		// The previous frame must not accumulate alpha in the next one.
+		for i := range dashboardBridges {
+			top := int(dashboardPanelTop(i, false))
+			area := image.Rect(84*w.dpi/96, (top+9)*w.dpi/96, 125*w.dpi/96, (top+49)*w.dpi/96)
+			draw.Draw(w.surface, area, w.staticSurface, area.Min, draw.Src)
+		}
+		w.paintDynamicSurface(w.surface, float64(w.dpi)/96, w.visualTheme(), false)
+	}
+	w.pulsePending = proc("GetUpdateRect", w.Handle, 0, 0) == 0
+	for i := range dashboardBridges {
+		_, kind := w.bridgeRowState(i)
+		if kind == "active" || kind == "opening" {
+			y := int(dashboardPanelTop(i, false))
+			w.invalidateBounds(94, y+21, 111, y+39)
+		}
+	}
+}
+
+// Redraw only the invalidated dot pixels. The paint DC clips disjoint row
+// regions. Reject a larger update so a real window exposure still paints text.
+func (w *Window) paintPulse(dc uintptr, dirty rect) bool {
+	pending := w.pulsePending
+	w.pulsePending = false
+	if !pending || w.view != "connected" || w.staticSurface == nil || w.surface == nil ||
+		dirty.Left != int32(94*w.dpi/96) || dirty.Right != int32((111*w.dpi+95)/96) {
+		return false
+	}
+	p := painter{w: w, dc: dc}
+	for i := range dashboardBridges {
+		top := int(dashboardPanelTop(i, false))
+		y := max(int(dirty.Top), (top+21)*w.dpi/96)
+		bottom := min(int(dirty.Bottom), ((top+39)*w.dpi+95)/96)
+		if bottom > y {
+			p.blitSurface(int(dirty.Left), y, int(dirty.Left), y, int(dirty.Right-dirty.Left), bottom-y)
+		}
+	}
+	return true
 }

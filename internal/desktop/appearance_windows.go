@@ -102,6 +102,7 @@ func credits(value float64) string {
 }
 
 func (w *Window) layout() {
+	w.layoutOffset = w.pageOffset()
 	dc := proc("GetDC", w.Handle)
 	measure := func(value string) int {
 		var extent point
@@ -115,7 +116,7 @@ func (w *Window) layout() {
 	}
 	w.tokenErrorShift, w.tokenErrorHeight = 0, 0
 	w.tokenErrorLines = nil
-	if (w.view == "idle" || w.view == "token") && w.tokenInvalid && w.notice != "" {
+	if (w.view == "idle" || w.view == "token") && w.tokenInvalid && w.notice != "" && w.pendingRecovery() == 0 {
 		line := ""
 		for _, word := range strings.Fields(w.notice) {
 			next := word
@@ -135,9 +136,14 @@ func (w *Window) layout() {
 		w.tokenErrorHeight = 20 + 18*max(1, len(w.tokenErrorLines))
 		w.tokenErrorShift = (10 + w.tokenErrorHeight) / 2
 	}
+	restoreY := 104
 	for i := range w.controls {
 		c := &w.controls[i]
 		before := [4]int{c.x, c.y, c.w, c.h}
+		if c.view == "restore" && provider(w.status, dashboardBridges[c.id-idRestoreFirst].field).phase == "pending_restore" {
+			c.y = restoreY
+			restoreY += 24
+		}
 		switch c.id {
 		case idToken:
 			c.y = 273 - w.tokenErrorShift
@@ -167,15 +173,18 @@ func (w *Window) layout() {
 			c.x, c.y, c.w, c.h = 32, 335, 336, 60
 			switch w.view {
 			case "connected":
-				c.y, c.h = 72, 38
+				c.y, c.h = 525, 20
 			case "idle", "token":
 				c.x, c.y, c.w, c.h = 92, 321-w.tokenErrorShift, 236, max(0, w.tokenErrorHeight-20)
 			case "settings":
 				c.y, c.h = 320, 36
 			}
+			if w.pendingRecovery() != 0 {
+				c.x, c.y, c.w, c.h = 32, 68, 336, 32
+			}
 		}
 		if c.view == "connected" {
-			c.y += w.pageOffset()
+			c.y += w.layoutOffset
 		}
 		if before != [4]int{c.x, c.y, c.w, c.h} {
 			proc("MoveWindow", c.handle, uintptr(c.x*w.dpi/96), uintptr(c.y*w.dpi/96), uintptr(c.w*w.dpi/96), uintptr(c.h*w.dpi/96), 0)
@@ -234,7 +243,7 @@ func (w *Window) setKeyboardFocus(value bool) {
 	w.keyboardFocus = value
 	w.surface, w.staticSurface = nil, nil
 	if w.Handle != 0 {
-		proc("RedrawWindow", w.Handle, 0, 0, 0x85)
+		w.redrawDashboard()
 	}
 }
 
@@ -262,6 +271,7 @@ func (w *Window) syncAnimation() {
 	if !w.usageAt.IsZero() && time.Since(w.usageAt) < 600*time.Millisecond {
 		on = true
 	}
+	w.transitioning = w.transitioning || w.visualMoving()
 	var enabled uint32 = 1
 	proc("SystemParametersInfoW", 0x1042, 0, uintptr(unsafe.Pointer(&enabled)), 0) // SPI_GETCLIENTAREAANIMATION
 	w.reducedMotion = enabled == 0
@@ -453,6 +463,9 @@ var dashboardBridges = []struct {
 func bridgeToggleIndex(path string) int {
 	key, ok := strings.CutPrefix(path, "/api/toggle-")
 	if !ok {
+		key, ok = strings.CutPrefix(path, "/api/cancel-")
+	}
+	if !ok {
 		return -1
 	}
 	for i, row := range dashboardBridges {
@@ -466,7 +479,9 @@ func bridgeToggleIndex(path string) int {
 func bridgeToggleFailureLabel(enabled bool, message string) string {
 	value := strings.ToLower(message)
 	switch {
-	case strings.Contains(value, "no verified") && strings.Contains(value, "workbuddy"), strings.Contains(value, "unsupported installation"):
+	case strings.Contains(value, "no verified") && strings.Contains(value, "workbuddy"):
+		return launchMessages["provider_not_installed"]
+	case strings.Contains(value, "unsupported installation"):
 		return "Unsupported app"
 	case strings.Contains(value, "no_workbuddy_models"), strings.Contains(value, "no available") && strings.Contains(value, "model"):
 		return "No models"
@@ -485,9 +500,9 @@ func (w *Window) bridgeLauncherEnabled(id int) bool {
 	if w.status["connected"] != true {
 		return false
 	}
-	for _, row := range dashboardBridges {
+	for i, row := range dashboardBridges {
 		if row.openID == id {
-			return serviceActive(w.status, strings.TrimSuffix(row.field, "Enabled")) && w.status[row.supportField] == true
+			return w.providerActions[i].path == "" && serviceActive(w.status, strings.TrimSuffix(row.field, "Enabled")) && w.status[row.supportField] == true
 		}
 	}
 	return false
@@ -499,20 +514,38 @@ func (w *Window) bridgeRowState(index int) (label, kind string) {
 	}
 	row := dashboardBridges[index]
 	name := strings.TrimSuffix(row.field, "Enabled")
-	if !serviceAllowed(w.status, name) {
+	if !serviceAllowed(w.status, name) && provider(w.status, row.field).phase != "pending_restore" {
 		return "Unavailable", "paused"
 	}
 	if w.busy && w.pendingLaunchID == row.openID {
 		return "Opening…", "opening"
 	}
-	if w.launchRestartID == row.openID {
-		return "Restart required", "error"
+	state := provider(w.status, row.field)
+	if action := w.providerActions[index]; action.path != "" {
+		if strings.HasPrefix(action.path, "/api/cancel-") {
+			return launchMessages["provider_cancelling"], "opening"
+		}
+		if state.phase == "pending_restore" || state.active() {
+			return "Restoring…", "opening"
+		}
+		if state.phase != "preparing" {
+			return "Preparing…", "opening"
+		}
 	}
-	if w.launchErrorID == row.openID {
-		return "Open failed", "error"
+	if state.phase == "pending_restore" || state.phase == "failed" || state.phase == "preparing" {
+		return state.label()
+	}
+	if notice, ok := w.launches[row.openID]; ok {
+		return notice.label, "error"
 	}
 	if label := w.toggleErrors[row.openID]; label != "" {
 		return label, "error"
+	}
+	if state.phase == "needs_restart" {
+		return state.label()
+	}
+	if _, detail := deviceIssue(w.status); detail != "" && serviceSelected(w.status, name) && !serviceActive(w.status, name) {
+		return serviceState(w.status, name), "error"
 	}
 	if serviceActive(w.status, name) {
 		return "Active", "active"
@@ -525,12 +558,41 @@ func bridgeAccessibleLabel(name, status string) string {
 }
 
 func (w *Window) syncBridgeAccessibility() {
+	compatibility := ""
+	if w.view == "connected" {
+		compatibility = workBuddyCompatibilityHint(w.status)
+	}
 	for i, row := range dashboardBridges {
 		label, _ := w.bridgeRowState(i)
 		id := row.toggleID
-		before := make([]uint16, 96)
+		detail := ""
+		if w.view == "connected" {
+			state := provider(w.status, row.field)
+			detail = state.detailLabel()
+			name := strings.TrimSuffix(row.field, "Enabled")
+			if serviceSelected(w.status, name) && !serviceActive(w.status, name) {
+				if _, storage := deviceIssue(w.status); storage != "" {
+					detail = storage
+				}
+			}
+			if notice, ok := w.launches[row.openID]; ok && state.active() && notice.detail != "" {
+				detail = notice.detail
+			}
+		}
+		hint := detail
+		if id == idWorkBuddy && compatibility != "" && serviceAllowed(w.status, "workbuddy") {
+			if hint != "" {
+				hint += "\r\n"
+			}
+			hint += compatibility
+		}
+		w.setProviderTooltip(i, hint)
+		before := make([]uint16, 384)
 		proc("GetWindowTextW", w.control(id), uintptr(unsafe.Pointer(&before[0])), uintptr(len(before)))
 		value := bridgeAccessibleLabel(row.name, label)
+		if hint != "" {
+			value += ". " + strings.ReplaceAll(hint, "\r\n", ". ")
+		}
 		if syscall.UTF16ToString(before) == value {
 			continue
 		}
@@ -544,6 +606,9 @@ func (w *Window) paintWindow(dc uintptr) {
 	if dc == 0 {
 		dc = proc("BeginPaint", w.Handle, uintptr(unsafe.Pointer(&ps)))
 		defer proc("EndPaint", w.Handle, uintptr(unsafe.Pointer(&ps)))
+		if w.paintPulse(dc, ps.Rect) {
+			return
+		}
 	}
 	w.buffered(dc, 400, dashboardHeight, func(p painter) {
 		p.backgroundSurface(0, 0, 400, dashboardHeight)
@@ -629,6 +694,9 @@ func (w *Window) paintControl(c control, dc uintptr) {
 				font = w.badgeFont
 				rgb = colors.text
 				flags = 0x825
+			}
+			if c.id == 12 && (w.pendingRecovery() != 0 || w.disconnectFailed) {
+				rgb, flags = colors.danger, 0x811
 			}
 			if c.id == 12 && w.view == "starting" {
 				font, flags = w.badgeFont, 0x825
@@ -777,7 +845,7 @@ func (w *Window) paintControl(c control, dc uintptr) {
 				p.line(298, 26, 302, 30, 2, colors.knob)
 				p.line(302, 30, 310, 21, 2, colors.knob)
 			}
-		case idTokenView, idBrowser, idProject, idQuit:
+		case idTokenView, idBrowser, idProject, idQuit, idRestoreFirst, idRestoreFirst + 1, idRestoreFirst + 2, idRestoreFirst + 3, idRestoreFirst + 4:
 			rgb, font, flags := colors.accent, w.small, uintptr(0x825)
 			if c.id == idBrowser {
 				font = w.badgeFont
@@ -887,7 +955,7 @@ func controlProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 						}{Window: hwnd, Flags: 2}
 						track.Size = uint32(unsafe.Sizeof(track))
 						proc("TrackMouseEvent", uintptr(unsafe.Pointer(&track)))
-						proc("RedrawWindow", w.Handle, 0, 0, 0x85)
+						w.redrawDashboard()
 						if c.id == idOpenClaude || c.id == idOpenCodex || c.id == idOpenGrok || c.id == idOpenAntigravity || c.id == idOpenWorkBuddy {
 							proc("InvalidateRect", w.control(map[int]int{idOpenClaude: idClaude, idOpenCodex: idCodex, idOpenGrok: idGrok, idOpenAntigravity: idAntigravity, idOpenWorkBuddy: idWorkBuddy}[c.id]), 0, 0)
 						}
@@ -902,7 +970,7 @@ func controlProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 					w.surface = nil
 					w.staticSurface = nil
 					w.syncAnimation()
-					proc("RedrawWindow", w.Handle, 0, 0, 0x85)
+					w.redrawDashboard()
 					if c.id == idOpenClaude || c.id == idOpenCodex || c.id == idOpenGrok || c.id == idOpenAntigravity || c.id == idOpenWorkBuddy {
 						proc("InvalidateRect", w.control(map[int]int{idOpenClaude: idClaude, idOpenCodex: idCodex, idOpenGrok: idGrok, idOpenAntigravity: idAntigravity, idOpenWorkBuddy: idWorkBuddy}[c.id]), 0, 0)
 					}
@@ -940,7 +1008,7 @@ func controlProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 					w.surface = nil
 					w.staticSurface = nil
 					w.syncAnimation()
-					proc("RedrawWindow", w.Handle, 0, 0, 0x85)
+					w.redrawDashboard()
 				}
 			}
 			if c.class == "EDIT" && (msg == 0x318 || msg == 0xf) && proc("GetWindowTextLengthW", hwnd) == 0 {
@@ -957,7 +1025,7 @@ func controlProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			if msg == 7 || msg == 8 || msg == 0xf1 || msg == 0xf3 || msg == 0x128 {
 				w.surface, w.staticSurface = nil, nil
 				proc("InvalidateRect", hwnd, 0, 0)
-				proc("RedrawWindow", w.Handle, 0, 0, 0x85)
+				w.redrawDashboard()
 				if hwnd == w.control(idToken) {
 					proc("InvalidateRect", w.Handle, 0, 0)
 				}

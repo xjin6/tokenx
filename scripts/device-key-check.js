@@ -60,7 +60,7 @@ try {
     const damaged = Buffer.from(encrypted);
     damaged[damaged.length - 1] ^= 1;
     fs.writeFileSync(sessionPath, damaged);
-    assert.throws(() => device.readSession(), /device_store_locked/);
+    assert.throws(() => device.readSession(), /device_session_unreadable/);
     fs.writeFileSync(sessionPath, encrypted);
     assert.deepEqual(device.readSession(), session);
 

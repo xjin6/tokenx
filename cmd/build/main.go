@@ -23,8 +23,8 @@ import (
 var stableVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 func main() {
-	target := flag.String("target", runtime.GOOS, "windows or darwin")
-	destination := flag.String("output", "", "Directory for finished artifacts; default: dist")
+	target := flag.String("target", runtime.GOOS, "windows, darwin, or all (paired local snapshot)")
+	destination := flag.String("output", "", "Directory for finished artifacts; default: dist/<version>")
 	architecture := flag.String("arch", "", "macOS: arm64 (default); amd64/universal retained for updater compatibility; Windows: amd64")
 	testMac := flag.Bool("test-mac", false, "Run isolated Cocoa lifecycle checks on macOS")
 	smoke := flag.Bool("smoke", false, "Run the interactive isolated Cocoa smoke check")
@@ -166,7 +166,7 @@ func build(target, destination, architecture string) error {
 	}
 	created := time.Now().UTC()
 	buildDate := buildDateStamp(created)
-	if target == "darwin" && runtime.GOOS != "darwin" {
+	if (target == "darwin" || target == "all") && runtime.GOOS != "darwin" {
 		return errors.New("a macOS host with Xcode Command Line Tools is required to build the Cocoa app")
 	}
 	source, err := os.Getwd()
@@ -225,6 +225,8 @@ func build(target, destination, architecture string) error {
 	}
 	env := envWith(os.Environ(), "CGO_ENABLED", "0")
 	env = envWith(env, "GOTOOLCHAIN", "local")
+	env = envWith(env, "GOWORK", "off")
+	env = envWith(env, "GOFLAGS", "-mod=readonly")
 	for _, key := range []string{"GOCACHE", "GOMODCACHE"} {
 		cache := os.Getenv(key)
 		if cache == "" {
@@ -251,7 +253,7 @@ func build(target, destination, architecture string) error {
 	env = envWith(env, "TEMP", scratch)
 	env = envWith(env, "CLANG_MODULE_CACHE_PATH", filepath.Join(workspace, "clang-module-cache"))
 	if destination == "" {
-		destination = filepath.Join(source, "dist")
+		destination = filepath.Join(source, "dist", pkg.Version)
 	}
 	destination, err = filepath.Abs(destination)
 	if err != nil {
@@ -269,9 +271,14 @@ func build(target, destination, architecture string) error {
 			return err
 		}
 		packages[plan.Filename] = filepath.Join(output, plan.Filename)
+		if plan.Target == "windows" {
+			// Installed updaters verify the standalone EXE. Keep the same
+			// bytes available in a one-file ZIP for manual distribution.
+			packages[windowsZIP] = filepath.Join(output, windowsZIP)
+		}
 		sizes[plan.Filename] = size
 		// Prepare each verified package's provenance before publishing either ZIP.
-		if err := recordBuild(workspace, output, plan, pkg.Version, size, sources, created); err != nil {
+		if err := recordBuild(workspace, output, plan, pkg.Version, size, sources, created, len(plans) == 2); err != nil {
 			return err
 		}
 	}
@@ -287,6 +294,9 @@ func build(target, destination, architecture string) error {
 	}
 	for _, plan := range plans {
 		fmt.Println("Built:", filepath.Join(destination, plan.Filename))
+		if plan.Target == "windows" {
+			fmt.Println("Built:", filepath.Join(destination, windowsZIP))
+		}
 		if size := sizes[plan.Filename]; size > 0 {
 			fmt.Printf("Unpacked TokenX.app: %d bytes (%s)\n", size, plan.Architecture)
 		}
@@ -324,6 +334,14 @@ func buildPackage(workspace, output string, env []string, version, buildDate str
 			if err = verifyPDFPages(workspace, pdfinput.Renderer{}); err != nil {
 				return 0, err
 			}
+		}
+		binary := filepath.Join(output, name)
+		archive := filepath.Join(output, windowsZIP)
+		if err = createWindowsArchive(binary, archive); err != nil {
+			return 0, err
+		}
+		if err = verifyWindowsArchive(archive, binary, version); err != nil {
+			return 0, err
 		}
 	} else {
 		if err = buildMac(workspace, output, env, version, buildDate, plan.Architectures); err != nil {

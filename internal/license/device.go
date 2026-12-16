@@ -31,7 +31,10 @@ type Device interface {
 	WriteSession(context.Context, *Session) error
 	DeleteSession(context.Context) error
 }
-type NativeDevice struct{ HelperPath, TestNamespace string }
+type NativeDevice struct {
+	HelperPath, TestNamespace string
+	HelperResolver            func() (string, error)
+}
 
 // Every operation uses the same platform store, including inbox signatures
 // outside Client.op. Queue here instead of starting competing helper processes
@@ -44,7 +47,7 @@ func (d NativeDevice) call(ctx context.Context, action string, fields map[string
 		return nil, Error("invalid_request")
 	}
 	helper := d.HelperPath
-	if helper == "" {
+	if helper == "" && d.HelperResolver == nil {
 		exe, err := os.Executable()
 		if err != nil {
 			return nil, Error("device_helper_missing")
@@ -54,9 +57,6 @@ func (d NativeDevice) call(ctx context.Context, action string, fields map[string
 			name += ".exe"
 		}
 		helper = filepath.Join(filepath.Dir(exe), name)
-	}
-	if info, err := os.Lstat(helper); err != nil || !info.Mode().IsRegular() {
-		return nil, Error("device_helper_missing")
 	}
 	body := map[string]any{"action": action}
 	for k, v := range fields {
@@ -82,7 +82,19 @@ func (d NativeDevice) call(ctx context.Context, action string, fields map[string
 	// closed. No retry path changes identity, provider or session contents.
 	delays := [...]time.Duration{100 * time.Millisecond, 300 * time.Millisecond, 900 * time.Millisecond}
 	for attempt := 0; ; attempt++ {
-		result, err := runDeviceHelper(ctx, helper, payload)
+		var result map[string]any
+		var err error
+		if ctx.Err() != nil {
+			return nil, Error("operation_cancelled")
+		}
+		if d.HelperResolver != nil {
+			helper, err = d.HelperResolver()
+		}
+		if err == nil {
+			result, err = runDeviceHelper(ctx, helper, payload)
+		} else {
+			err = helperFileError(err)
+		}
 		if Code(err) != "device_store_busy" || attempt == len(delays) {
 			return result, err
 		}
@@ -96,9 +108,24 @@ func (d NativeDevice) call(ctx context.Context, action string, fields map[string
 	}
 }
 
+func helperFileError(err error) error {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return Error("device_helper_missing")
+	case errors.Is(err, os.ErrPermission):
+		return Error("device_helper_blocked")
+	}
+	return platformHelperError(err)
+}
+
 func runDeviceHelper(ctx context.Context, helper string, payload []byte) (map[string]any, error) {
 	if ctx.Err() != nil {
 		return nil, Error("operation_cancelled")
+	}
+	if info, err := os.Lstat(helper); err != nil {
+		return nil, helperFileError(err)
+	} else if !info.Mode().IsRegular() {
+		return nil, Error("device_helper_blocked")
 	}
 	command := exec.CommandContext(ctx, helper)
 	configureCommand(command)
@@ -111,31 +138,44 @@ func runDeviceHelper(ctx context.Context, helper string, payload []byte) (map[st
 		return nil, Error("operation_cancelled")
 	}
 	var result map[string]any
-	if output.exceeded || json.Unmarshal(output.Bytes(), &result) != nil {
-		return nil, Error("device_store_unavailable")
+	if runErr != nil && command.Process == nil {
+		return nil, helperFileError(runErr)
+	}
+	if output.exceeded || json.Unmarshal(output.Bytes(), &result) != nil || result == nil {
+		return nil, Error("device_helper_failed")
 	}
 	if result["ok"] != true {
-		return nil, Error(str(result["error"], "device_store_unavailable"))
+		// Only documented helper errors may reach the control API. Never send
+		// process diagnostics, paths or an arbitrary terminal license code.
+		switch code := str(result["error"], ""); code {
+		case "device_store_busy", "device_store_locked", "device_store_unavailable",
+			"device_store_denied", "device_key_missing", "device_session_unreadable",
+			"invalid_request", "invalid_signature", "invalid_session":
+			return nil, Error(code)
+		default:
+			return nil, Error("device_helper_failed")
+		}
 	}
 	if runErr != nil {
-		return nil, Error("device_store_unavailable")
+		return nil, Error("device_helper_failed")
 	}
 	return result, nil
 }
 
 type boundedBuffer struct {
-	bytes.Buffer
+	data     bytes.Buffer
 	limit    int
 	exceeded bool
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > b.limit {
+	if b.data.Len()+len(p) > b.limit {
 		b.exceeded = true
 		return 0, errors.New("output limit")
 	}
-	return b.Buffer.Write(p)
+	return b.data.Write(p)
 }
+func (b *boundedBuffer) Bytes() []byte { return b.data.Bytes() }
 func (d NativeDevice) Identity(ctx context.Context, create bool) (map[string]any, error) {
 	r, e := d.call(ctx, "identity", map[string]any{"create": create})
 	if e != nil {

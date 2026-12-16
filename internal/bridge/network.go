@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/xjin6/tokenx/internal/proxyroute"
 )
 
 type upstreamRoute struct {
@@ -164,37 +166,38 @@ func windowsProxyRule(address, server, bypass string, automatic bool) (*url.URL,
 }
 
 // ResolveProxy selects an explicit HTTPS route for inference and the Windows
-// licensing client. A resolved nil URL means that PAC or a bypass rule requires
-// direct TLS, even if another destination previously found a local proxy.
-func ResolveProxy(ctx context.Context, address string) (*url.URL, bool, error) {
+// licensing client. Keep system policy distinct from user-level local proxies.
+func ResolveProxy(ctx context.Context, address string) (proxyroute.Choice, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
+		return proxyroute.Choice{}, err
 	}
 	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
 		if value := os.Getenv(key); value != "" {
 			u, err := parseProxyURL(value, "http")
 			if err != nil {
-				return nil, false, fmt.Errorf("%s proxy: %w", key, err)
+				return proxyroute.Choice{}, fmt.Errorf("%s proxy: %w", key, err)
 			}
-			return u, u != nil, nil
+			return proxyroute.Choice{URL: u, UserProxy: true}, nil
 		}
 	}
 	return systemProxy(ctx, address)
 }
 func (r *upstreamRoute) dialTLS(ctx context.Context, network, address string) (net.Conn, error) {
-	proxy, resolved, err := ResolveProxy(ctx, address)
+	choice, err := ResolveProxy(ctx, address)
 	if err != nil {
 		return nil, err
 	}
-	return r.dialResolvedTLS(ctx, address, proxy, resolved)
+	return r.dialResolvedTLS(ctx, address, choice)
 }
 
-func (r *upstreamRoute) dialResolvedTLS(ctx context.Context, address string, proxy *url.URL, resolved bool) (net.Conn, error) {
-	if proxy != nil {
-		return tunnelTLS(ctx, address, proxy, 8*time.Second)
-	}
-	if resolved {
-		return tunnelTLS(ctx, address, nil, directTLSTimeout)
+func (r *upstreamRoute) dialResolvedTLS(ctx context.Context, address string, choice proxyroute.Choice) (net.Conn, error) {
+	if choice.URL != nil || choice.Direct {
+		return choice.Dial(ctx, func(proxy *url.URL) (net.Conn, error) {
+			if proxy == nil {
+				return tunnelTLS(ctx, address, nil, directTLSTimeout)
+			}
+			return tunnelTLS(ctx, address, proxy, 8*time.Second)
+		})
 	}
 	r.mu.Lock()
 	local, at := r.local, r.at

@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"github.com/xjin6/tokenx/assets"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/xjin6/tokenx/assets"
 )
 
 func isolatedNamespace(home string) string {
@@ -33,31 +35,68 @@ func resolveDeviceHelper(executable string) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	sum := sha256.Sum256(assets.DeviceHelper)
-	digest := hex.EncodeToString(sum[:])
-	directory := filepath.Join(base, "TokenX", "native-device", digest)
-	if e = os.MkdirAll(directory, 0700); e != nil {
-		return "", e
+	return resolveBundledHelper(base, assets.DeviceHelper)
+}
+
+// Keep the content-addressed cache separate from the device identity. Only a
+// missing file may be materialized. Do not overwrite a changed or blocked one.
+func resolveBundledHelper(base string, embedded []byte) (string, error) {
+	if !filepath.IsAbs(base) || len(embedded) == 0 {
+		return "", os.ErrPermission
 	}
-	for p := directory; p != filepath.Dir(base) && p != ""; p = filepath.Dir(p) {
-		s, e := os.Lstat(p)
-		if e != nil || !s.IsDir() || s.Mode()&os.ModeSymlink != 0 {
-			return "", errors.New("unsafe native device helper directory")
+	sum := sha256.Sum256(embedded)
+	digest := hex.EncodeToString(sum[:])
+	directory := base
+	for _, child := range []string{"", "TokenX", "native-device", digest} {
+		directory = filepath.Join(directory, child)
+		info, err := os.Lstat(directory)
+		if errors.Is(err, os.ErrNotExist) && child != "" {
+			if err = os.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+				return "", err
+			}
+			info, err = os.Lstat(directory)
 		}
-		if p == base {
-			break
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return "", os.ErrPermission
 		}
 	}
 	filename := filepath.Join(directory, "tokenx-device-key.exe")
-	if s, e := os.Lstat(filename); e == nil {
-		if !s.Mode().IsRegular() {
-			return "", errors.New("unsafe native device helper file")
+	verify := func() error {
+		info, err := os.Lstat(filename)
+		if err != nil {
+			return err
 		}
-		raw, e := os.ReadFile(filename)
-		if e == nil && sha256.Sum256(raw) == sum {
-			return filename, nil
+		if !info.Mode().IsRegular() || info.Size() != int64(len(embedded)) {
+			return os.ErrPermission
 		}
-		return "", errors.New("native device helper checksum mismatch")
+		file, err := os.Open(filename)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		current, err := file.Stat()
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(info, current) {
+			return os.ErrPermission
+		}
+		raw, err := io.ReadAll(io.LimitReader(file, int64(len(embedded))+1))
+		if err != nil {
+			return err
+		}
+		if sha256.Sum256(raw) != sum {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	if err := verify(); err == nil {
+		return filename, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
 	file, e := os.CreateTemp(directory, "incoming-")
 	if e != nil {
@@ -69,18 +108,19 @@ func resolveDeviceHelper(executable string) (string, error) {
 		file.Close()
 		return "", e
 	}
-	if _, e = file.Write(assets.DeviceHelper); e != nil {
+	if _, e = file.Write(embedded); e != nil {
 		file.Close()
 		return "", e
 	}
 	if e = file.Close(); e != nil {
 		return "", e
 	}
-	if e = os.Rename(name, filename); e != nil {
-		raw, re := os.ReadFile(filename)
-		if re != nil || sha256.Sum256(raw) != sum {
-			return "", e
-		}
+	// Create exclusively even if two TokenX processes prepare the same path.
+	if e = publishDeviceHelper(name, filename); e != nil && !errors.Is(e, os.ErrExist) {
+		return "", e
+	}
+	if e = verify(); e != nil {
+		return "", e
 	}
 	return filename, nil
 }

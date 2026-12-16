@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -59,7 +60,7 @@ type modelRegistry struct {
 	bundled                        []object
 	roundCancel                    context.CancelFunc
 	sessionStarted, awaitingClient bool
-	discoveryDone                  chan struct{}
+	roundResult                    *catalogRound
 	active, queued                 int
 	semaphore                      chan struct{}
 	catalogFailure                 error
@@ -298,8 +299,39 @@ func (m *modelRegistry) status() object {
 			unavailable++
 		}
 	}
-	return object{"verified": len(m.visibleLocked()), "discovered": len(m.latest), "checking": m.active, "queued": m.queued, "unavailable": unavailable}
+	verified := 0
+	for _, r := range m.records {
+		if r.State == "verified" {
+			if _, ok := m.latest[r.ID]; ok {
+				verified++
+			}
+		}
+	}
+	return object{"verified": verified, "generation": m.generation, "discovered": len(m.latest), "checking": m.active, "queued": m.queued, "unavailable": unavailable}
 }
+
+// Queried explicitly on the authenticated control API, not on every status
+// tick. Expose the origin of capability decisions, never the template itself.
+func (m *modelRegistry) sources() object {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := []object{}
+	for _, model := range m.visibleLocked() {
+		id := str(model["id"])
+		native := obj(nested(model, "tokenx_verified", "native"))
+		template, vision := "neutral", "unknown"
+		if native["slug"] == id && usableNative(native) {
+			template = "exact"
+			vision = "native"
+		}
+		if _, ok := nested(model, "capabilities", "supports", "vision").(bool); ok {
+			vision = "catalog"
+		}
+		rows = append(rows, object{"id": id, "template": template, "visionSource": vision})
+	}
+	return object{"generation": m.generation, "models": rows}
+}
+
 func (m *modelRegistry) pause() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -357,43 +389,60 @@ func (m *modelRegistry) observe(id, token string, status int, errorBody object, 
 	}
 	m.persistLocked()
 }
-func (m *modelRegistry) ensureSession(ctx context.Context) error {
+
+// Wait only for this generation, never for probes belonging to a later enable.
+func (m *modelRegistry) waitForProbes(ctx context.Context) {
 	m.mu.Lock()
-	if m.sessionStarted {
-		done := m.discoveryDone
-		m.mu.Unlock()
-		if done == nil {
-			return nil
-		}
+	r := m.roundResult
+	m.mu.Unlock()
+	if r != nil {
 		select {
-		case <-done:
-			return nil
+		case <-r.probed:
 		case <-ctx.Done():
-			return ctx.Err()
 		}
 	}
-	m.mu.Unlock()
+}
+
+type catalogRound struct {
+	probed chan struct{}
+	done   chan struct{}
+	err    error
+	ended  time.Time
+}
+
+func (m *modelRegistry) ensureSession(ctx context.Context) error {
 	return m.beginRound(ctx, true)
 }
+
 func (m *modelRegistry) beginRound(waitCtx context.Context, awaiting bool) error {
+	if err := waitCtx.Err(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	if err := m.app.ctx.Err(); err != nil {
 		m.mu.Unlock()
 		return err
 	}
 	if awaiting && m.sessionStarted {
-		done := m.discoveryDone
-		m.mu.Unlock()
-		if done == nil {
+		round := m.roundResult
+		if round == nil {
+			m.mu.Unlock()
 			return nil
 		}
-		select {
-		case <-done:
-			return nil
-		case <-waitCtx.Done():
-			return waitCtx.Err()
+		if round.ended.IsZero() {
+			timingCold(waitCtx)
+		}
+		if round.err == nil || time.Since(round.ended) < strictCatalogFailureCooldown {
+			m.mu.Unlock()
+			select {
+			case <-round.done:
+				return round.err
+			case <-waitCtx.Done():
+				return waitCtx.Err()
+			}
 		}
 	}
+	timingCold(waitCtx)
 	if m.roundCancel != nil {
 		m.roundCancel()
 	}
@@ -404,9 +453,23 @@ func (m *modelRegistry) beginRound(waitCtx context.Context, awaiting bool) error
 	m.sessionStarted = true
 	m.awaitingClient = awaiting
 	m.queued = 0
-	done := make(chan struct{})
-	m.discoveryDone = done
+	round := &catalogRound{done: make(chan struct{}), probed: make(chan struct{})}
+	m.roundResult = round
+	m.wg.Add(1)
 	m.mu.Unlock()
+	// The first client and subsequent waiters must have identical cancellation
+	// semantics. A cancelled picker request never owns the shared round.
+	go m.runRound(ctx, generation, round)
+	select {
+	case <-round.done:
+		return round.err
+	case <-waitCtx.Done():
+		return waitCtx.Err()
+	}
+}
+func (m *modelRegistry) runRound(ctx context.Context, generation uint64, round *catalogRound) {
+	defer m.wg.Done()
+	defer close(round.probed)
 	models, err := m.app.discover(ctx, true)
 	catalogLoader := m.app.options.NativeCatalog
 	if catalogLoader == nil {
@@ -417,15 +480,18 @@ func (m *modelRegistry) beginRound(waitCtx context.Context, awaiting bool) error
 		log.Printf("Native Codex catalog unavailable: %v", nativeErr)
 	}
 	m.mu.Lock()
-	close(done)
 	if generation != m.generation || m.account == "" || ctx.Err() != nil {
+		round.err = context.Canceled
+		close(round.done)
 		m.mu.Unlock()
-		return ctx.Err()
+		return
 	}
+	round.err, round.ended = err, time.Now()
+	close(round.done)
 	if err != nil {
 		m.mu.Unlock()
 		log.Printf("Model discovery: %v", err)
-		return err
+		return
 	}
 	m.bundled = native
 	latest := map[string]modelEntry{}
@@ -479,77 +545,72 @@ func (m *modelRegistry) beginRound(waitCtx context.Context, awaiting bool) error
 	}
 	m.queued = len(entries)
 	m.persistLocked()
-	m.wg.Add(1)
 	m.mu.Unlock()
-	go func() {
-		defer m.wg.Done()
-		var workers sync.WaitGroup
-		for _, entry := range entries {
-			select {
-			case m.semaphore <- struct{}{}:
-			case <-ctx.Done():
-				workers.Wait()
-				return
-			}
+	var workers sync.WaitGroup
+	for _, entry := range entries {
+		select {
+		case m.semaphore <- struct{}{}:
+		case <-ctx.Done():
+			workers.Wait()
+			return
+		}
+		m.mu.Lock()
+		if generation != m.generation || ctx.Err() != nil {
+			m.mu.Unlock()
+			<-m.semaphore
+			workers.Wait()
+			return
+		}
+		r := m.records[str(entry.Model["id"])]
+		revision := r.Revision
+		m.active++
+		m.queued--
+		m.mu.Unlock()
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			defer func() { <-m.semaphore }()
+			result := m.app.probe(ctx, entry)
 			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.active--
 			if generation != m.generation || ctx.Err() != nil {
-				m.mu.Unlock()
-				<-m.semaphore
-				workers.Wait()
 				return
 			}
 			r := m.records[str(entry.Model["id"])]
-			revision := r.Revision
-			m.active++
-			m.queued--
-			m.mu.Unlock()
-			workers.Add(1)
-			go func() {
-				defer workers.Done()
-				defer func() { <-m.semaphore }()
-				result := m.app.probe(ctx, entry)
-				m.mu.Lock()
-				defer m.mu.Unlock()
-				m.active--
-				if generation != m.generation || ctx.Err() != nil {
-					return
+			newEvidence := r.Revision != revision
+			if newEvidence && r.State == "unavailable" {
+				m.persistLocked()
+				return
+			}
+			if newEvidence {
+				for k, v := range r.Constraints {
+					result.Constraints[k] = v
 				}
-				r := m.records[str(entry.Model["id"])]
-				newEvidence := r.Revision != revision
-				if newEvidence && r.State == "unavailable" {
-					m.persistLocked()
-					return
-				}
-				if newEvidence {
-					for k, v := range r.Constraints {
-						result.Constraints[k] = v
-					}
-				}
-				switch result.State {
-				case "verified":
-					r.State = "verified"
+			}
+			switch result.State {
+			case "verified":
+				r.State = "verified"
+				r.Constraints = result.Constraints
+				r.CheckedAt = time.Now().UnixMilli()
+				r.CheckedEffort = result.CheckedEffort
+				r.VerifiedModel = entry.Model
+				r.VerifiedNative = entry.Native
+				r.Reason = nil
+			case "unavailable":
+				if !newEvidence {
+					r.State = "unavailable"
 					r.Constraints = result.Constraints
 					r.CheckedAt = time.Now().UnixMilli()
-					r.CheckedEffort = result.CheckedEffort
-					r.VerifiedModel = entry.Model
-					r.VerifiedNative = entry.Native
-					r.Reason = nil
-				case "unavailable":
-					if !newEvidence {
-						r.State = "unavailable"
-						r.Constraints = result.Constraints
-						r.CheckedAt = time.Now().UnixMilli()
-						r.Reason = result.Reason
-					}
-				default:
 					r.Reason = result.Reason
 				}
-				m.persistLocked()
-			}()
-		}
-		workers.Wait()
-	}()
-	return nil
+			default:
+				r.Reason = result.Reason
+			}
+			m.persistLocked()
+		}()
+	}
+	workers.Wait()
 }
 func (a *App) discover(ctx context.Context, force bool) ([]object, error) {
 	return a.discoverCatalog(ctx, force, true)
@@ -582,7 +643,7 @@ func waitCatalogRetry(ctx context.Context, attempt int) error {
 // Model permissions gate every external client request, so an expired catalog
 // cannot fall back to stale data. A short bounded retry absorbs transient 5xx
 // responses and interrupted response bodies before that strict boundary returns
-// 503. The discovery gate around this call coalesces concurrent refreshes. A
+// 503. Concurrent callers share an account-scoped refresh. A
 // successful waiter reuses the newly published catalog instead of issuing another
 // request.
 func (a *App) refreshModelCatalog(ctx context.Context) ([]object, error) {
@@ -642,77 +703,157 @@ func (a *App) refreshModelCatalog(ctx context.Context) ([]object, error) {
 	return nil, last
 }
 
+// A refresh is shared by one account generation. Waiters have independent
+// deadlines. Only the last departing waiter may cancel an unfinished fetch.
+type catalogFlight struct {
+	gen     uint64
+	cancel  context.CancelFunc
+	done    chan struct{}
+	waiters int
+	result  []object
+	err     error
+}
+
 func (a *App) discoverCatalog(ctx context.Context, force, allowStale bool) ([]object, error) {
-	select {
-	case a.discoveryGate <- struct{}{}:
-		defer func() { <-a.discoveryGate }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if err := a.catalogAccess(ctx); err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	if err := a.ctx.Err(); err != nil {
+		a.mu.Unlock()
+		return nil, err
+	}
+	prev, gen := a.rawModels, a.accountGeneration
+	if !force && prev != nil && time.Since(a.rawAt) < time.Minute {
+		a.mu.Unlock()
+		return prev, nil
+	}
+	m := a.models
+	if !force && m != nil && m.catalogFailure != nil && m.catalogFailureGeneration == gen && time.Since(m.catalogFailureAt) < strictCatalogFailureCooldown {
+		err := m.catalogFailure
+		a.mu.Unlock()
+		if allowStale && prev != nil {
+			return prev, nil
+		}
+		return nil, err
+	}
+	f := a.catalog
+	if f == nil || f.gen != gen {
+		if f != nil {
+			f.cancel()
+		}
+		bounded, cancel := context.WithTimeout(a.ctx, 20*time.Second)
+		if a.license != nil {
+			bounded = context.WithValue(bounded, licensedIdentityContext{}, requestLicenseScope{a.license.Generation(), a.license.Scope()})
+		}
+		f = &catalogFlight{gen: gen, cancel: cancel, done: make(chan struct{})}
+		a.catalog = f
+		a.wg.Add(1)
+		go a.fetchCatalog(bounded, f)
+	}
+	f.waiters++
+	timingCold(ctx)
+	a.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		a.mu.Lock()
+		f.waiters--
+		if f.waiters == 0 && a.catalog == f {
+			f.cancel()
+			a.catalog = nil
+		}
+		a.mu.Unlock()
+		return nil, ctx.Err()
+	case <-f.done:
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err := a.catalogAccess(ctx); err != nil {
+			return nil, err
+		}
+		a.mu.RLock()
+		same := gen == a.accountGeneration
+		a.mu.RUnlock()
+		if !same {
+			return nil, errors.New("account changed during model discovery")
+		}
+		var denied license.Error
+		if f.err != nil && prev != nil && allowStale && !errors.As(f.err, &denied) {
+			return prev, nil
+		}
+		return f.result, f.err
+	}
+}
+
+// A shared catalog belongs to the source. Each waiter still needs its own
+// service permission, including when the result is already cached.
+func (a *App) catalogAccess(ctx context.Context) error {
+	if a.license == nil {
+		return nil
 	}
 	if !a.licensedContextValid(ctx) {
-		return nil, errors.New("source_switch_pending")
+		return license.Error("source_switch_pending")
 	}
-	a.mu.RLock()
-	previous, at, gen := a.rawModels, a.rawAt, a.accountGeneration
-	a.mu.RUnlock()
-	if !force && previous != nil && time.Since(at) < time.Minute {
-		return previous, nil
+	if name, _ := ctx.Value(licensedServiceContext{}).(string); name != "" && !a.license.Allows(name) {
+		return license.Error("service_not_enabled")
 	}
-	if !force && a.models != nil && a.models.catalogFailure != nil &&
-		a.models.catalogFailureGeneration == gen && time.Since(a.models.catalogFailureAt) < strictCatalogFailureCooldown {
-		if previous != nil && allowStale {
-			return previous, nil
-		}
-		return nil, a.models.catalogFailure
-	}
-	bounded, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	models, err := a.refreshModelCatalog(bounded)
+	return nil
+}
+
+func (a *App) fetchCatalog(ctx context.Context, f *catalogFlight) {
+	defer a.wg.Done()
+	defer f.cancel()
+	raw, err := a.refreshModelCatalog(ctx)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if gen != a.accountGeneration || !a.licensedContextValid(ctx) {
-		return nil, errors.New("account changed during model discovery")
-	}
-	if err != nil {
-		var denied license.Error
-		if errors.As(err, &denied) {
-			return nil, denied
+	defer close(f.done)
+	if a.catalog != f || a.accountGeneration != f.gen || a.ctx.Err() != nil || !a.licensedContextValid(ctx) {
+		if a.catalog == f {
+			a.catalog = nil
 		}
-		// A caller cancellation belongs only to that request. Internal refresh
-		// timeouts and completed transport failures are safe to share briefly
-		// with waiters for the same account generation.
-		if ctx.Err() == nil && a.models != nil {
-			a.models.catalogFailure = err
-			a.models.catalogFailureAt = time.Now()
-			a.models.catalogFailureGeneration = gen
-		}
-		if previous != nil && allowStale {
-			log.Printf("Model refresh failed, retaining account snapshot: %v", err)
-			return previous, nil
-		}
-		return nil, err
+		f.err = context.Canceled
+		return
 	}
-	a.rawModels = models
-	a.rawAt = time.Now()
+	a.catalog = nil
+	f.result, f.err = raw, err
+	var denied license.Error
+	if errors.As(err, &denied) {
+		return
+	}
+	if err == nil {
+		changed := !reflect.DeepEqual(a.rawModels, raw)
+		a.rawModels = raw
+		a.rawAt = time.Now()
+		if changed {
+			a.catalogVersion++
+			if a.activeLocked("claude") && !a.passiveSession {
+				a.wg.Add(1)
+				go a.publishClaudeRoutes(raw, a.catalogVersion, a.claudeCtx)
+			}
+		}
+	}
 	if a.models != nil {
-		a.models.catalogFailure = nil
-		a.models.catalogFailureAt = time.Time{}
-		a.models.catalogFailureGeneration = 0
+		a.models.catalogFailure = err
+		a.models.catalogFailureAt = time.Now()
+		a.models.catalogFailureGeneration = f.gen
 	}
-	return models, nil
 }
+
 func (a *App) copilot(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
 	retried := false
 	return a.copilotWithRetry(ctx, method, path, body, &retried)
 }
 func (a *App) copilotWithRetry(ctx context.Context, method, path string, body []byte, retried *bool) (*http.Response, error) {
+	return a.copilotAttempt(ctx, method, path, body, retried, ctx)
+}
+func (a *App) copilotAttempt(ctx context.Context, method, path string, body []byte, retried *bool, epoch context.Context) (*http.Response, error) {
 	for {
+		if err := epoch.Err(); err != nil {
+			return nil, err
+		}
 		token, err := a.ensureToken(ctx)
 		if err != nil {
 			return nil, err
@@ -723,6 +864,9 @@ func (a *App) copilotWithRetry(ctx context.Context, method, path string, body []
 			if json.Unmarshal(body, &flags) == nil && flags.Stream {
 				h.Set("Accept", "text/event-stream")
 			}
+		}
+		if err := epoch.Err(); err != nil {
+			return nil, err
 		}
 		response, err := a.request(ctx, method, "https://api.githubcopilot.com"+path, body, h)
 		if err != nil {
@@ -881,6 +1025,44 @@ func (a *App) probe(ctx context.Context, entry modelEntry) modelRecord {
 	}
 	return result
 }
+
+// Standalone Windows updates install a stable CLI under Programs. Extracted
+// versions from older releases can have newer mtimes after a restore.
+func windowsCatalogCommands(local string) []string {
+	if !filepath.IsAbs(local) {
+		return nil
+	}
+	var commands []string
+	current := filepath.Join(local, "Programs", "OpenAI", "Codex", "bin", "codex.exe")
+	if info, err := os.Stat(current); err == nil && info.Mode().IsRegular() {
+		commands = append(commands, current)
+	}
+	root := filepath.Join(local, "OpenAI", "Codex", "bin")
+	type candidate struct {
+		name     string
+		modified time.Time
+	}
+	var cached []candidate
+	add := func(dir string) {
+		path := filepath.Join(dir, "codex.exe")
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			cached = append(cached, candidate{path, info.ModTime()})
+		}
+	}
+	add(root)
+	dirs, _ := os.ReadDir(root)
+	for _, dir := range dirs {
+		if dir.IsDir() {
+			add(filepath.Join(root, dir.Name()))
+		}
+	}
+	sort.SliceStable(cached, func(i, j int) bool { return cached[i].modified.After(cached[j].modified) })
+	for _, c := range cached {
+		commands = append(commands, c.name)
+	}
+	return commands
+}
+
 func loadNativeCatalog(ctx context.Context, home string) ([]object, error) {
 	scratch, err := os.MkdirTemp("", "tokenx-codex-catalog-")
 	if err != nil {
@@ -889,18 +1071,28 @@ func loadNativeCatalog(ctx context.Context, home string) ([]object, error) {
 	defer os.RemoveAll(scratch)
 	commands := append(codexCommands(home), "codex")
 	commands = append(commands, filepath.Join(home, ".local", "bin", "codex"), filepath.Join(home, ".npm-global", "bin", "codex"))
+	return readCatalogCandidates(ctx, commands, func(bounded context.Context, command string) ([]byte, error) {
+		cmd := exec.CommandContext(bounded, command, "debug", "models", "--bundled")
+		cmd.Env = replaceEnv(os.Environ(), "CODEX_HOME", scratch)
+		cmd.Dir = scratch
+		hideCommand(cmd)
+		return cmd.Output()
+	})
+}
+
+func readCatalogCandidates(ctx context.Context, commands []string, read func(context.Context, string) ([]byte, error)) ([]object, error) {
 	var last error
 	for _, command := range commands {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if strings.ContainsAny(command, `\/`) {
 			if _, err := os.Stat(command); err != nil {
 				continue
 			}
 		}
 		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
-		cmd := exec.CommandContext(bounded, command, "debug", "models", "--bundled")
-		cmd.Env = replaceEnv(os.Environ(), "CODEX_HOME", scratch)
-		hideCommand(cmd)
-		out, e := cmd.Output()
+		out, e := read(bounded, command)
 		cancel()
 		if e != nil {
 			last = e
@@ -912,7 +1104,7 @@ func loadNativeCatalog(ctx context.Context, home string) ([]object, error) {
 		var catalog struct {
 			Models []object `json:"models"`
 		}
-		if json.Unmarshal(out, &catalog) == nil && catalog.Models != nil {
+		if json.Unmarshal(bytes.TrimPrefix(out, []byte("\ufeff")), &catalog) == nil && slices.ContainsFunc(catalog.Models, usableNative) {
 			return catalog.Models, nil
 		}
 		last = errors.New("native Codex catalog is invalid")
@@ -989,35 +1181,25 @@ func buildCatalog(bundled, models []object) object {
 				}
 			}
 		}
-		if template == nil {
-			candidates := []object{}
-			for _, n := range bundled {
-				if n["slug"] != id && usableNative(n) {
-					candidates = append(candidates, n)
-				}
-			}
-			small := func(s string) bool { return strings.Contains(s, "mini") || strings.Contains(s, "luna") }
-			sort.SliceStable(candidates, func(a, b int) bool {
-				left, right := str(candidates[a]["slug"]), str(candidates[b]["slug"])
-				if (small(left) == small(id)) != (small(right) == small(id)) {
-					return small(left) == small(id)
-				}
-				distance := func(s string) int {
-					x, y := modelVersion(s), modelVersion(id)
-					return abs(x[1]-y[1])*1000 + abs(x[2]-y[2])*10 + abs(x[3]-y[3])
-				}
-				if distance(left) != distance(right) {
-					return distance(left) < distance(right)
-				}
-				return modelLess(left, right)
-			})
-			if len(candidates) > 0 {
-				template = candidates[0]
-			}
+		// Model instructions, tool policy and defaults belong to one exact slug.
+		// Even an old persisted "verified" record may have mismatched metadata.
+		if template != nil && (template["slug"] != id || !usableNative(template)) {
+			template, exact = nil, false
 		}
 		record := fallbackModel(id, name, i+1)
 		if template != nil {
 			record = clone(template)
+		}
+		vision, known := nested(model, "capabilities", "supports", "vision").(bool)
+		if (known && !vision) || (!known && !exact) {
+			record["input_modalities"] = []any{"text"}
+			record["supports_image_detail_original"] = false
+		} else if !exact {
+			record["input_modalities"] = []any{"text", "image"}
+			record["supports_image_detail_original"] = false
+		}
+		if search, known := nested(model, "capabilities", "supports", "web_search").(bool); !exact || (known && !search) {
+			record["supports_search_tool"] = search
 		}
 		record["slug"] = id
 		record["visibility"] = "list"
@@ -1124,10 +1306,4 @@ func buildCatalog(bundled, models []object) object {
 		out = append(out, record)
 	}
 	return object{"models": out}
-}
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
 }

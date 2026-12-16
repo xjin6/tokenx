@@ -135,7 +135,7 @@ func main() {
 		desktop.ShowError("Invalid TokenX service configuration")
 		os.Exit(1)
 	}
-	if *helperPath == "" {
+	if *helperPath == "" && runtime.GOOS != "windows" {
 		*helperPath, err = resolveDeviceHelper(executable)
 		if err != nil {
 			desktop.ShowError(err.Error())
@@ -149,6 +149,11 @@ func main() {
 	licenseOptions := license.Options{ServiceURL: service.URL, PreviousServiceURLs: service.Previous, Home: *home, HelperPath: *helperPath, TestNamespace: namespace}
 	if runtime.GOOS == "windows" {
 		licenseOptions.ResolveProxy = bridge.ResolveProxy
+		if *helperPath == "" {
+			// An explicit test helper remains isolated. The installed Windows
+			// helper is verified at use, including after a resume/cache cleanup.
+			licenseOptions.HelperResolver = func() (string, error) { return resolveDeviceHelper(executable) }
+		}
 	}
 	options.License, err = license.New(licenseOptions)
 	if err != nil {

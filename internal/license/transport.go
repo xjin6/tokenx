@@ -18,11 +18,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/xjin6/tokenx/internal/proxyroute"
 )
 
-// ProxyResolver reports the proxy selected for a TLS destination. A resolved
-// nil URL requires direct TLS and forbids trying any fallback proxy.
-type ProxyResolver func(context.Context, string) (*url.URL, bool, error)
+// Both activation and inference resolve the same per-destination proxy policy.
+type ProxyResolver func(context.Context, string) (proxyroute.Choice, error)
 
 // Select and authenticate a TLS route before net/http writes a single byte of
 // the device proof. A failed HTTP exchange is never replayed onto another route.
@@ -30,29 +31,35 @@ func newServiceHTTPClient(resolve ProxyResolver) *http.Client {
 	return &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true, ForceAttemptHTTP2: false,
 			DialTLSContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-				directOnly := false
+				direct := func() (net.Conn, error) {
+					directCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+					defer cancel()
+					return (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 8 * time.Second}, Config: &tls.Config{MinVersion: tls.VersionTLS12}}).DialContext(directCtx, network, address)
+				}
 				if resolve != nil {
-					proxy, resolved, err := resolve(ctx, address)
+					choice, err := resolve(ctx, address)
 					if err != nil {
 						return nil, err
 					}
-					if proxy != nil {
-						proxyCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-						defer cancel()
-						if proxy.Scheme == "http" && proxy.Port() == "" {
-							// Match WinHTTP and the bridge's HTTP CONNECT default.
-							configured := *proxy
-							configured.Host = net.JoinHostPort(proxy.Hostname(), "80")
-							proxy = &configured
-						}
-						return dialProxyTLS(proxyCtx, address, proxy)
+					if choice.URL != nil || choice.Direct {
+						return choice.Dial(ctx, func(proxy *url.URL) (net.Conn, error) {
+							if proxy == nil {
+								return direct()
+							}
+							proxyCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+							defer cancel()
+							if proxy.Scheme == "http" && proxy.Port() == "" {
+								// Match WinHTTP and the bridge's HTTP CONNECT default.
+								configured := *proxy
+								configured.Host = net.JoinHostPort(proxy.Hostname(), "80")
+								proxy = &configured
+							}
+							return dialProxyTLS(proxyCtx, address, proxy)
+						})
 					}
-					directOnly = resolved
 				}
-				directCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-				conn, directErr := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 8 * time.Second}, Config: &tls.Config{MinVersion: tls.VersionTLS12}}).DialContext(directCtx, network, address)
-				cancel()
-				if directErr == nil || directOnly {
+				conn, directErr := direct()
+				if directErr == nil {
 					return conn, directErr
 				}
 				if ctx.Err() != nil {
