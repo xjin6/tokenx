@@ -82,6 +82,27 @@ function compareSemver(a, b) {
 }
 
 const englishReleaseCopy = {
+  "3.2.6": {
+    releasedAt: "2026-12-17",
+    summary: "This update reduces Windows 10 redraws, improves session renewal and gives stalled Codex uploads a fresh connection.",
+    updates: [
+      {
+        title: "Steadier Windows 10 panel",
+        description:
+          "Status dots stay still to reduce flicker. Switches and hover effects respond immediately, and usage labels stay visible as they update."
+      },
+      {
+        title: "More reliable session renewal",
+        description:
+          "TokenX checks in earlier on timed plans. Canceling one request no longer delays verification for the next one."
+      },
+      {
+        title: "A fresh connection for retries",
+        description:
+          "If the server times out while reading a Codex upload, TokenX retries once over a new connection. Your saved chat stays intact."
+      }
+    ]
+  },
   "3.2.5": {
     releasedAt: "2026-12-17",
     summary: "TokenX now refreshes the Windows panel more smoothly, retries stalled Codex uploads and lets each service recover independently.",

@@ -1,31 +1,31 @@
 {
-  "version": "3.2.5",
+  "version": "3.2.6",
   "releasedAt": "2026-12-17",
-  "summary": "TokenX now refreshes the Windows panel more smoothly, retries stalled Codex uploads and lets each service recover independently.",
+  "summary": "This update reduces Windows 10 redraws, improves session renewal and gives stalled Codex uploads a fresh connection.",
   "downloads": {
     "mac": {
-      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.2.5-mac.zip",
-      "filename": "TokenX-3.2.5-mac.zip",
-      "sizeBytes": 9524155
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.2.6-mac.zip",
+      "filename": "TokenX-3.2.6-mac.zip",
+      "sizeBytes": 9580766
     },
     "windows": {
-      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.2.5-windows.exe",
-      "filename": "TokenX-3.2.5-windows.exe",
-      "sizeBytes": 10980352
+      "url": "https://auth.tokenx.dns.army/downloads/TokenX-3.2.6-windows.exe",
+      "filename": "TokenX-3.2.6-windows.exe",
+      "sizeBytes": 11064320
     }
   },
   "updates": [
     {
-      "title": "Smoother Windows refreshes",
-      "description": "Usage and status changes redraw only the areas that changed. TokenX retries device verification when secure storage is temporarily busy."
+      "title": "Steadier Windows 10 panel",
+      "description": "Status dots stay still to reduce flicker. Switches and hover effects respond immediately, and usage labels stay visible as they update."
     },
     {
-      "title": "A second chance for large uploads",
-      "description": "If a Codex upload times out while the server reads it, TokenX can compress the request and retry once. Your original chat stays intact."
+      "title": "More reliable session renewal",
+      "description": "TokenX checks in earlier on timed plans. Canceling one request no longer delays verification for the next one."
     },
     {
-      "title": "Independent service recovery",
-      "description": "Start or retry Codex, Claude, Grok, Antigravity or WorkBuddy while the others keep running. Both WorkBuddy editions can now update independently."
+      "title": "A fresh connection for retries",
+      "description": "If the server times out while reading a Codex upload, TokenX retries once over a new connection. Your saved chat stays intact."
     }
   ]
 }
