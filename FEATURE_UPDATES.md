@@ -1,5 +1,12 @@
 # TokenX 功能更新
 
+## 2026-12-17 · Inbox 轮询 D1 写入优化（生产）
+
+- 生产分析显示，客户端每分钟一次的签名 Inbox `list` 轮询在过去 24 小时产生 25,972 rows written，约占 D1 总写入的 41.5%。轮询本身只读取消息，却为持久限流更新数据行和索引行。
+- `list` 现在继续校验 session、设备签名、绑定版本和消息归属，但不写 `support_rate_limits`。真正修改已读状态的 `read` 继续使用跨 Worker 的持久限流。消息检查频率和客户端协议均未改变，用户无需更新应用。
+- 连续 125 次列表轮询保持 Inbox 限流记录为零；连续 120 次已读确认通过，第 121 次仍返回 429。通用 Worker 211 项通过、2 项跳过；生产超集 272 项通过、2 项跳过；完整生产 bundle 175 项通过、2 项跳过。
+- 生产版本 `6c4494c6-0996-4641-bd00-663f272b18f0` 接收 100% 流量，回滚点为 `999e170f-b8d1-4b84-a0be-5ed692f7fd02`。保留 21 个用户 ID、12 个绑定、Record、full-admin、limited-admin、Admin 资源和全部数据库数据。无 migration，无回滚。
+
 ## 2026-12-17 · 3.2.6 授权恢复、Codex 上传与 Windows 10 显示
 
 - **正式版**。[GitHub v3.2.6](https://github.com/xjin6/tokenx/releases/tag/v3.2.6) 来自 `8cc4560`，四份成品位于 `dist/3.2.6/`，使用相同的 289 个构建输入。[双平台原生构建和一致性检查](https://github.com/xjin6/tokenx/actions/runs/50010787848) 均通过。Windows x64 正式包使用 Windows 原生构建，ZIP 内的 EXE 与独立 EXE 相同。两个 Mac 包在本地 Apple Silicon 上通过运行、解压及签名检查。Intel 只核验架构。已安装 3.2.6 试用版的设备不会收到同版本提示，可手动下载正式包。
