@@ -14,7 +14,7 @@ const { pipeline } = require('node:stream/promises');
 const ROOT = path.resolve(__dirname, '..');
 const PREFIX = 'tokenx-edgeone-release-';
 const SOURCE_FILES = ['index.html', 'edgeone.json', 'package.json'];
-const SOURCE_FOLDERS = ['src', 'edge-functions'];
+const SOURCE_FOLDERS = ['src', 'cloud-functions'];
 const MAX_PART = 20 * 1024 * 1024;
 const RELEASE_NAME = /^TokenX-\d+\.\d+\.\d+-(?:mac\.zip|windows\.exe)$/;
 

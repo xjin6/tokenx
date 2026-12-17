@@ -6,6 +6,18 @@ const PREFIX='/downloads/';
 const ASSET_ORIGINS=['https://tokenx-access-entry-u6iytjp7.edgeone.dev','https://auth.tokenx.dns.army'];
 const MAX_ARCHIVE=512*1024*1024;
 const MAX_PART=20*1024*1024;
+const GITHUB_RELEASE_ASSETS={
+  'TokenX-2.4.4-mac.zip':'https://github.com/xjin6/tokenx/releases/download/v2.4.4/TokenX_Mac.zip',
+  'TokenX-2.4.4-windows.exe':'https://github.com/xjin6/tokenx/releases/download/v2.4.4/tokenx.exe',
+  'TokenX-2.5.0-mac.zip':'https://github.com/xjin6/tokenx/releases/download/v2.5.0/TokenX_Mac.zip',
+  'TokenX-2.5.0-windows.exe':'https://github.com/xjin6/tokenx/releases/download/v2.5.0/tokenx.exe',
+  'TokenX-3.1.1-mac.zip':'https://github.com/xjin6/tokenx/releases/download/v3.1.1/TokenX.zip',
+  'TokenX-3.1.1-windows.exe':'https://github.com/xjin6/tokenx/releases/download/v3.1.1/TokenX.exe',
+  'TokenX-3.2.5-mac.zip':'https://github.com/xjin6/tokenx/releases/download/v3.2.5/TokenX.zip',
+  'TokenX-3.2.5-windows.exe':'https://github.com/xjin6/tokenx/releases/download/v3.2.5/TokenX.exe',
+  'TokenX-3.2.6-mac.zip':'https://github.com/xjin6/tokenx/releases/download/v3.2.6/TokenX.zip',
+  'TokenX-3.2.6-windows.exe':'https://github.com/xjin6/tokenx/releases/download/v3.2.6/TokenX.exe',
+};
 function headers(type='application/json'){
   return new Headers({'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
     'Referrer-Policy':'no-referrer','X-TokenX-Download':'static-parts-v4'});
@@ -39,7 +51,12 @@ export async function releaseDownload(context,options={}){
   outgoing.set('ETag','"'+item.sha256+'"');outgoing.set('Accept-Ranges','none');
   if(request.headers.has('Range')){const denied=headers();denied.set('Content-Range','bytes */'+item.size);return new Response(null,{status:416,headers:denied});}
   if(request.method==='HEAD')return new Response(null,{status:200,headers:outgoing});
-  if(typeof context.waitUntil!=='function'||url.protocol!=='https:')return failure('download_not_available',503);
+  const githubTarget=(options.githubAssets||GITHUB_RELEASE_ASSETS)[name];
+  if(typeof context.waitUntil!=='function'||url.protocol!=='https:'){
+    if(!githubTarget)return failure('download_not_available',503);
+    outgoing.set('Location',githubTarget);outgoing.set('Content-Length','0');outgoing.set('X-TokenX-Redirect','github-release');
+    return new Response(null,{status:307,headers:outgoing});
+  }
   const fetchImpl=options.fetchImpl||globalThis.fetch.bind(globalThis),controller=new AbortController();
   const assetOrigin=ASSET_ORIGINS.find(origin=>origin!==url.origin);
   const timeout=setTimeout(()=>controller.abort(),options.timeoutMs??900000);

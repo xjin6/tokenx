@@ -1,5 +1,12 @@
 # TokenX 功能更新
 
+## 2026-12-18 · EdgeOne 免费额度耗尽后的 Cloud Function 保底入口
+
+- EdgeOne Makers 免费版的 300 万次 Edge Function 调用或 300 万毫秒 CPU 月度额度耗尽，`auth.tokenx.dns.army` 和默认域名统一返回 429。底层 Cloudflare Worker、D1、用户和额度数据始终正常。
+- 同一腾讯项目改用独立的 Cloud Function 免费额度，域名、客户端配置、激活码和协议均未改变。生产部署 `dp73uzptpnih` 已通过 health、更新清单、未认证边界、真实临时激活、续期和时长心跳检查；临时用户及相关数据已删除。
+- Cloud Function 不执行原 Edge Function 的安装包分片流，固定的 `/downloads/*` 地址改为 307 跳转到对应 GitHub Release。客户端继续验证签名、文件长度和 SHA-256。
+- 这是临时保底方案。免费 Cloud Function 每周期只有 100 万次调用，仍需继续降低客户端高频验证或升级套餐。浏览器 Admin/Support 在 Cloud Function 内部 Origin 处理上仍有兼容问题，管理员暂用 Cloudflare Worker 直连入口。
+
 ## 2026-12-17 · Inbox 轮询 D1 写入优化（生产）
 
 - 生产分析显示，客户端每分钟一次的签名 Inbox `list` 轮询在过去 24 小时产生 25,972 rows written，约占 D1 总写入的 41.5%。轮询本身只读取消息，却为持久限流更新数据行和索引行。

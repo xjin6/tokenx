@@ -1,5 +1,7 @@
 # TokenX 免费访问入口
 
+2026-12-18：Edge Function 免费周期额度耗尽后，生产部署 `dp73uzptpnih` 把授权和客户端 API 转发切换到 Cloud Function。正式域名、D1 与客户端协议不变，真实临时激活、续期和用量心跳通过并完成清理。当前为保底通道，Cloud Function 免费额度为每周期 100 万次调用。
+
 2026-12-17 已发布 [3.2.6](https://github.com/xjin6/tokenx/releases/tag/v3.2.6)，腾讯部署 `dpzk1wm3s6jp`。官网与更新器使用 Mac 通用 ZIP 和 Windows x64 EXE。两份成品已完成公网回下载与 SHA-256 校验，旧版 2.4.4、2.5.0、3.1.1 和 3.2.5 的八个下载地址保留。授权转发逻辑未改动。
 
 2026-12-17 已发布 [3.2.5](https://github.com/xjin6/tokenx/releases/tag/v3.2.5)，腾讯部署 `dpsp7m1vg4if`。本次只新增 Mac 通用包、Windows x64 EXE 及其下载清单。两个公网文件均与 GitHub 发布文件完全一致，签名更新清单已生效。保留 2.4.4、2.5.0 和 3.1.1 的下载地址。授权转发与管理后台代码未改动。
@@ -21,7 +23,7 @@
 
 ## 部署文件
 
-部署目录包含 `index.html`、`edgeone.json`、`package.json`、`src/`、`edge-functions/`，以及当前 `src/releases.json` 声明的所有 `/releases/…` 安装包分片。`edge-functions/[[path]].js` 同时使用授权转发与安装包下载模块；`package.json` 声明 ES 模块，无第三方运行依赖。
+部署目录包含 `index.html`、`edgeone.json`、`package.json`、`src/`、`cloud-functions/`，以及当前 `src/releases.json` 声明的所有 `/releases/…` 安装包分片。`cloud-functions/[[path]].js` 负责授权转发。Cloud Function 不支持原 Edge Function 的后台分片流，因此 `/downloads/*` 使用固定 GitHub Release 跳转，客户端继续校验签名、大小和 SHA-256。`package.json` 声明 ES 模块，无第三方运行依赖。
 
 安装包分片保存在已部署的静态站点和仓库外的临时发布目录，仓库只保存小型清单。**后续每次 EdgeOne 部署都使用完整暂存目录**，确保更新入口引用的分片一同保留。
 

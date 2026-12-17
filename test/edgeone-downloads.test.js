@@ -44,6 +44,21 @@ test('HEAD is metadata only, unknown routes cannot choose arbitrary download sou
  const range=await call(req(path,{headers:{Range:'bytes=0-9'}}),options);assert.equal(range.response.status,416);assert.equal(range.response.headers.get('content-range'),'bytes */'+f.whole.length);
 });
 
+test('Cloud Functions redirect fixed release names to verified GitHub assets without running an edge transfer',async()=>{
+ const f=fixture(),target='https://github.com/xjin6/tokenx/releases/download/v2.3.0/TokenX.zip';
+ const {releaseDownload}=await modulePromise;
+ const response=await releaseDownload({request:req()},{releases:f.releases,githubAssets:{[filename]:target},
+  fetchImpl:()=>assert.fail('Cloud Function redirect must not fetch installer bytes')});
+ assert.equal(response.status,307);assert.equal(response.headers.get('location'),target);
+ assert.equal(response.headers.get('content-length'),'0');assert.equal(response.headers.get('x-tokenx-artifact-length'),String(f.item.size));
+ assert.equal(response.headers.get('etag'),'"'+f.item.sha256+'"');assert.equal(response.headers.get('x-tokenx-redirect'),'github-release');
+ const internal=await releaseDownload({request:new Request('http://internal.invalid'+path),waitUntil:()=>assert.fail('Internal Cloud Function request must redirect')},
+  {releases:f.releases,githubAssets:{[filename]:target}});
+ assert.equal(internal.status,307);assert.equal(internal.headers.get('location'),target);
+ const unavailable=await releaseDownload({request:req()},{releases:f.releases,githubAssets:{}});
+ assert.equal(unavailable.status,503);assert.equal((await unavailable.json()).error,'download_not_available');
+});
+
 test('malformed release metadata rejects before any source fetch',async()=>{
  const {validateRelease}=await modulePromise,f=fixture();
  for(const change of [
