@@ -56,7 +56,10 @@ export async function clientInbox(request,env,helpers){
     verified=await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,helpers.unb64(envelope.signature),utf8.encode(envelope.message));
   }catch{}
   if(!verified)fail('invalid_device_proof',401);
-  await rate(env,s.id,s.device,t);
+  // Listing is a signed, authorized read and runs once per minute while the
+  // client is connected. Persist a cross-isolate limit only for the read
+  // acknowledgement that can write message state.
+  if(report.action==='read')await rate(env,s.id,s.device,t);
   if(report.action==='list')return helpers.json(await summary(env,s,before,t));
   const slots=report.ids.map(()=>'?').join(',');
   const owns=await env.DB.prepare(`SELECT COUNT(*) AS n FROM client_messages WHERE license_id=? AND id IN (${slots})`).bind(s.id,...report.ids).first();

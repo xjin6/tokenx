@@ -116,6 +116,19 @@ test('inbox pagination is stable and fetching never marks a message read',async 
   assert.equal((await app.inbox(device)).status,403);
 });
 
+test('inbox polling is read-only while read acknowledgements retain their durable limit',async t=>{
+  const app=setup(t),a=await app.issue(),device=app.device(a.id);await app.send(a.id);
+  for(let i=0;i<125;i++)assert.equal((await app.inbox(device)).status,200);
+  assert.equal(app.db.prepare("SELECT COUNT(*) AS n FROM support_rate_limits WHERE key LIKE 'inbox:%'").get().n,0);
+  const id=(await app.inbox(device)).body.messages[0].id;
+  for(let i=0;i<120;i++)assert.equal((await app.inbox(device,{action:'read',ids:[id]})).status,200);
+  const limit=app.db.prepare("SELECT key,count FROM support_rate_limits WHERE key LIKE 'inbox:%'").get();
+  assert.equal(limit.key,'inbox:'+a.id+':'+device.hash);assert.equal(limit.count,120);
+  const denied=await app.inbox(device,{action:'read',ids:[id]});
+  assert.equal(denied.status,429);assert.equal(denied.body.error,'retry_later');
+  assert.equal((await app.inbox(device)).status,200,'list polling must remain available after the write limit');
+});
+
 test('binding change between proof verification and read snapshot cannot leak inbox data',async t=>{
   const app=setup(t),a=await app.issue(),device=app.device(a.id);await app.send(a.id);
   app.env.DB.beforeAll=()=>app.db.prepare('UPDATE licenses SET binding_version=binding_version+1 WHERE id=?').run(a.id);
