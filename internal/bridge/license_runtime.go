@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/xjin6/tokenx/internal/license"
@@ -290,11 +291,7 @@ func (a *App) startLicenseWatcher() {
 				case <-a.ctx.Done():
 					return
 				case <-ticker.C:
-					ctx, cancel := context.WithTimeout(a.ctx, 20*time.Second)
-					_ = a.license.Tick(ctx)
-					_ = a.license.UpdateActive(ctx, a.anyLicensedService())
-					_ = a.license.FlushCredits(ctx, false)
-					cancel()
+					_ = a.license.TickActive(a.ctx, a.anyLicensedService)
 					a.actions.Lock()
 					if a.ctx.Err() == nil {
 						a.syncLicenseState()
@@ -360,7 +357,7 @@ func inferenceErrorStatus(err error) int {
 		return 429
 	case "model_pricing_unavailable", "unsupported_credit_request":
 		return 400
-	case "credit_usage_unavailable", "verification_unavailable", "verification_timeout":
+	case "credit_usage_unavailable", "verification_unavailable", "verification_timeout", "operation_cancelled", "credit_verification_unavailable":
 		return 503
 	default:
 		return 502
@@ -368,6 +365,28 @@ func inferenceErrorStatus(err error) int {
 }
 
 type licensedIdentityContext struct{}
+type admissionContext struct{}
+
+// A time lease is needed before dispatch and throughout the stream. While
+// preparing the request we may still be obtaining that very lease. Revocation
+// and changes of account or service are enforced throughout both phases.
+func (a *App) markAdmission(ctx context.Context) error {
+	admitted, _ := ctx.Value(admissionContext{}).(*atomic.Bool)
+	if admitted == nil || a.license == nil {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return context.Cause(ctx)
+	}
+	identity := ctx.Value(licensedIdentityContext{}).(requestLicenseScope)
+	service := ctx.Value(licensedServiceContext{}).(string)
+	if err := a.license.CheckRequest(service, identity.scope, identity.generation, true); err != nil {
+		return err
+	}
+	admitted.Store(true)
+	return nil
+}
+
 type requestLicenseScope struct {
 	generation uint64
 	scope      string
@@ -400,8 +419,10 @@ func (a *App) licensedHandler(service string, next http.HandlerFunc) http.Handle
 			return
 		}
 		parent := context.WithValue(withLicensedService(r.Context(), service), licensedIdentityContext{}, requestLicenseScope{gen, scope})
-		ctx, cancel := context.WithCancel(parent)
-		defer cancel()
+		var admitted atomic.Bool
+		parent = context.WithValue(parent, admissionContext{}, &admitted)
+		ctx, cancel := context.WithCancelCause(parent)
+		defer cancel(nil)
 		// Revocation, service changes and time leases invalidate in-flight work.
 		// Credit exhaustion applies to the next request, allowing the admitted
 		// response to finish and deliver its measured usage.
@@ -416,9 +437,12 @@ func (a *App) licensedHandler(service string, next http.HandlerFunc) http.Handle
 					// Codex may finish an admitted stream after a local pause.
 					// Revocation, source changes and quota expiry still cancel it.
 					selected := service == "codex" || a.active(service)
-					mode := str(nested(a.license.Snapshot(), "quota", "mode"))
-					if !selected || !a.license.HasSession() || !a.license.Allows(service) || a.license.Generation() != gen || a.license.Scope() != scope || (mode == "time" && !a.license.Authorized()) {
-						cancel()
+					if !selected {
+						cancel(license.Error("service_not_enabled"))
+						return
+					}
+					if err := a.license.CheckRequest(service, scope, gen, admitted.Load()); err != nil {
+						cancel(err)
 						return
 					}
 				}

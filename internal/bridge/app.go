@@ -66,6 +66,7 @@ type App struct {
 	lastLicenseAuthorized  bool
 	standaloneGrok         bool
 	diagnostics            *ProxyDiagnostics
+	codexUploads           uploadPolicy
 	workbuddyEffortRepairs uint64
 	catalogVersion         uint64
 	workbuddyCompatibility []workbuddyInstall
@@ -574,6 +575,11 @@ func (a *App) request(ctx context.Context, method, address string, body []byte, 
 	if !a.licensedContextValid(ctx) {
 		return nil, errors.New("source_switch_pending")
 	}
+	if tracked != nil {
+		if err := a.markAdmission(ctx); err != nil {
+			return nil, err
+		}
+	}
 	response, err := doPayloadRequest(&client, request, body, func(retryCtx context.Context, retry *http.Request) error {
 		if p := payloadState(retryCtx); p != nil && p.epoch != nil && p.epoch.Err() != nil {
 			return context.Canceled
@@ -590,6 +596,9 @@ func (a *App) request(ctx context.Context, method, address string, body []byte, 
 		}
 		if !a.licensedContextValid(retryCtx) {
 			return errors.New("source_switch_pending")
+		}
+		if tracked != nil {
+			return a.markAdmission(retryCtx)
 		}
 		return nil
 	})

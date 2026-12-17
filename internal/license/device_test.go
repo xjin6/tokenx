@@ -248,8 +248,13 @@ func TestNativeDeviceQueueAndRetryRespectCancellation(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
 			defer cancel()
-			if _, err := d.Sign(ctx, "cancelled fixture"); Code(err) != "operation_cancelled" {
-				t.Fatalf("error = %v", err)
+			if _, err := d.Sign(ctx, "expired fixture"); Code(err) != "verification_timeout" {
+				t.Fatalf("deadline = %v", err)
+			}
+			canceled, stop := context.WithCancel(t.Context())
+			stop()
+			if _, err := d.Sign(canceled, "cancelled fixture"); Code(err) != "operation_cancelled" {
+				t.Fatalf("cancellation = %v", err)
 			}
 			if calls := deviceHelperCalls(t, root); queued && len(calls) != 0 || !queued && len(calls) > 1 {
 				t.Fatal("cancelled call started or retried a helper:", calls)

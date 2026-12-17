@@ -27,7 +27,12 @@ func prepareWindowsDeviceHelper(workspace string, env []string) error {
 		}
 		return errors.New(".NET Framework C# compiler unavailable")
 	}
-	expected := map[string]string{source: "296f6af51fd00fbf5d2799c56a66060baf3eb2a4803887c7968999c67c0ae161", output: "d2e23261b92a233f407d075ac6ab821553a5df5819650db68bbe941bb5de0a7f"}
+	// The embedded helper is the one compiled and self-tested by the
+	// Windows job of Actions 49845024831, shipped in TokenX v3.2.5.
+	expected := map[string]string{
+		source: "5b56586dcb2db0da8a8aaddfb46b06ae3f0f1d0a043bc85515859882798ff8f2",
+		output: "575d6dd643d497324faada228722a8a693cf31c6596000eec30b378ceb8a0393",
+	}
 	for file, want := range expected {
 		got, e := checksum(file)
 		if e != nil || got != want {

@@ -139,18 +139,21 @@ func payloadTooLargeResponse(p PayloadInfo) object {
 type payloadContextKey struct{}
 type payloadRecovery struct {
 	epoch                  context.Context
+	uploads                *uploadPolicy
 	mu                     sync.Mutex
 	requestID              string
 	receivedBytes          int64
 	started                time.Time
 	diagnostics            *ProxyDiagnostics
 	attempted              bool
+	gzipFirst              bool
 	compressed             []byte
 	compressedHash         [32]byte
 	attempts               int
 	historyAttempted       bool
 	historyOverflow        payloadOverflow
 	historyRemoved         int
+	byteRefused            bool
 	compressionUnsupported bool
 }
 
@@ -203,28 +206,71 @@ func smallerGzip(ctx context.Context, raw []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-type proxyRequestBody struct {
-	reader *bytes.Reader
-	ctx    context.Context
-	mu     sync.Mutex
-	closed bool
+// Keep one short-lived capability hint for each Codex endpoint. The epoch's
+// done channel changes on pause, sign-out and account changes. Neither request
+// contents nor an account identifier are retained here.
+type uploadPolicy struct{ responses, compact uploadPreference }
+type uploadPreference struct {
+	mu      sync.Mutex
+	epoch   <-chan struct{}
+	expires time.Time
+	gzip    bool
 }
 
-func (b *proxyRequestBody) Read(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return 0, io.ErrClosedPipe
+const preferGzipFromBytes = 256 << 10
+
+func (s *payloadRecovery) preference(req *http.Request) *uploadPreference {
+	if s.uploads == nil || s.epoch == nil || s.epoch.Done() == nil ||
+		req.Method != http.MethodPost || req.URL == nil || req.URL.Scheme != "https" || req.URL.Host != "api.githubcopilot.com" {
+		return nil
 	}
-	if err := b.ctx.Err(); err != nil {
-		return 0, err
+	switch req.URL.Path {
+	case "/v1/responses":
+		return &s.uploads.responses
+	case "/v1/responses/compact":
+		return &s.uploads.compact
 	}
-	if len(p) > 64*1024 {
-		p = p[:64*1024]
-	}
-	return b.reader.Read(p)
+	return nil
 }
-func (b *proxyRequestBody) Close() error { b.mu.Lock(); b.closed = true; b.mu.Unlock(); return nil }
+
+func (p *uploadPreference) known(epoch context.Context, gzip bool) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.epoch == epoch.Done() && p.gzip == gzip && time.Now().Before(p.expires)
+}
+
+func (p *uploadPreference) remember(epoch context.Context, gzip bool) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if epoch.Err() == nil {
+		p.epoch, p.gzip, p.expires = epoch.Done(), gzip, time.Now().Add(5*time.Minute)
+	}
+}
+
+// A gateway may leave an HTTP/1 connection reusable after rejecting its
+// upload. Retry on a separate pool, retaining the same TLS and proxy policy
+// without disturbing concurrent streams. Custom transports stay in control.
+func freshUploadClient(client *http.Client) *http.Client {
+	transport := client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	if tr, ok := transport.(*http.Transport); ok {
+		retry := *client
+		fresh := tr.Clone()
+		fresh.DisableKeepAlives = true
+		retry.Transport = fresh
+		return &retry
+	}
+	return client
+}
+
 func payloadRequest(req *http.Request, wire []byte, compressed bool) *http.Request {
 	next := req.Clone(req.Context())
 	next.Header = req.Header.Clone()
@@ -234,8 +280,15 @@ func payloadRequest(req *http.Request, wire []byte, compressed bool) *http.Reque
 		next.Header.Set("Content-Encoding", "gzip")
 	}
 	next.ContentLength = int64(len(wire))
+	// Keep the standard in-memory body so net/http can send the first bytes
+	// with the headers. The previous custom reader forced an early flush.
+	// The transport observes the request context, and only this recovery
+	// loop may replay a POST after a confirmed refusal.
 	next.GetBody = nil
-	next.Body = &proxyRequestBody{reader: bytes.NewReader(wire), ctx: req.Context()}
+	next.Body = io.NopCloser(bytes.NewReader(wire))
+	if len(wire) == 0 {
+		next.Body = http.NoBody
+	}
 	return next
 }
 func payloadEligible(req *http.Request, raw []byte) bool {
@@ -267,24 +320,39 @@ func boundedErrorResponse(response *http.Response) ([]byte, error) {
 	return raw, nil
 }
 func compressionRejection(status int, raw []byte) bool {
+	if status != http.StatusBadRequest && status != http.StatusUnsupportedMediaType {
+		return false
+	}
 	// An explicit image/permission refusal is not an encoding failure, even
 	// when a gateway labels it 415. Reuse the exclusions before generic 415.
 	if classifyPayloadOverflow(413, raw).kind != "bytes" {
 		return false
 	}
-	if status == 415 {
-		return true
-	}
-	if status != 400 {
-		return false
-	}
+	message := strings.TrimSpace(string(raw))
 	var body object
-	if json.Unmarshal(raw, &body) != nil {
-		return false
+	if strings.HasPrefix(message, "{") {
+		if json.Unmarshal(raw, &body) != nil || body["output"] != nil || body["usage"] != nil || body["response"] != nil {
+			return false
+		}
+		message = str(nested(body, "error", "message"))
+		if message == "" {
+			message = str(body["message"])
+		}
+		if message == "" {
+			message = str(body["error"])
+		}
+	} else if status != http.StatusUnsupportedMediaType {
+		// A 400 may contain echoed request text. Only treat a plain error
+		// as a rejection if the entire message describes the encoding.
+		switch strings.ToLower(strings.TrimSuffix(message, ".")) {
+		case "unsupported content-encoding", "unsupported content-encoding gzip", "unsupported content-encoding: gzip", "unsupported gzip":
+			return true
+		default:
+			return false
+		}
 	}
-	message := str(nested(body, "error", "message"))
-	if message == "" {
-		message = str(body["message"])
+	if status == http.StatusUnsupportedMediaType {
+		return true
 	}
 	patterns := []string{`(?i)(?:unsupported|invalid|unrecognized|not supported)[^\n]{0,80}(?:content.encoding|gzip)`, `(?i)(?:content.encoding|gzip)[^\n]{0,80}(?:unsupported|invalid|unrecognized|not supported)`, `(?i)invalid character ['"]\\x1f['"] looking for beginning of value`}
 	for _, pattern := range patterns {
@@ -307,11 +375,11 @@ func requestBodyTimeout(response *http.Response, data []byte) bool {
 	message := strings.TrimSpace(string(data))
 	if strings.HasPrefix(message, "{") {
 		body, err := decodeObject(data)
-		if err != nil || body["output"] != nil || body["usage"] != nil || body["response"] != nil {
+		if err != nil || body["output"] != nil || body["usage"] != nil || body["response"] != nil || classifyPayloadOverflow(413, data).kind != "bytes" {
 			return false
 		}
 		if detail := obj(body["error"]); detail != nil {
-			if !timeoutFields(detail) || !timeoutFields(body) {
+			if !timeoutFields(detail) || !timeoutFields(body) || detail["error"] != nil || detail["usage"] != nil || detail["response"] != nil || detail["output"] != nil {
 				return false
 			}
 			message = str(detail["message"])
@@ -334,7 +402,7 @@ func requestBodyTimeout(response *http.Response, data []byte) bool {
 
 func timeoutFields(detail object) bool {
 	for _, key := range []string{"type", "code"} {
-		if value := detail[key]; value != nil && !contains([]string{"request_timeout", "request_body_timeout", "timeout", "invalid_request_error", "error"}, str(value)) {
+		if value := detail[key]; value != nil && !contains([]string{"request_timeout", "request_body_timeout", "request_timeout_error", "timeout", "invalid_request_error", "invalid_request_body", "error"}, str(value)) {
 			return false
 		}
 	}
@@ -362,7 +430,8 @@ func syntheticPayloadResponse(req *http.Request, state *payloadRecovery, rawByte
 
 // Callers attach one recovery context to the original request, outside their
 // authentication and compatibility loops. An explicit upload timeout shares
-// the lossless gzip budget with 413. Only a confirmed size error can omit images.
+// one lossless retry with 413 and a potential proactive gzip rejection.
+// Only a confirmed size error can omit images.
 // Network failures, 5xx, or stream interruptions never trigger replay.
 // beforeRetry reruns current access/source guards and may replace Authorization.
 func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, beforeRetry func(context.Context, *http.Request) error) (*http.Response, error) {
@@ -376,6 +445,10 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 		return nil, err
 	}
 	eligible := payloadEligible(req, raw)
+	pref := state.preference(req)
+	if state.attempts == 0 && eligible && len(raw) >= preferGzipFromBytes {
+		state.gzipFirst = pref.known(state.epoch, true)
+	}
 	// Authentication/parameter retries receive the caller's original body. Apply
 	// the same request-only image decision again rather than resurrecting images.
 	if state.historyAttempted && eligible {
@@ -386,7 +459,7 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 	wire, compressed := raw, false
 	selectWire := func() error {
 		wire, compressed = raw, false
-		if !state.attempted || !eligible || state.compressionUnsupported {
+		if (!state.attempted && !state.gzipFirst) || !eligible || state.compressionUnsupported {
 			return nil
 		}
 		sum := sha256.Sum256(raw)
@@ -408,6 +481,7 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 		return nil, err
 	}
 	var uploadTimeout *http.Response
+	fresh := false
 	for {
 		if state.epoch != nil && state.epoch.Err() != nil {
 			return nil, context.Canceled
@@ -415,9 +489,19 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 		current := payloadRequest(req, wire, compressed)
 		state.attempts++
 		started := time.Now()
-		response, err := timedUpstream(client, current)
+		attemptClient := client
+		if fresh {
+			attemptClient = freshUploadClient(client)
+			fresh = false
+		}
+		var trace *uploadTrace
+		if state.diagnostics != nil {
+			current, trace = traceUpload(current, started)
+		}
+		response, err := timedUpstream(attemptClient, current)
 		if state.diagnostics != nil {
 			event := object{"kind": "upstream_response", "source": "upstream", "requestId": state.requestID, "path": req.URL.Path, "attempt": state.attempts, "receivedBytes": state.receivedBytes, "requestBytes": len(raw), "wireBytes": len(wire), "encoding": "identity", "elapsedMs": time.Since(started).Milliseconds()}
+			trace.apply(event)
 			if compressed {
 				event["encoding"] = "gzip"
 			}
@@ -440,6 +524,11 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 		if err != nil {
 			return response, err
 		}
+		if compressed && uploadTimeout != nil && response.StatusCode >= 200 && response.StatusCode < 300 {
+			// Only a real, successful compressed recovery opts this endpoint
+			// into starting future large uploads compressed. No probe POSTs.
+			pref.remember(state.epoch, true)
+		}
 		if response.StatusCode >= 400 {
 			data, readErr := boundedErrorResponse(response)
 			completeError := true
@@ -456,26 +545,62 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 			}
 			response.Body = io.NopCloser(bytes.NewReader(data))
 			response.ContentLength = int64(len(data))
-			if uploadTimeout != nil && compressed && compressionRejection(response.StatusCode, data) {
+			rejectedEncoding := compressed && compressionRejection(response.StatusCode, data)
+			if rejectedEncoding {
+				pref.remember(state.epoch, false)
+				state.compressionUnsupported = true
+			}
+			if uploadTimeout != nil && rejectedEncoding {
 				// The service rejected the encoding. Preserve the original 408,
 				// not a synthetic size error or a second uncompressed replay.
-				state.compressionUnsupported = true
 				_ = response.Body.Close()
 				return uploadTimeout, nil
 			}
 			uploadTimeout = nil
 			overflow := classifyPayloadOverflow(response.StatusCode, data)
-			recovery := "rejected"
-			if compressed && compressionRejection(response.StatusCode, data) {
-				// A provider without gzip may still accept the reduced history as
-				// ordinary JSON. Do not retry the same oversized identity body.
-				state.compressionUnsupported = true
-				overflow = payloadOverflow{kind: "bytes"}
-				recovery = "unsupported"
+			if overflow.kind == "bytes" && !rejectedEncoding {
+				state.byteRefused = true
+				if compressed {
+					state.attempted = true
+				}
 			}
+			recovery := "rejected"
 			shouldRetry, retryKind := false, ""
 			uploadFailed := eligible && responsesPayloadPath(req.URL.Path) && requestBodyTimeout(response, data)
-			if (overflow.kind == "bytes" || uploadFailed) && eligible && !state.attempted {
+			switch {
+			case rejectedEncoding && state.gzipFirst && !state.attempted:
+				// A different backend may not accept gzip. This request has
+				// never sent identity bytes, so restore the unmodified body.
+				if response.Header.Get("Retry-After") != "" || strings.Contains(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream") {
+					return response, nil
+				}
+				state.attempted = true
+				wire, compressed = raw, false
+				shouldRetry, retryKind, fresh = true, "identity_after_gzip", true
+			case rejectedEncoding && state.byteRefused:
+				// Only the existing definite size rejection route can fall
+				// back to historical image omission after unsupported gzip.
+				overflow = payloadOverflow{kind: "bytes"}
+				recovery = "unsupported"
+			case uploadFailed && !state.attempted:
+				// A confirmed upload refusal can be retried once even if
+				// compression would not help or the endpoint rejected it.
+				state.attempted = true
+				if pref.known(state.epoch, false) {
+					state.compressionUnsupported = true
+				}
+				if err = selectWire(); err != nil {
+					_ = response.Body.Close()
+					return nil, err
+				}
+				shouldRetry, retryKind, fresh = true, "upload_timeout_identity", true
+				if compressed {
+					original := *response
+					original.Body = io.NopCloser(bytes.NewReader(data))
+					uploadTimeout = &original
+					retryKind = "upload_timeout_gzip"
+				}
+			case overflow.kind == "bytes" && eligible && !state.attempted && !compressed:
 				state.attempted = true
 				if err = selectWire(); err != nil {
 					_ = response.Body.Close()
@@ -483,13 +608,6 @@ func doPayloadRequest(client *http.Client, req *http.Request, raw []byte, before
 				}
 				shouldRetry = compressed
 				retryKind = "gzip_retry"
-				if uploadFailed && shouldRetry {
-					original := new(http.Response)
-					*original = *response
-					original.Body = io.NopCloser(bytes.NewReader(data))
-					uploadTimeout = original
-					retryKind = "upload_timeout_gzip"
-				}
 				if !compressed {
 					recovery = "not_smaller"
 				}

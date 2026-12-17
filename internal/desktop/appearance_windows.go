@@ -83,7 +83,11 @@ func (w *Window) tokenValue() string {
 }
 
 func (w *Window) usage() (float64, float64, bool) {
-	u, q := object(w.status["usage"]), object(w.status["quota"])
+	return usageMeter(w.status)
+}
+
+func usageMeter(status map[string]any) (float64, float64, bool) {
+	u, q := object(status["usage"]), object(status["quota"])
 	used, total := u["usedSeconds"], u["limitSeconds"]
 	if q["mode"] == "credits" {
 		used, total = q["usedCredits"], q["creditLimit"]
@@ -248,36 +252,16 @@ func (w *Window) setKeyboardFocus(value bool) {
 }
 
 func (w *Window) syncAnimation() {
-	on := w.view == "connected" && anyServiceActive(w.status) && !w.highContrast
-	if w.view == "device" {
-		on = true
-	}
-	for _, c := range w.controls {
-		if !c.hoverAt.IsZero() && time.Since(c.hoverAt) < 200*time.Millisecond {
-			on = true
-		}
-		if !c.pressAt.IsZero() && time.Since(c.pressAt) < 200*time.Millisecond {
-			on = true
-		}
-	}
-	for _, tr := range w.toggleTransitions {
-		if !tr.at.IsZero() && time.Since(tr.at) < 300*time.Millisecond {
-			on = true
-		}
-	}
-	if !w.pageAt.IsZero() && time.Since(w.pageAt) < 400*time.Millisecond {
-		on = true
-	}
-	if !w.usageAt.IsZero() && time.Since(w.usageAt) < 600*time.Millisecond {
-		on = true
-	}
-	w.transitioning = w.transitioning || w.visualMoving()
 	var enabled uint32 = 1
 	proc("SystemParametersInfoW", 0x1042, 0, uintptr(unsafe.Pointer(&enabled)), 0) // SPI_GETCLIENTAREAANIMATION
 	w.reducedMotion = enabled == 0
-	animate := !w.noTransitions && on && enabled != 0 && w.view != "quitting" && proc("IsWindowVisible", w.Handle) != 0 && proc("IsIconic", w.Handle) == 0
+	moving := w.visualMoving()
+	pulse := w.view == "connected" && anyServiceActive(w.status) && !w.highContrast
+	animate := !w.noTransitions && !w.reducedMotion && (moving || pulse || w.view == "device") &&
+		w.view != "quitting" && proc("IsWindowVisible", w.Handle) != 0 && proc("IsIconic", w.Handle) == 0
+	w.transitioning = animate && (w.transitioning || moving)
 	if animate && !w.animation {
-		proc("SetTimer", w.Handle, 2, 50, 0)
+		animate = proc("SetTimer", w.Handle, 2, 50, 0) != 0
 	} else if !animate && w.animation {
 		proc("KillTimer", w.Handle, 2)
 	}
@@ -606,7 +590,7 @@ func (w *Window) paintWindow(dc uintptr) {
 	if dc == 0 {
 		dc = proc("BeginPaint", w.Handle, uintptr(unsafe.Pointer(&ps)))
 		defer proc("EndPaint", w.Handle, uintptr(unsafe.Pointer(&ps)))
-		if w.paintPulse(dc, ps.Rect) {
+		if w.paintPulse(dc, ps.Rect) || w.paintUsageStrip(dc, ps.Rect) {
 			return
 		}
 	}
@@ -921,6 +905,17 @@ func controlProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 			}
 			if c.class != "EDIT" {
 				switch msg {
+				case 0xc: // WM_SETTEXT
+					if c.class == "STATIC" {
+						// Store the accessible window text without STATIC's synchronous
+						// background paint. WM_SETREDRAW(false) removes WS_VISIBLE,
+						// exposing the panel while a usage label is changing.
+						ok := proc("DefWindowProcW", hwnd, uintptr(msg), wp, lp)
+						if ok != 0 {
+							proc("InvalidateRect", hwnd, 0, 0)
+						}
+						return ok
+					}
 				case 0x20:
 					if c.id == idQuit {
 						proc("SetCursor", proc("LoadCursorW", 0, 32649))
@@ -945,9 +940,6 @@ func controlProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 						c.hoverFrom = w.hoverAmount(c.id)
 						c.hoverAt = time.Now()
 						c.hover = true
-						w.surface = nil
-						w.staticSurface = nil
-						w.syncAnimation()
 						track := struct {
 							Size, Flags uint32
 							Window      uintptr
@@ -955,25 +947,16 @@ func controlProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 						}{Window: hwnd, Flags: 2}
 						track.Size = uint32(unsafe.Sizeof(track))
 						proc("TrackMouseEvent", uintptr(unsafe.Pointer(&track)))
-						w.redrawDashboard()
-						if c.id == idOpenClaude || c.id == idOpenCodex || c.id == idOpenGrok || c.id == idOpenAntigravity || c.id == idOpenWorkBuddy {
-							proc("InvalidateRect", w.control(map[int]int{idOpenClaude: idClaude, idOpenCodex: idCodex, idOpenGrok: idGrok, idOpenAntigravity: idAntigravity, idOpenWorkBuddy: idWorkBuddy}[c.id]), 0, 0)
-						}
+						w.redrawHover(c)
 					}
 				case 0x2a3:
-					if c.class != "BUTTON" {
+					if c.class != "BUTTON" || !c.hover {
 						break
 					}
 					c.hoverFrom = w.hoverAmount(c.id)
 					c.hoverAt = time.Now()
 					c.hover = false
-					w.surface = nil
-					w.staticSurface = nil
-					w.syncAnimation()
-					w.redrawDashboard()
-					if c.id == idOpenClaude || c.id == idOpenCodex || c.id == idOpenGrok || c.id == idOpenAntigravity || c.id == idOpenWorkBuddy {
-						proc("InvalidateRect", w.control(map[int]int{idOpenClaude: idClaude, idOpenCodex: idCodex, idOpenGrok: idGrok, idOpenAntigravity: idAntigravity, idOpenWorkBuddy: idWorkBuddy}[c.id]), 0, 0)
-					}
+					w.redrawHover(c)
 				}
 			}
 			previous := c.previous

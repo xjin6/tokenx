@@ -75,7 +75,7 @@ func (d NativeDevice) call(ctx context.Context, action string, fields map[string
 	case nativeDeviceCalls <- struct{}{}:
 		defer func() { <-nativeDeviceCalls }()
 	case <-ctx.Done():
-		return nil, Error("operation_cancelled")
+		return nil, contextFailure(ctx)
 	}
 	// Retry only a positively classified temporary store failure. A locked
 	// Keychain, denied access, corrupt DPAPI data or missing key must still fail
@@ -85,7 +85,7 @@ func (d NativeDevice) call(ctx context.Context, action string, fields map[string
 		var result map[string]any
 		var err error
 		if ctx.Err() != nil {
-			return nil, Error("operation_cancelled")
+			return nil, contextFailure(ctx)
 		}
 		if d.HelperResolver != nil {
 			helper, err = d.HelperResolver()
@@ -102,7 +102,7 @@ func (d NativeDevice) call(ctx context.Context, action string, fields map[string
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, Error("operation_cancelled")
+			return nil, contextFailure(ctx)
 		case <-timer.C:
 		}
 	}
@@ -120,7 +120,7 @@ func helperFileError(err error) error {
 
 func runDeviceHelper(ctx context.Context, helper string, payload []byte) (map[string]any, error) {
 	if ctx.Err() != nil {
-		return nil, Error("operation_cancelled")
+		return nil, contextFailure(ctx)
 	}
 	if info, err := os.Lstat(helper); err != nil {
 		return nil, helperFileError(err)
@@ -135,7 +135,7 @@ func runDeviceHelper(ctx context.Context, helper string, payload []byte) (map[st
 	command.Stderr = &boundedBuffer{limit: 16384}
 	runErr := command.Run()
 	if ctx.Err() != nil {
-		return nil, Error("operation_cancelled")
+		return nil, contextFailure(ctx)
 	}
 	var result map[string]any
 	if runErr != nil && command.Process == nil {

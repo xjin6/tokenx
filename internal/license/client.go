@@ -71,7 +71,7 @@ func emptyPolicy() grantPolicy {
 
 type Client struct {
 	grantPolicy
-	op                                     sync.Mutex
+	op                                     chan struct{}
 	mu                                     sync.RWMutex
 	options                                Options
 	device                                 Device
@@ -136,7 +136,34 @@ func New(o Options) (*Client, error) {
 	if o.HTTPClient == nil {
 		o.HTTPClient = newServiceHTTPClient(o.ResolveProxy)
 	}
-	return &Client{options: o, device: o.Device, http: o.HTTPClient, grantPolicy: emptyPolicy(), queues: map[string]*creditQueue{}}, nil
+	return &Client{options: o, device: o.Device, http: o.HTTPClient, op: make(chan struct{}, 1), grantPolicy: emptyPolicy(), queues: map[string]*creditQueue{}}, nil
+}
+
+// Wait for the same serialization boundary as before, but never let an
+// expired waiter begin a proof or change the next request's retry state.
+func (c *Client) acquire(ctx context.Context) error {
+	select {
+	case c.op <- struct{}{}:
+		if ctx.Err() == nil {
+			return nil
+		}
+		c.release()
+	case <-ctx.Done():
+	}
+	return contextFailure(ctx)
+}
+
+func (c *Client) release() { <-c.op }
+
+func contextFailure(ctx context.Context) error {
+	if ctx.Err() == context.DeadlineExceeded {
+		return Error("verification_timeout")
+	}
+	return Error("operation_cancelled")
+}
+
+func callerInterrupted(ctx context.Context, err error) bool {
+	return Code(err) == "operation_cancelled" || (ctx.Err() != nil && Code(err) == "verification_timeout")
 }
 func noServices() map[string]bool {
 	return map[string]bool{"codex": false, "claude": false, "grok": false, "antigravity": false, "workbuddy": false}
@@ -202,6 +229,24 @@ func (c *Client) Allows(s string) bool {
 	return c.session != nil && c.services[s]
 }
 func (c *Client) Authorized() bool { c.mu.RLock(); defer c.mu.RUnlock(); return c.authorizedLocked() }
+
+// CheckRequest reads one coherent policy without serializing a copy of the
+// grant/usage queue every 250ms. Credits are reserved at admission. Once a
+// stream starts, its own credit receipt must not interrupt the final reply.
+func (c *Client) CheckRequest(service, scope string, generation uint64, admitted bool) error {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.session == nil || c.generation != generation || c.scope != scope {
+		return Error("authorization_changed")
+	}
+	if !c.services[service] {
+		return Error("service_not_enabled")
+	}
+	if admitted && c.quota["mode"] == "time" && !c.authorizedLocked() {
+		return Error(c.reasonLocked())
+	}
+	return nil
+}
 
 // CanLaunch checks one consistent grant. A saved toggle can outlive the lease
 // or a source change while the desktop is waiting for a status refresh.
@@ -270,7 +315,7 @@ func (c *Client) request(ctx context.Context, route string, body any) (map[strin
 	res, e := c.http.Do(req)
 	if e != nil {
 		if ctx.Err() != nil {
-			return nil, started, Error("operation_cancelled")
+			return nil, started, contextFailure(ctx)
 		}
 		if n, ok := e.(net.Error); ok && n.Timeout() {
 			return nil, started, Error("verification_timeout")
@@ -283,6 +328,9 @@ func (c *Client) request(ctx context.Context, route string, body any) (map[strin
 		responseLimit = 1024 * 1024
 	}
 	b, e := io.ReadAll(io.LimitReader(res.Body, responseLimit+1))
+	if e != nil && ctx.Err() != nil {
+		return nil, started, contextFailure(ctx)
+	}
 	if e != nil || int64(len(b)) > responseLimit {
 		return nil, started, Error("invalid_service_response")
 	}
@@ -301,7 +349,7 @@ func (c *Client) proof(ctx context.Context, purpose, code string, force bool, ge
 		if err == nil {
 			return grant, started, nil
 		}
-		if attempt == 1 || !transient[Code(err)] && Code(err) != "challenge_expired" {
+		if ctx.Err() != nil || attempt == 1 || !transient[Code(err)] && Code(err) != "challenge_expired" {
 			return nil, started, err
 		}
 		delay := 3200 * time.Millisecond
@@ -309,7 +357,7 @@ func (c *Client) proof(ctx context.Context, purpose, code string, force bool, ge
 			delay = 15500 * time.Millisecond
 		}
 		if e := c.options.Wait(ctx, delay); e != nil {
-			return nil, started, Error("operation_cancelled")
+			return nil, started, contextFailure(ctx)
 		}
 	}
 	return nil, c.now(), Error("verification_unavailable")
@@ -479,6 +527,9 @@ func (c *Client) commit(ctx context.Context, grant map[string]any, started time.
 	if !same {
 		c.run = nil
 		c.nextUsage = time.Time{}
+	} else if c.active && c.quota["mode"] != "time" && next.quota["mode"] == "time" {
+		// An unlimited account's next heartbeat can still be minutes away.
+		c.nextUsage = time.Time{}
 	}
 	c.grantPolicy = next.grantPolicy
 	c.session = saved
@@ -502,8 +553,10 @@ func (c *Client) Activate(ctx context.Context, code string) error {
 	if !regexp.MustCompile(`(?i)^TX-[0-9A-F\s-]{40,}$`).MatchString(strings.TrimSpace(code)) {
 		return Error("invalid_code")
 	}
-	c.op.Lock()
-	defer c.op.Unlock()
+	if e := c.acquire(ctx); e != nil {
+		return e
+	}
+	defer c.release()
 	c.mu.Lock()
 	c.generation++
 	g := c.generation
@@ -515,8 +568,10 @@ func (c *Client) Activate(ctx context.Context, code string) error {
 	return c.commit(ctx, grant, started, g)
 }
 func (c *Client) Restore(ctx context.Context) (bool, error) {
-	c.op.Lock()
-	defer c.op.Unlock()
+	if e := c.acquire(ctx); e != nil {
+		return false, e
+	}
+	defer c.release()
 	loaded, e := c.loadSessionLocal(ctx)
 	if e != nil || !loaded {
 		return loaded, e
@@ -529,8 +584,10 @@ func (c *Client) Restore(ctx context.Context) (bool, error) {
 // network. The native window can show a restoring connection immediately;
 // authorization remains false until Renew accepts a fresh signed grant.
 func (c *Client) LoadSessionLocal(ctx context.Context) (bool, error) {
-	c.op.Lock()
-	defer c.op.Unlock()
+	if e := c.acquire(ctx); e != nil {
+		return false, e
+	}
+	defer c.release()
 	return c.loadSessionLocal(ctx)
 }
 func (c *Client) loadSessionLocal(ctx context.Context) (bool, error) {
@@ -555,8 +612,10 @@ func (c *Client) loadSessionLocal(ctx context.Context) (bool, error) {
 	return true, nil
 }
 func (c *Client) Renew(ctx context.Context, force bool) error {
-	c.op.Lock()
-	defer c.op.Unlock()
+	if e := c.acquire(ctx); e != nil {
+		return e
+	}
+	defer c.release()
 	return c.renew(ctx, force)
 }
 func (c *Client) renew(ctx context.Context, force bool) error {
@@ -578,6 +637,12 @@ func (c *Client) renew(ctx context.Context, force bool) error {
 		e = c.commit(ctx, grant, started, g)
 	}
 	if e != nil {
+		// Cancellation belongs to one caller. A different request or the
+		// periodic watcher must be able to revalidate immediately. Still act
+		// on authoritative denials even if the caller has since gone away.
+		if callerInterrupted(ctx, e) {
+			return contextFailure(ctx)
+		}
 		c.fail(ctx, e, g)
 	}
 	return e
@@ -619,16 +684,19 @@ func (c *Client) clearLocked() {
 func (c *Client) Disconnect(ctx context.Context) error {
 	_ = c.StopUsage(ctx)
 	_ = c.FlushCredits(ctx, true)
-	c.op.Lock()
-	defer c.op.Unlock()
+	// Local sign-out is mandatory even when the final report timed out.
+	_ = c.acquire(context.Background())
+	defer c.release()
 	c.mu.Lock()
 	c.clearLocked()
 	c.mu.Unlock()
 	return c.device.DeleteSession(ctx)
 }
 func (c *Client) Token(ctx context.Context, service string, force bool) (string, error) {
-	c.op.Lock()
-	defer c.op.Unlock()
+	if e := c.acquire(ctx); e != nil {
+		return "", e
+	}
+	defer c.release()
 	c.mu.RLock()
 	credits := c.isCreditsLocked()
 	c.mu.RUnlock()
@@ -639,6 +707,7 @@ func (c *Client) Token(ctx context.Context, service string, force bool) (string,
 	}
 	c.mu.RLock()
 	session, allowed, auth, renew := c.session != nil, c.services[service], c.authorizedLocked(), c.renewDeadline
+	needsGrant := !auth && (c.quota["mode"] != "time" || !c.hasAuthLocked())
 	c.mu.RUnlock()
 	if !session {
 		return "", Error("not_activated")
@@ -646,14 +715,24 @@ func (c *Client) Token(ctx context.Context, service string, force bool) (string,
 	if !allowed {
 		return "", Error("service_not_enabled")
 	}
-	if force || !auth || !renew.After(c.now()) {
+	if !force {
+		if err := c.refreshRunningLease(ctx); err != nil {
+			return "", err
+		}
+	}
+	if force || needsGrant || !renew.After(c.now()) {
 		if e := c.renew(ctx, force); e != nil {
+			if ctx.Err() != nil {
+				return "", e
+			}
 			c.mu.RLock()
 			valid := !force && c.authorizedLocked() && c.services[service] && !terminal[Code(e)]
 			c.mu.RUnlock()
 			if !valid {
 				return "", e
 			}
+		} else if err := c.refreshRunningLease(ctx); err != nil {
+			return "", err
 		}
 	}
 	c.mu.RLock()
@@ -667,20 +746,56 @@ func (c *Client) Token(ctx context.Context, service string, force bool) (string,
 	return str(c.grant["copilotToken"], ""), nil
 }
 func (c *Client) Tick(ctx context.Context) error {
-	c.mu.RLock()
-	renew := c.session != nil && !c.nextRetry.After(c.now()) && (c.grant == nil || !c.renewDeadline.After(c.now()))
-	active := c.active
-	c.mu.RUnlock()
-	if renew {
-		if e := c.Renew(ctx, false); e != nil && !c.HasSession() {
-			return e
-		}
+	return c.TickActive(ctx, nil)
+}
+
+// Each operation has its own time budget. A slow account renewal used to
+// start the heartbeat and credit flush with an already-cancelled context.
+func (c *Client) TickActive(ctx context.Context, selected func() bool) error {
+	bounded, stop := context.WithTimeout(ctx, 20*time.Second)
+	e := c.renewIfDue(bounded)
+	stop()
+	if e != nil && !c.HasSession() {
+		return e
 	}
-	e := c.UpdateActive(ctx, active)
-	if e2 := c.FlushCredits(ctx, false); e == nil {
+	bounded, stop = context.WithTimeout(ctx, 20*time.Second)
+	e = c.syncActivity(bounded, selected)
+	stop()
+	bounded, stop = context.WithTimeout(ctx, 20*time.Second)
+	defer stop()
+	if e2 := c.FlushCredits(bounded, false); e == nil {
 		e = e2
 	}
 	return e
+}
+
+func (c *Client) syncActivity(ctx context.Context, selected func() bool) error {
+	if err := c.acquire(ctx); err != nil {
+		return err
+	}
+	defer c.release()
+	active := c.active
+	if selected != nil {
+		active = selected()
+	}
+	return c.updateActive(ctx, active)
+}
+
+func (c *Client) renewIfDue(ctx context.Context) error {
+	if err := c.acquire(ctx); err != nil {
+		return err
+	}
+	defer c.release()
+	c.mu.RLock()
+	due := c.session != nil && !c.nextRetry.After(c.now()) && (c.grant == nil || !c.renewDeadline.After(c.now()))
+	c.mu.RUnlock()
+	if !due {
+		return nil
+	}
+	if e := c.refreshRunningLease(ctx); e != nil && (ctx.Err() != nil || !c.HasSession()) {
+		return e
+	}
+	return c.renew(ctx, false)
 }
 func (c *Client) ServerNow() int64 { c.mu.RLock(); defer c.mu.RUnlock(); return c.serverNowLocked() }
 func (c *Client) serverNowLocked() int64 {

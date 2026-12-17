@@ -1,5 +1,31 @@
 # Large request recovery and diagnostics
 
+## After 3.2.5, local changes
+
+Codex now writes a buffered request body using Go's standard in-memory reader.
+The previous custom reader could flush HTTP/1 headers before the first bytes of
+the body. A confirmed request-body timeout gets one retry on a separate native
+connection with the same proxy and TLS settings. The retry uses gzip when it
+reduces the size and the endpoint has not rejected the encoding. Otherwise it
+uses the original bytes. It shares the lossless retry budget with 413 recovery.
+
+After a successful compressed retry, the same endpoint in the same Codex
+session can start uploads of 256 KiB or more compressed for five minutes.
+An explicit encoding refusal on that first attempt permits a single original
+upload. An unsupported encoding after a 408 returns the original timeout.
+Generic timeouts, interrupted streams and permission denials do not start
+upload recovery. Every replay still requires fresh admission.
+
+The local diagnostic fields `connectionWaitMs`, `connectionReused`,
+`uploadWriteMs` and `writeCompleted` describe the local HTTP transport.
+Completing a write does not prove the service received the entire request.
+For a license failure, `license_error` records the stage (`preflight` or
+`after_admission`), status and an allowlisted reason. No unfiltered service
+error text is saved. A simulated slow time heartbeat reproduced the old
+502 before any model upload. A separate HTTP/1 test reproduced repeated
+408s on a reused connection. These fixtures cannot identify the actual
+network or hardware conditions of an individual report.
+
 ## Upload timeouts in 3.2.5
 
 The Windows report showed an upstream HTTP 408 saying that the service

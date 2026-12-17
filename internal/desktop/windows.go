@@ -1270,6 +1270,7 @@ func Run(app *bridge.App, hidden bool) error {
 		proc("SetProcessDPIAware")
 	}
 	w := &Window{app: app, view: "starting", dpi: 96, events: make(chan event, 32), status: map[string]any{}, settings: map[string]any{"startAtLogin": false, "closeToTray": true}, client: &http.Client{Transport: &http.Transport{Proxy: nil}}}
+	w.noTransitions = staticDashboardForBuild(windowsBuildNumber())
 	if status, err := w.request("/api/status", nil); err == nil {
 		w.captureAboutMetadata(status)
 	}

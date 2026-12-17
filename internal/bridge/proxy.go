@@ -11,6 +11,10 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/xjin6/tokenx/internal/license"
 )
 
 func (a *App) codex(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +115,7 @@ func (a *App) codex(w http.ResponseWriter, r *http.Request) {
 	// only this user inference shares a single payload recovery budget.
 	ctx = withPayloadRecovery(ctx, requestID, received.ReceivedBytes, a.diagnostics)
 	payloadState(ctx).epoch = epoch
+	payloadState(ctx).uploads = &a.codexUploads
 	path := r.URL.RequestURI()
 	if !strings.HasPrefix(path, "/v1") {
 		path = "/v1" + path
@@ -141,7 +146,20 @@ func (a *App) codex(w http.ResponseWriter, r *http.Request) {
 		}
 		response, err := a.copilotAttempt(ctx, r.Method, path, body, &authRetried, epoch)
 		if err != nil {
-			respond(w, inferenceErrorStatus(err), object{"error": err.Error()})
+			if cause, ok := context.Cause(ctx).(license.Error); ok {
+				err = cause
+			}
+			status := inferenceErrorStatus(err)
+			if code, ok := err.(license.Error); ok && a.diagnostics != nil {
+				stage := "preflight"
+				if admitted, _ := ctx.Value(admissionContext{}).(*atomic.Bool); admitted != nil && admitted.Load() {
+					stage = "after_admission"
+				}
+				a.diagnostics.Record(object{"kind": "license_error", "source": "local", "path": r.URL.Path,
+					"requestId": requestID, "status": status, "stage": stage, "reason": string(code),
+					"elapsedMs": time.Since(payloadState(ctx).started).Milliseconds()})
+			}
+			respond(w, status, object{"error": err.Error()})
 			return
 		}
 		if response.StatusCode == 400 || response.StatusCode == 403 || response.StatusCode == 404 || response.StatusCode == 410 {

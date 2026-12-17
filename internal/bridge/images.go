@@ -216,6 +216,10 @@ func (a *App) imageGateway(w http.ResponseWriter, r *http.Request) {
 			fail(409, "image_session_changed", "The account or image bridge changed.")
 			return
 		}
+		if err := a.markAdmission(ctx); err != nil {
+			fail(inferenceErrorStatus(err), "access_unavailable", err.Error())
+			return
+		}
 		response, err := client.Do(request)
 		var data []byte
 		if err == nil {

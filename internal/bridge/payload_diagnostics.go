@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,6 +17,46 @@ import (
 const MaxProxyLogBytes int64 = 1024 * 1024
 const MaxProxyRecent = 60
 const MaxProxyPending = 64
+
+// These callbacks can race with an early HTTP response. Snapshot only
+// transfer timing and flags, never the connection, addresses or raw errors.
+type uploadTrace struct {
+	mu               sync.Mutex
+	connected, wrote time.Time
+	reused           bool
+	started          time.Time
+}
+
+func traceUpload(r *http.Request, started time.Time) (*http.Request, *uploadTrace) {
+	t := &uploadTrace{started: started}
+	trace := &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			t.mu.Lock()
+			t.connected, t.reused = time.Now(), info.Reused
+			t.mu.Unlock()
+		},
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				t.mu.Lock()
+				t.wrote = time.Now()
+				t.mu.Unlock()
+			}
+		},
+	}
+	return r.WithContext(httptrace.WithClientTrace(r.Context(), trace)), t
+}
+func (t *uploadTrace) apply(event object) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.connected.IsZero() {
+		event["connectionReused"] = t.reused
+		event["connectionWaitMs"] = t.connected.Sub(t.started).Milliseconds()
+		event["writeCompleted"] = !t.wrote.IsZero()
+		if !t.wrote.IsZero() {
+			event["uploadWriteMs"] = t.wrote.Sub(t.connected).Milliseconds()
+		}
+	}
+}
 
 type ProxyDiagnostics struct {
 	mu                     sync.Mutex
@@ -116,7 +157,7 @@ func cleanProxyEvent(event object, version string, t time.Time) object {
 		path = "other"
 	}
 	kind := str(event["kind"])
-	if !contains([]string{"upstream_response", "transport_error", "local_rejection", "payload_recovery"}, kind) {
+	if !contains([]string{"upstream_response", "transport_error", "local_rejection", "payload_recovery", "license_error"}, kind) {
 		kind = "transport_error"
 	}
 	model := str(event["model"])
@@ -136,10 +177,35 @@ func cleanProxyEvent(event object, version string, t time.Time) object {
 		encoding = "gzip"
 	}
 	r := object{"time": t.UTC().Format(time.RFC3339Nano), "version": version, "requestId": id, "kind": kind, "source": source, "path": path, "model": model, "upstreamHost": "api.githubcopilot.com", "encoding": encoding, "scannedCompletely": event["scannedCompletely"] != false}
+	if kind == "license_error" {
+		delete(r, "upstreamHost")
+		if stage := str(event["stage"]); stage == "preflight" || stage == "after_admission" {
+			r["stage"] = stage
+		}
+		// Unknown service responses must never be logged verbatim.
+		switch reason := str(event["reason"]); reason {
+		case "verification_unavailable", "verification_timeout", "operation_cancelled", "credit_verification_unavailable",
+			"credit_limit_reached", "daily_limit_reached", "service_not_enabled", "authorization_changed",
+			"device_store_busy", "device_store_locked", "device_store_denied", "device_store_unavailable":
+			r["reason"] = reason
+		default:
+			r["reason"] = "other"
+		}
+	}
 	for _, key := range []string{"attempt", "status", "receivedBytes", "declaredBytes", "requestBytes", "wireBytes", "elapsedMs", "inlineImages", "inlineImageBytes", "toolOutputBytes", "historicalImagesOmitted"} {
 		r[key] = safeProxyInteger(event[key])
 	}
-	if recovery := str(event["recovery"]); contains([]string{"gzip_retry", "upload_timeout_gzip", "historical_images", "rejected", "unsupported", "not_smaller", "unavailable"}, recovery) {
+	for _, key := range []string{"connectionWaitMs", "uploadWriteMs"} {
+		if value, ok := event[key]; ok {
+			r[key] = safeProxyInteger(value)
+		}
+	}
+	for _, key := range []string{"connectionReused", "writeCompleted"} {
+		if value, ok := event[key].(bool); ok {
+			r[key] = value
+		}
+	}
+	if recovery := str(event["recovery"]); contains([]string{"gzip_retry", "upload_timeout_gzip", "upload_timeout_identity", "identity_after_gzip", "historical_images", "rejected", "unsupported", "not_smaller", "unavailable"}, recovery) {
 		r["recovery"] = recovery
 	}
 	header := func(key string) string {

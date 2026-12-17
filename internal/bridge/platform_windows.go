@@ -315,7 +315,12 @@ func legacyWindowsProxy(address string) (*url.URL, bool, error) {
 	}
 	return windowsProxyRule(address, *value, bypass, false)
 }
-func hideCommand(cmd *exec.Cmd)                       { cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true} }
+func hideCommand(cmd *exec.Cmd) {
+	// A GUI parent has no inherited console. Suppress creation of a console
+	// host for background version probes and launch helpers on Windows 10.
+	const createNoWindow = 0x08000000
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+}
 func readUserEnvironment(key string) (*string, error) { return registryString("Environment", key) }
 func writeUserEnvironment(key string, value *string) error {
 	if err := registryWrite("Environment", key, value); err != nil {

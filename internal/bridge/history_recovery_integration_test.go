@@ -28,6 +28,10 @@ type historyLicenseFixture struct {
 }
 
 func newHistoryLicenseFixture(t *testing.T, transport roundTripFunc) *historyLicenseFixture {
+	return historyFixtureWithOptions(t, transport, nil)
+}
+
+func historyFixtureWithOptions(t *testing.T, transport roundTripFunc, configure func(*license.Options)) *historyLicenseFixture {
 	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("Node needed for isolated Worker protocol oracle")
@@ -73,7 +77,11 @@ func newHistoryLicenseFixture(t *testing.T, transport roundTripFunc) *historyLic
 		return http.DefaultTransport.RoundTrip(r)
 	})}
 	home := t.TempDir()
-	f.client, err = license.New(license.Options{ServiceURL: endpoint.URL, HTTPClient: serviceHTTP, Device: &bridgeTestDevice{}, Home: home})
+	options := license.Options{ServiceURL: endpoint.URL, HTTPClient: serviceHTTP, Device: &bridgeTestDevice{}, Home: home}
+	if configure != nil {
+		configure(&options)
+	}
+	f.client, err = license.New(options)
 	if err != nil {
 		t.Fatal(err)
 	}

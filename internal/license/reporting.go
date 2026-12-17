@@ -79,8 +79,10 @@ func (c *Client) sendUsage(ctx context.Context, event string, run *usageRun) err
 		// A failed signature never reached the server. Keep this exact run and
 		// sequence, but don't spawn another helper on every status tick.
 		c.mu.Lock()
-		if c.generation == g && c.session == s && ctx.Err() == nil {
-			c.usageError = Code(e)
+		if c.generation == g && c.session == s {
+			if !callerInterrupted(ctx, e) {
+				c.usageError = Code(e)
+			}
 			c.nextUsage = c.now().Add(5 * time.Second)
 		}
 		c.mu.Unlock()
@@ -99,7 +101,9 @@ func (c *Client) sendUsage(ctx context.Context, event string, run *usageRun) err
 		}
 	}
 	if e != nil {
-		c.usageError = Code(e)
+		if !callerInterrupted(ctx, e) {
+			c.usageError = Code(e)
+		}
 		c.nextUsage = c.now().Add(5 * time.Second)
 		if Code(e) == "usage_run_closed" {
 			c.run = nil
@@ -128,6 +132,11 @@ func (c *Client) sendUsage(ctx context.Context, event string, run *usageRun) err
 		deadline = c.creditDeadline
 	}
 	margin := math.Max(10, c.now().Sub(started).Seconds()+5)
+	if c.quota["mode"] == "time" {
+		// A 60s lease needs room for signing, a slow round trip and one
+		// retry. Use the server deadline, never extend it on this device.
+		margin = math.Max(20, margin)
+	}
 	if !deadline.IsZero() && deadline.Add(-time.Duration(margin)*time.Second).Before(next) {
 		next = deadline.Add(-time.Duration(margin) * time.Second)
 	}
@@ -149,8 +158,33 @@ func (c *Client) sendUsage(ctx context.Context, event string, run *usageRun) err
 	return e
 }
 func (c *Client) UpdateActive(ctx context.Context, enabled bool) error {
-	c.op.Lock()
-	defer c.op.Unlock()
+	if e := c.acquire(ctx); e != nil {
+		return e
+	}
+	defer c.release()
+	return c.updateActive(ctx, enabled)
+}
+
+// Called under the operation lock, including on the first request after
+// wake. Only a signed heartbeat/start can refresh a running time lease.
+// A paused run, exhausted quota or missing account grant stays closed.
+func (c *Client) refreshRunningLease(ctx context.Context) error {
+	c.mu.RLock()
+	due := c.active && c.session != nil && c.hasAuthLocked() && c.quota["mode"] == "time" &&
+		!c.blockedLocked() && !c.nextUsage.After(c.now())
+	c.mu.RUnlock()
+	if !due {
+		return nil
+	}
+	if err := c.updateActive(ctx, true); err != nil {
+		if ctx.Err() != nil || !c.Authorized() || !transient[Code(err)] {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Client) updateActive(ctx context.Context, enabled bool) error {
 	c.mu.Lock()
 	if enabled && !c.active {
 		c.nextUsage = time.Time{}
@@ -194,8 +228,10 @@ func (c *Client) UpdateActive(ctx context.Context, enabled bool) error {
 	return c.sendUsage(ctx, event, run)
 }
 func (c *Client) StopUsage(ctx context.Context) error {
-	c.op.Lock()
-	defer c.op.Unlock()
+	if e := c.acquire(ctx); e != nil {
+		return e
+	}
+	defer c.release()
 	c.mu.Lock()
 	run := c.run
 	c.run = nil
@@ -228,6 +264,7 @@ type creditQueue struct {
 	CoverageGapAt   *int64        `json:"coverageGapAt"`
 	UpdatedAt       int64         `json:"updatedAt"`
 	blocked         bool
+	dirty           bool
 }
 
 func queueKey(id *Identity) string {
@@ -278,6 +315,9 @@ func (c *Client) persistLocked(q *creditQueue) error {
 	if q.blocked {
 		return Error("credit_queue_invalid")
 	}
+	// A failed write after the last ACK leaves an empty but dirty queue.
+	// That write must still be retried even when there is nothing to send.
+	q.dirty = true
 	q.UpdatedAt = c.serverNowLocked()
 	data, e := json.Marshal(q)
 	if e != nil || len(data) > 4*1024*1024 {
@@ -316,6 +356,7 @@ func (c *Client) persistLocked(q *creditQueue) error {
 	if e != nil {
 		return Error("credit_queue_unavailable")
 	}
+	q.dirty = false
 	return nil
 }
 func (c *Client) pruneLocked(q *creditQueue) {
@@ -352,6 +393,7 @@ func (c *Client) pruneLocked(q *creditQueue) {
 		q.Active = q.Active[n:]
 	}
 	if dropped > 0 {
+		q.dirty = true
 		q.DroppedRequests += dropped
 		now := c.serverNowLocked()
 		q.CoverageGapAt = &now
@@ -370,7 +412,7 @@ func (c *Client) queueBlockedLocked() bool {
 	if q == nil {
 		return false
 	}
-	return q.blocked || queueCount(q) > 0 || q.CoverageGapAt != nil
+	return q.blocked || q.dirty || queueCount(q) > 0 || q.CoverageGapAt != nil
 }
 func (c *Client) diagnosticsLocked() map[string]any {
 	out := map[string]any{"supported": false, "pendingRequests": 0, "droppedRequests": 0, "coverageGapAt": nil, "queueBlocked": false, "lastError": c.creditError}
@@ -424,8 +466,10 @@ func (c *Client) RecordFor(ctx context.Context, id *Identity, r UsageRecord) err
 	return nil
 }
 func (c *Client) FlushCredits(ctx context.Context, force bool) error {
-	c.op.Lock()
-	defer c.op.Unlock()
+	if e := c.acquire(ctx); e != nil {
+		return e
+	}
+	defer c.release()
 	return c.flush(ctx, force)
 }
 func (c *Client) flush(ctx context.Context, force bool) error {
@@ -440,6 +484,10 @@ func (c *Client) flush(ctx context.Context, force bool) error {
 		c.mu.Unlock()
 		return Error("credit_queue_invalid")
 	}
+	if !q.dirty && len(q.Active) == 0 && len(q.Batches) == 0 {
+		c.mu.Unlock()
+		return nil
+	}
 	c.pruneLocked(q)
 	c.nextCredits = c.now().Add(300 * time.Second)
 	c.mu.Unlock()
@@ -452,7 +500,10 @@ func (c *Client) flush(ctx context.Context, force bool) error {
 			q.Batches = append(q.Batches, creditBatch{BatchID: uuid(), Records: records})
 		}
 		if len(q.Batches) == 0 {
-			e := c.persistLocked(q)
+			var e error
+			if q.dirty {
+				e = c.persistLocked(q)
+			}
 			c.mu.Unlock()
 			return e
 		}
@@ -472,8 +523,10 @@ func (c *Client) flush(ctx context.Context, force bool) error {
 			// Leave the durable batch untouched. Otherwise a local store outage
 			// can look like a successful sync for the full five-minute interval.
 			c.mu.Lock()
-			if c.generation == id.Generation && c.session != nil && c.session.LicenseID == id.LicenseID && ctx.Err() == nil {
-				c.creditError = Code(e)
+			if c.generation == id.Generation && c.session != nil && c.session.LicenseID == id.LicenseID {
+				if !callerInterrupted(ctx, e) {
+					c.creditError = Code(e)
+				}
 				c.nextCredits = c.now().Add(5 * time.Second)
 			}
 			c.mu.Unlock()
@@ -483,6 +536,11 @@ func (c *Client) flush(ctx context.Context, force bool) error {
 		c.mu.Lock()
 		if e != nil {
 			code := Code(e)
+			if callerInterrupted(ctx, e) {
+				c.nextCredits = c.now().Add(5 * time.Second)
+				c.mu.Unlock()
+				return e
+			}
 			if code == "credit_report_expired" || code == "invalid_credit_report" || code == "credit_batch_conflict" {
 				q.Batches = q.Batches[1:]
 				q.DroppedRequests += len(batch.Records)
@@ -528,8 +586,10 @@ func (c *Client) flush(ctx context.Context, force bool) error {
 	return nil
 }
 func (c *Client) BeforeInference(ctx context.Context, model, service string) error {
-	c.op.Lock()
-	defer c.op.Unlock()
+	if e := c.acquire(ctx); e != nil {
+		return e
+	}
+	defer c.release()
 	c.mu.RLock()
 	s, g := c.session, c.generation
 	allowed := c.services[service]
@@ -579,7 +639,7 @@ func (c *Client) BeforeInference(ctx context.Context, model, service string) err
 		}
 	}
 	if e != nil {
-		if c.isCreditsLocked() && Code(e) != "model_pricing_unavailable" && Code(e) != "service_not_enabled" {
+		if c.isCreditsLocked() && !callerInterrupted(ctx, e) && Code(e) != "model_pricing_unavailable" && Code(e) != "service_not_enabled" {
 			c.creditError = Code(e)
 			c.creditDeadline = time.Time{}
 		}
@@ -589,13 +649,20 @@ func (c *Client) BeforeInference(ctx context.Context, model, service string) err
 		}
 		return e
 	}
+	wasTime := c.quota["mode"] == "time"
 	e = c.applyResponseLocked(r, started, "status")
+	if e == nil && c.active && !wasTime && c.quota["mode"] == "time" {
+		c.nextUsage = time.Time{}
+	}
 	if e == nil && !c.services[service] {
 		e = Error("service_not_enabled")
 	}
 	newCredits := c.isCreditsLocked()
 	c.mu.Unlock()
 	if e != nil {
+		return e
+	}
+	if e := c.refreshRunningLease(ctx); e != nil {
 		return e
 	}
 	if newCredits {
@@ -605,6 +672,9 @@ func (c *Client) BeforeInference(ctx context.Context, model, service string) err
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
+	if !c.services[service] {
+		return Error("service_not_enabled")
+	}
 	if !c.authorizedLocked() {
 		return Error(c.reasonLocked())
 	}

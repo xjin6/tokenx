@@ -335,6 +335,113 @@ func TestWindowsPollingDoesNotInvalidateUnchangedDashboard(t *testing.T) {
 	}
 }
 
+func TestWindows10SteadyDashboardHasNoAnimationTimer(t *testing.T) {
+	for build, want := range map[uint32]bool{0: true, 17763: true, 19045: true, 22000: false, 26100: false} {
+		if got := staticDashboardForBuild(build); got != want {
+			t.Fatalf("build %d static mode %t, want %t", build, got, want)
+		}
+	}
+	w := isolatedPaintWindow(t, 96)
+	w.noTransitions = staticDashboardForBuild(19045)
+	w.pageAt, w.usageAt = time.Now(), time.Now()
+	w.toggleTransitions[0] = visualTransition{from: 0, at: time.Now()}
+	w.syncAnimation()
+	if w.animation || w.transitioning || w.pageOffset() != 0 || w.toggleAmount(0, true) != 1 {
+		t.Fatal("Windows 10 should go directly to its final visual state")
+	}
+	frame, phase := w.surface, w.phase
+	for range 40 {
+		proc("SendMessageW", w.Handle, 0x113, 2, 0)
+	}
+	if frame != w.surface || w.phase != phase || proc("GetUpdateRect", w.Handle, 0, 0) != 0 {
+		t.Fatal("idle Windows 10 dashboard still presented animation frames")
+	}
+	for i := range w.controls {
+		c := &w.controls[i]
+		if c.id != idOpenCodex {
+			continue
+		}
+		c.hover, c.hoverAt = true, time.Now()
+		w.redrawHover(c)
+		if w.hoverAmount(c.id) != 1 || w.animation || proc("GetUpdateRect", c.handle, 0, 0) == 0 {
+			t.Fatal("hover did not take effect immediately")
+		}
+		for _, id := range []int{idCodex, idUsageSync, idDisconnect, idInbox} {
+			if proc("GetUpdateRect", w.control(id), 0, 0) != 0 {
+				t.Fatalf("hover affected unrelated native control %d", id)
+			}
+		}
+		return
+	}
+	t.Fatal("missing launcher")
+}
+
+func TestWindowsUsageLabelKeepsNativeVisibilityAndText(t *testing.T) {
+	w := isolatedPaintWindow(t, 96)
+	for i := range w.controls {
+		label := &w.controls[i]
+		if label.id != idUsageSync {
+			continue
+		}
+		// Observe the messages forwarded to STATIC. A final visibility check
+		// alone misses the transient hide/show pair during WM_SETTEXT.
+		previous, redraws := label.previous, 0
+		label.previous = syscall.NewCallback(func(h uintptr, msg uint32, wp, lp uintptr) uintptr {
+			if msg == 0xb {
+				redraws++
+			}
+			return proc("CallWindowProcW", previous, h, uintptr(msg), wp, lp)
+		})
+		defer func() { label.previous = previous }()
+		for _, value := range []string{"Waiting for report", "Synced 1 min ago", "Synced just now"} {
+			w.setText(label.id, value)
+			var title [80]uint16
+			proc("GetWindowTextW", label.handle, uintptr(unsafe.Pointer(&title[0])), uintptr(len(title)))
+			if got := syscall.UTF16ToString(title[:]); got != value || redraws != 0 || proc("IsWindowVisible", label.handle) == 0 {
+				t.Fatalf("text %q, want %q with no redraw suspensions, got %d", got, value, redraws)
+			}
+			if proc("GetUpdateRect", w.Handle, 0, 0) != 0 || proc("GetUpdateRect", label.handle, 0, 0) == 0 {
+				t.Fatal("changed label must invalidate only its own native window")
+			}
+			proc("UpdateWindow", label.handle)
+		}
+		return
+	}
+	t.Fatal("usage sync label missing")
+}
+
+func TestWindowsUsageStripMatchesFullSceneAfterReset(t *testing.T) {
+	for _, dpi := range []int{96, 120, 144} {
+		t.Run(fmt.Sprint(dpi), func(t *testing.T) {
+			w := isolatedPaintWindow(t, dpi)
+			for _, seconds := range []any{7200, 0, nil, 0, 3550} {
+				frame := w.surface
+				next := map[string]any{}
+				for k, v := range w.status {
+					next[k] = v
+				}
+				next["usage"] = map[string]any{"usedSeconds": seconds, "tracked": true, "limitSeconds": 7200}
+				w.acceptRefresh(event{value: next})
+				if w.surface != frame || frame == nil {
+					t.Fatal("meter change discarded the whole backing frame")
+				}
+				var invalid rect
+				area := w.usageStrip()
+				if proc("GetUpdateRect", w.Handle, uintptr(unsafe.Pointer(&invalid)), 0) == 0 ||
+					int(invalid.Left) != area.Min.X || int(invalid.Top) != area.Min.Y || int(invalid.Right) != area.Max.X || int(invalid.Bottom) != area.Max.Y {
+					t.Fatalf("unexpected meter update: %+v, wanted %v", invalid, area)
+				}
+				proc("UpdateWindow", w.Handle)
+				w.surface = nil
+				w.rebuildSurface()
+				if !bytes.Equal(w.surface.Pix, frame.Pix) {
+					t.Fatalf("strip left stale pixels after usage changed to %v", seconds)
+				}
+			}
+		})
+	}
+}
+
 func TestWindowsPulseKeepsStaticFrameAndNativeChildren(t *testing.T) {
 	w := isolatedPaintWindow(t, 96)
 	w.animation = true

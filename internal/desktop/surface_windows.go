@@ -214,20 +214,7 @@ func (w *Window) rebuildSurface() {
 				round(knob, 9, visualColor{0xffffff, 1}, visualColor{})
 			})
 		}
-		if _, _, ok := w.usage(); ok {
-			round(visualRect{57, 388 + offset, 286, 5}, 3, visualColor{theme.Toggle, 1}, visualColor{})
-			width := w.usageFill() * 286
-			if width > 0 {
-				fill := visualRect{57, 388 + offset, width, 5}
-				first, last := theme.Accent, theme.Secondary
-				if !anyServiceActive(w.status) {
-					first, last = 0x6e7681, theme.Muted
-				}
-				visualPaint(img, scale, fill, func(x, y float64) color.NRGBA {
-					return visualNRGBA(visualMix(first, last, (x-fill.X)/max(1, fill.W)), max(0, min(1, .5-visualDistance(x, y, fill, 3)*scale)))
-				})
-			}
-		}
+		w.drawUsageTrack(img, scale, theme, offset)
 	case "idle", "token":
 		input := visualRect{60, 261.5 - float64(w.tokenErrorShift), 280, 39}
 		border := theme.CodeBorder
@@ -290,6 +277,58 @@ func (w *Window) rebuildSurface() {
 	w.paintDynamicSurface(img, scale, theme, false)
 	w.surface = img
 }
+
+func (w *Window) drawUsageTrack(img *image.NRGBA, scale float64, theme dashboardColors, offset float64) {
+	if _, _, ok := w.usage(); !ok {
+		return
+	}
+	track := visualRect{57, 388 + offset, 286, 5}
+	visualRound(img, scale, track, 3, visualColor{theme.Toggle, 1}, visualColor{})
+	fill := track
+	fill.W *= w.usageFill()
+	if fill.W <= 0 {
+		return
+	}
+	first, last := theme.Accent, theme.Secondary
+	if !anyServiceActive(w.status) {
+		first, last = 0x6e7681, theme.Muted
+	}
+	visualPaint(img, scale, fill, func(x, y float64) color.NRGBA {
+		return visualNRGBA(visualMix(first, last, (x-fill.X)/max(1, fill.W)), max(0, min(1, .5-visualDistance(x, y, fill, 3)*scale)))
+	})
+}
+
+func (w *Window) usageStrip() image.Rectangle {
+	return image.Rect(55*w.dpi/96, 386*w.dpi/96, (345*w.dpi+95)/96, (396*w.dpi+95)/96)
+}
+
+func (w *Window) refreshUsageTrack() {
+	// The track is on a solid part of the panel between two native text
+	// rows. Restore only this strip, including the previous rounded ends
+	// when remaining usage resets. Never draw a partial transition frame.
+	if w.surface == nil || w.transitioning || w.visualMoving() || w.layoutOffset != 0 {
+		w.surface, w.staticSurface = nil, nil
+	} else {
+		theme, area := w.visualTheme(), w.usageStrip()
+		draw.Draw(w.surface, area, image.NewUniform(visualNRGBA(theme.Panel.RGB, 1)), image.Point{}, draw.Src)
+		w.drawUsageTrack(w.surface, float64(w.dpi)/96, theme, 0)
+		if w.staticSurface != nil {
+			draw.Draw(w.staticSurface, area, w.surface, area.Min, draw.Src)
+		}
+	}
+	w.invalidatePixels(w.usageStrip())
+}
+
+func (w *Window) paintUsageStrip(dc uintptr, r rect) bool {
+	dirty := image.Rect(int(r.Left), int(r.Top), int(r.Right), int(r.Bottom))
+	if w.view != "connected" || w.surface == nil || dirty.Empty() || !dirty.In(w.usageStrip()) {
+		return false
+	}
+	p := painter{w: w, dc: dc}
+	p.blitSurface(dirty.Min.X, dirty.Min.Y, dirty.Min.X, dirty.Min.Y, dirty.Dx(), dirty.Dy())
+	return true
+}
+
 func (w *Window) toggleAmount(index int, on bool) float64 {
 	target := 0.0
 	if on {
