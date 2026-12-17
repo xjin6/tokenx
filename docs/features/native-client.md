@@ -1,5 +1,15 @@
 # Native TokenX client
 
+## December 17, 2026 — [TokenX 3.2.6](https://github.com/xjin6/tokenx/releases/tag/v3.2.6)
+
+Windows 10 now uses static status dots and immediate control feedback.
+Signed heartbeats restore running time allowances before inference.
+Codex can retry a confirmed upload timeout on a fresh connection. See
+[upload recovery](payload-size-recovery.md) for the retry conditions.
+The [native workflow](https://github.com/xjin6/tokenx/actions/runs/50010787848)
+passed on Windows x64 and Apple Silicon, including the paired build check.
+The Windows 10 display still needs confirmation on the affected machines.
+
 ## December 17, 2026 — [TokenX 3.2.5](https://github.com/xjin6/tokenx/releases/tag/v3.2.5)
 
 TokenX incorporates the final Kobashi 3.2.5 behavior at `bcb7bf8`, including the

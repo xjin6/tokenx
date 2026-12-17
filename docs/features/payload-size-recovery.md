@@ -1,6 +1,6 @@
 # Large request recovery and diagnostics
 
-## After 3.2.5, local changes
+## Upload recovery in 3.2.6
 
 Codex now writes a buffered request body using Go's standard in-memory reader.
 The previous custom reader could flush HTTP/1 headers before the first bytes of
