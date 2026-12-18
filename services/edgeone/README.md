@@ -1,6 +1,8 @@
 # TokenX 免费访问入口
 
-2026-12-18：Edge Function 免费周期额度耗尽后，生产部署 `dp73uzptpnih` 把授权和客户端 API 转发切换到 Cloud Function。正式域名、D1 与客户端协议不变，真实临时激活、续期和用量心跳通过并完成清理。当前为保底通道，Cloud Function 免费额度为每周期 100 万次调用。
+2026-12-18：Edge Function 免费周期额度耗尽后，生产部署 `dpl1d6xiolvv` 把授权和客户端 API 转发切换到 Cloud Function。正式域名、D1 与客户端协议不变，真实临时激活、续期和用量心跳通过并完成清理。当前为保底通道，Cloud Function 免费额度为每周期 100 万次调用。
+
+同日停用未实际使用的 Inbox 与 Support 入口。EdgeOne 在 Cloud Function 前将 `/v1/inbox`、`/support*` 和 `/admin/api/support*` 重定向到静态退役响应，保留客户端现有界面，但这些轮询不再产生 Cloud Function 调用。历史 D1 数据暂不删除。
 
 2026-12-17 已发布 [3.2.6](https://github.com/xjin6/tokenx/releases/tag/v3.2.6)，腾讯部署 `dpzk1wm3s6jp`。官网与更新器使用 Mac 通用 ZIP 和 Windows x64 EXE。两份成品已完成公网回下载与 SHA-256 校验，旧版 2.4.4、2.5.0、3.1.1 和 3.2.5 的八个下载地址保留。授权转发逻辑未改动。
 

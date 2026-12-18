@@ -18,6 +18,7 @@ function fixture(t) {
     parts: parts.map((bytes, i) => ({ path: '/releases/2.3.0/mac/abcdefabcdef-part-00' + (i + 1) + '.bin', size: bytes.length })) };
   const write = (relative, contents) => { const target = path.join(root, relative); fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, contents); };
   for (const relative of ['services/edgeone/index.html', 'services/edgeone/edgeone.json', 'services/edgeone/package.json',
+    'services/edgeone/inbox-retired.json', 'services/edgeone/support-retired.html',
     'services/edgeone/src/relay.mjs', 'services/edgeone/src/downloads.mjs', 'services/edgeone/cloud-functions/[[path]].js']) write(relative, 'preserve:' + relative);
   const catalogue = { 'TokenX-2.3.0-mac.zip': item };
   write('services/edgeone/src/releases.json', JSON.stringify(catalogue));
@@ -42,7 +43,8 @@ test('complete cached parts produce an isolated deployment with approved source 
   const result = await stageEdgeOneRelease({ ...f.options, from: f.cache });
   assert.equal(path.dirname(result.stagePath), f.tempRoot);
   assert.equal(result.releaseCount, 1); assert.equal(result.partCount, 2); assert.equal(result.totalBytes, f.item.size);
-  for (const relative of ['index.html', 'edgeone.json', 'package.json', 'src/relay.mjs', 'src/downloads.mjs', 'src/releases.json', 'cloud-functions/[[path]].js']) {
+  for (const relative of ['index.html', 'edgeone.json', 'package.json', 'inbox-retired.json', 'support-retired.html',
+    'src/relay.mjs', 'src/downloads.mjs', 'src/releases.json', 'cloud-functions/[[path]].js']) {
     assert.deepEqual(await fsp.readFile(path.join(result.stagePath, relative)), await fsp.readFile(path.join(f.root, 'services', 'edgeone', relative)));
   }
   assert.equal(fs.existsSync(path.join(result.stagePath, '.edgeone')), false);

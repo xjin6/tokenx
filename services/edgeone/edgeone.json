@@ -21,5 +21,22 @@
         }
       ]
     }
+  ],
+  "redirects": [
+    {
+      "source": "/v1/inbox",
+      "destination": "/inbox-retired.json",
+      "statusCode": 303
+    },
+    {
+      "source": "/support*",
+      "destination": "/support-retired.html",
+      "statusCode": 303
+    },
+    {
+      "source": "/admin/api/support*",
+      "destination": "/inbox-retired.json",
+      "statusCode": 303
+    }
   ]
 }
